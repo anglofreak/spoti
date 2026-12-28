@@ -29,6 +29,14 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Fit the build into the runner's memory
+        run: |
+          mkdir -p ~/.gradle
+          printf '%s\n' \
+            'org.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' \
+            'kotlin.daemon.jvmargs=-Xmx4g' \
+            'org.gradle.parallel=false' >> ~/.gradle/gradle.properties
+
       - name: Run unit tests
         working-directory: android
         run: ./gradlew testLocalFull :app:testTvDebugUnitTest --stacktrace
