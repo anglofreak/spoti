@@ -49,7 +49,7 @@ object CarVoice {
     private const val FOCUS_SONG = "vnd.android.cursor.item/audio"
 
     private val LEADING = Regex("^(please\\s+)?(play|put on|listen to|start playing|start)\\s+", RegexOption.IGNORE_CASE)
-    private val APP_NAME = Regex("\\s+(on|in|from|using|with)\\s+(the\\s+)?spotishit(\\s+app)?$", RegexOption.IGNORE_CASE)
+    private val APP_NAME = Regex("\\s+(on|in|from|using|with)\\s+(the\\s+)?spoti(?:shit)?(\\s+app)?$", RegexOption.IGNORE_CASE)
     private val SHUFFLE_LEADING = Regex("^(shuffle play|shuffle)\\s+", RegexOption.IGNORE_CASE)
     private val SHUFFLE_TRAILING = Regex(
         "\\s+(on shuffle|in shuffle|on shuffle mode|in shuffle mode|shuffled|randomly|in random order)$",
