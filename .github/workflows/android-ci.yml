@@ -33,9 +33,10 @@ jobs:
         run: |
           mkdir -p ~/.gradle
           printf '%s\n' \
-            'org.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' \
-            'kotlin.daemon.jvmargs=-Xmx4g' \
-            'org.gradle.parallel=false' >> ~/.gradle/gradle.properties
+            'org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' \
+            'kotlin.daemon.jvmargs=-Xmx6g' \
+            'org.gradle.parallel=false' \
+            'org.gradle.workers.max=1' >> ~/.gradle/gradle.properties
 
       - name: Run unit tests
         working-directory: android
