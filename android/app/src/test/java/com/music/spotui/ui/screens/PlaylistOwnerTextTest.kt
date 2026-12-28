@@ -30,7 +30,7 @@ class PlaylistOwnerTextTest {
         assertEquals("Ann", ownerText("Ann", madeForYou = false, others = 0))
         assertEquals("Ann and 1 other", ownerText("Ann", madeForYou = false, others = 1))
         assertEquals("Ann and 3 others", ownerText("Ann", madeForYou = false, others = 3))
-        assertEquals("Spotishit", ownerText("", madeForYou = false, others = 0))
+        assertEquals("Spoti", ownerText("", madeForYou = false, others = 0))
         assertEquals("Made for you", ownerText("Spotify", madeForYou = true, others = 0))
         assertEquals("Spotify", ownerText("Spotify", madeForYou = false, others = 0))
     }

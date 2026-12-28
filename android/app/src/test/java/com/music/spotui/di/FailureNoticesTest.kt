@@ -68,7 +68,7 @@ class FailureNoticesTest {
         assertEquals("Couldn't play this track" to "First song", shown())
 
         notices.showCouldNotPlay(app, "spotify:track:2", "")
-        assertEquals("Couldn't play this track" to "Spotishit", shown())
+        assertEquals("Couldn't play this track" to "Spoti", shown())
     }
 
     @Test
