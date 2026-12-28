@@ -178,7 +178,7 @@ class CarHomeScreen(carContext: CarContext, link: CarLink) : CarScreen(carContex
     }
 
     private fun emptyMessage(id: String): String = when (id) {
-        PODCASTS -> Lang.t("Follow shows in Spotishit and they appear here")
+        PODCASTS -> Lang.t("Follow shows in Spoti and they appear here")
         LIBRARY -> Lang.t("Your library is empty")
         else -> Lang.t("Nothing to show yet. Check the phone's connection.")
     }
@@ -196,7 +196,7 @@ class CarHomeScreen(carContext: CarContext, link: CarLink) : CarScreen(carContex
                 found.take(listLimit().coerceAtLeast(SEARCH_ROWS)).forEach { item -> list.addItem(searchRow(item)) }
                 template.setItemList(list.build())
             }
-            else -> template.setItemList(ItemList.Builder().setNoItemsMessage(Lang.t("Search Spotishit")).build())
+            else -> template.setItemList(ItemList.Builder().setNoItemsMessage(Lang.t("Search Spoti")).build())
         }
         return template.build()
     }

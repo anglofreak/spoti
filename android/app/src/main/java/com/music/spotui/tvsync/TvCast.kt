@@ -64,7 +64,7 @@ object TvCast {
     const val OUTPUT_PREFIX = "tv:"
 
     /** Device type reported to the Connect picker; it selects the TV glyph. */
-    const val OUTPUT_TYPE = "Spotishit TV"
+    const val OUTPUT_TYPE = "Spoti TV"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 

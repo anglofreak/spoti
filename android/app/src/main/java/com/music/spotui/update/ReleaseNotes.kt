@@ -161,7 +161,7 @@ internal fun ReleaseNotesPage(version: String, close: () -> Unit) {
         Column(
             Modifier.weight(1f).widthIn(max = 640.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 28.dp),
         ) {
-            Text(Lang.name("Spotishit $version"), color = ZiroRed, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text(Lang.name("Spoti $version"), color = ZiroRed, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Text(
                 "What's new", Modifier.padding(top = 6.dp, bottom = 4.dp).semantics { heading() },
                 color = ZiroTextPrimary, fontSize = 32.sp, fontWeight = FontWeight.Black,

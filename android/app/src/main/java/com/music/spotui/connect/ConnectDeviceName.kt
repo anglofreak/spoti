@@ -22,7 +22,7 @@ import java.util.Locale
  */
 object ConnectDeviceName {
 
-    private const val FALLBACK = "Spotishit"
+    private const val FALLBACK = "Spoti"
     private const val MAX_LENGTH = 64
 
     @JvmStatic

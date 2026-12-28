@@ -56,7 +56,7 @@ class ConnectSessionCoordinator(
     private val clockElapsedMs: () -> Long = { System.nanoTime() / 1_000_000L },
     private val clockEpochMs: () -> Long = { System.currentTimeMillis() },
     private val softwareVersion: String = "1.0.0",
-    private val displayName: String = "Spotishit",
+    private val displayName: String = "Spoti",
     private val manufacturer: String = Build.MANUFACTURER.orEmpty(),
     private val model: String = Build.MODEL.orEmpty(),
     private val isModeEnabled: () -> Boolean = { true },
@@ -784,7 +784,7 @@ class ConnectSessionCoordinator(
 
     /** Another device plays for the account now: pauses this phone and stops claiming playback. */
     private fun yieldPlayback() {
-        appendLog("playback moved to another device; pausing local Spotishit")
+        appendLog("playback moved to another device; pausing local Spoti")
         val playing = activePlay?.lastPlaying == true
         if (playing || pendingStart != null) {
             executeHostCommand(ConnectCommand(commandType = ConnectCommandType.PAUSE))

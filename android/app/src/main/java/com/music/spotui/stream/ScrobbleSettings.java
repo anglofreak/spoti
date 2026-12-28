@@ -119,7 +119,7 @@ final class ScrobbleSettings {
                 "Listens that were not sent yet are removed",
                 () -> AppAlert.confirm(
                         context, "Sign out of Last.fm?",
-                        "Spotishit stops sending your listens to Last.fm, and listens that were not sent yet are removed.",
+                        "Spoti stops sending your listens to Last.fm, and listens that were not sent yet are removed.",
                         "Sign out",
                         () -> {
                             Scrobbler.signOutOfLastFm();
@@ -131,7 +131,7 @@ final class ScrobbleSettings {
         if (Scrobbler.getLastFmSignInPending()) {
             SettingsRows.navRow(
                     context, content, SoundIcons.TIMER, "Waiting for last.fm",
-                    "Allow Spotishit in your browser, then come back. Tap to stop waiting.",
+                    "Allow Spoti in your browser, then come back. Tap to stop waiting.",
                     () -> {
                         Scrobbler.cancelLastFmSignIn();
                         redraw.run();
@@ -139,7 +139,7 @@ final class ScrobbleSettings {
         } else {
             SettingsRows.navRow(
                     context, content, SoundIcons.PLUS, "Sign in to Last.fm",
-                    "Opens last.fm in your browser, where you allow Spotishit",
+                    "Opens last.fm in your browser, where you allow Spoti",
                     () -> Scrobbler.signInToLastFm(context));
         }
     }
@@ -178,7 +178,7 @@ final class ScrobbleSettings {
                 "Listens that were not sent yet are removed",
                 () -> AppAlert.confirm(
                         context, "Remove ListenBrainz token?",
-                        "Spotishit stops sending your listens to ListenBrainz, and listens that were not sent yet are removed.",
+                        "Spoti stops sending your listens to ListenBrainz, and listens that were not sent yet are removed.",
                         "Remove",
                         () -> {
                             Scrobbler.disconnectListenBrainz();
@@ -226,7 +226,7 @@ final class ScrobbleSettings {
         field.setHint(Lang.t("User token"));
         AlertDialog.Builder form = Lang.message(
                 AppAlert.form(context, "ListenBrainz token", field),
-                "Paste the user token from listenbrainz.org/settings. Spotishit keeps it encrypted on this phone.");
+                "Paste the user token from listenbrainz.org/settings. Spoti keeps it encrypted on this phone.");
         Lang.positive(form, "Connect", (dialog, which) -> {
             String token = field.getText().toString().trim();
             if (!token.isEmpty()) Scrobbler.connectListenBrainz(token);

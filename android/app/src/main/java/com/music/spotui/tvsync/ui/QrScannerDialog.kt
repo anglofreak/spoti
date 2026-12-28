@@ -139,7 +139,7 @@ fun QrScannerDialog(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        text = "Scan Spotishit TV QR Code",
+                        text = "Scan Spoti TV QR Code",
                         color = Color.White,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,

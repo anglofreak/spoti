@@ -197,7 +197,7 @@ class PlayCountConnectTest {
         clock = 6_000L
         cluster(pageId)
         assertTrue("the page is this phone's own device", commands.isEmpty())
-        assertEquals("Playing on Spotify as Spotishit", coordinator.queryStatus().statusText)
+        assertEquals("Playing on Spotify as Spoti", coordinator.queryStatus().statusText)
         assertEquals(ConnectGlyphs.PHONE, coordinator.miniPlayerOutput())
     }
 

@@ -227,7 +227,7 @@ class PagesFitTest {
         val panel: @Composable (ComponentActivity) -> Unit = {
             SpotuiProfileHub(AccountModel(name = "A listener", plan = "Premium"), {}, {}, {}, {}, {}, {}, {}, Modifier.fillMaxWidth(0.92f))
         }
-        val titles = listOf("Spotishit TV", "Extensions", "Spotify Catchup", "Listening history")
+        val titles = listOf("Spoti TV", "Extensions", "Spotify Catchup", "Listening history")
         for (language in listOf("en", "de")) SourceLanguageTables.inLanguage(app, language) {
             for ((width, text) in listOf(300 to 1f, 360 to 1f, 360 to 1.3f, 411 to 2f)) {
                 val cut = PhoneWindow(width, 800, text).open(panel) { shortened() }

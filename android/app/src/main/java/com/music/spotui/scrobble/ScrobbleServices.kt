@@ -115,7 +115,7 @@ class LastFmService(
         return when (json.optInt("error")) {
             // 14: the token has not been allowed yet.
             14 -> SessionAnswer.NotYet
-            0 -> SessionAnswer.Failed("Last.fm sent an answer Spotishit could not read")
+            0 -> SessionAnswer.Failed("Last.fm sent an answer Spoti could not read")
             else -> SessionAnswer.Failed(json.optString("message").ifBlank { "Last.fm refused the sign-in" })
         }
     }

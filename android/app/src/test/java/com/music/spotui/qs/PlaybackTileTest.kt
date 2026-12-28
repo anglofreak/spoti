@@ -23,7 +23,7 @@ class PlaybackTileTest {
     @Test
     fun noSongOffersToPlay() {
         val look = PlaybackTile.look("", "", playing = false, preparing = false, running = false, t = same)
-        assertEquals("Spotishit", look.label)
+        assertEquals("Spoti", look.label)
         assertEquals("Tap to play", look.subtitle)
         assertFalse(look.active)
         assertTrue(look.playIcon)

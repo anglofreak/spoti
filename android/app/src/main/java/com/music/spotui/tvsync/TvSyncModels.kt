@@ -50,7 +50,7 @@ data class TvPairingUri(
             val port = uri.getQueryParameter("port")?.toIntOrNull() ?: return null
             val code = TvSyncCrypto.normalizeCode(uri.getQueryParameter("code").orEmpty())
             val secret = uri.getQueryParameter("s")?.trim().orEmpty()
-            val name = uri.getQueryParameter("name")?.trim().orEmpty().ifBlank { "Spotishit TV" }
+            val name = uri.getQueryParameter("name")?.trim().orEmpty().ifBlank { "Spoti TV" }
             val id = uri.getQueryParameter("id")?.trim().orEmpty()
             if (host.isBlank() || port !in 1..65535 || code.length != 6 || secret.isBlank()) return null
             return TvPairingUri(

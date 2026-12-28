@@ -182,7 +182,7 @@ private fun DjSettingsContent(activity: Activity, engine: DjEngine, close: () ->
                     narrator = narrator,
                     previewLine = {
                         val name = DjEngine.listenerName()
-                        "[cheerful] Hey" + (if (name.isNotEmpty()) " $name" else "") + ", it's your Spotishit DJ. Let's find something to play."
+                        "[cheerful] Hey" + (if (name.isNotEmpty()) " $name" else "") + ", it's your Spoti DJ. Let's find something to play."
                     },
                     showCredit = true,
                 )

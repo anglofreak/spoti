@@ -67,7 +67,7 @@ final class StandbyDirect {
         if (stateCurrent == null) {
             throw new IllegalStateException("Spotify playback authentication is not ready");
         }
-        DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory().setUserAgent("Spotishit Media3").setConnectTimeoutMs(8000).setReadTimeoutMs(8000);
+        DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory().setUserAgent("Spoti Media3").setConnectTimeoutMs(8000).setReadTimeoutMs(8000);
         HttpMediaDrmCallback httpMediaDrmCallback = new HttpMediaDrmCallback("https://spclient.wg.spotify.com/widevine-license/v1/audio/license", true, httpFactory);
         httpMediaDrmCallback.setKeyRequestProperty("Authorization", "Bearer " + stateCurrent.bearer);
         httpMediaDrmCallback.setKeyRequestProperty("client-token", stateCurrent.clientToken);

@@ -59,7 +59,7 @@ object PlaybackTile {
         val by = artist.trim()
         if (name.isEmpty()) {
             return TileLook(
-                label = "Spotishit",
+                label = "Spoti",
                 subtitle = t("Tap to play"),
                 active = false,
                 playIcon = true,
@@ -118,7 +118,7 @@ object PlaybackTile {
         try {
             manager.requestAddTileService(
                 ComponentName(context, PlaybackTileService::class.java),
-                "Spotishit",
+                "Spoti",
                 Icon.createWithResource(context, R.drawable.wgt_ic_play),
                 ContextCompat.getMainExecutor(context),
             ) { result ->

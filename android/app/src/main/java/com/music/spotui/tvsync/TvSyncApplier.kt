@@ -264,7 +264,7 @@ object TvSyncApplier {
 
         if (resp == null || !resp.isSuccessful) {
             PhoneDownloadCatalog.markPhoneUnreachable()
-            val msg = Lang.format("Couldn't reach {} on Wi-Fi. Open Spotishit on your phone and try again.", phone.phoneName)
+            val msg = Lang.format("Couldn't reach {} on Wi-Fi. Open Spoti on your phone and try again.", phone.phoneName)
             TvSyncStore.updateSyncProgress(TvSyncProgress(active = false, error = msg))
             return@withContext Result.failure(IllegalStateException(msg))
         }

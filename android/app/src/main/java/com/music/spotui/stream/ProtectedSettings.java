@@ -29,7 +29,7 @@ public final class ProtectedSettings {
         EngineSettings.append(context, linearLayout);
         PlaybackSettingsUi.section(context, linearLayout, "Spotify playback");
         LinearLayout linearLayoutCard = PlaybackSettingsUi.card(context);
-        final Switch r7 = PlaybackSettingsUi.toggle(context, linearLayoutCard, "Stream from Spotify", "Play songs directly from Spotify. When off, Spotishit uses downloads, other sources and the web player", ProtectedSpotify.preferences(context).getBoolean("enabled", true), (CompoundButton.OnCheckedChangeListener) null);
+        final Switch r7 = PlaybackSettingsUi.toggle(context, linearLayoutCard, "Stream from Spotify", "Play songs directly from Spotify. When off, Spoti uses downloads, other sources and the web player", ProtectedSpotify.preferences(context).getBoolean("enabled", true), (CompoundButton.OnCheckedChangeListener) null);
         PlaybackSettingsUi.divider(context, linearLayoutCard);
         final Switch r0 = PlaybackSettingsUi.toggle(context, linearLayoutCard, "Spotify before other sources", "", QualityOrder.directFirst(context), (CompoundButton.OnCheckedChangeListener) null);
         final Runnable runnable = new Runnable() {

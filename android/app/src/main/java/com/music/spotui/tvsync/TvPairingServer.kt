@@ -312,7 +312,7 @@ object TvPairingServer {
         val pairedPhone = PairedPhone(
             pairId = commit.pairId,
             phoneDeviceId = commit.phoneDeviceId,
-            phoneName = commit.phoneName.ifBlank { "Spotishit Mobile" },
+            phoneName = commit.phoneName.ifBlank { "Spoti Mobile" },
             phoneHost = effectivePhoneHost,
             phonePort = commit.phonePort,
             pairKeyBase64 = commit.pairKeyBase64,

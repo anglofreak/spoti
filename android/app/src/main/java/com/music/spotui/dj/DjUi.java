@@ -39,7 +39,7 @@ public final class DjUi {
             }
             DjEngine engine = DjEngine.peek();
             String subtitle = engine != null && engine.active ? "Live • " + engine.liveLabel() : "Pinned • Your AI DJ, built from your listening";
-            return new LibraryEntry(LIBRARY_ID, "DJ", subtitle, DjArt.coverFile(context), true, "Spotishit");
+            return new LibraryEntry(LIBRARY_ID, "DJ", subtitle, DjArt.coverFile(context), true, "Spoti");
         } catch (Throwable error) {
             Log.w(DjSource.TAG, "library DJ entry failed " + error);
             return null;

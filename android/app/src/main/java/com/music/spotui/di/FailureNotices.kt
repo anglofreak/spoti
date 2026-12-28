@@ -258,7 +258,7 @@ internal class FailureNotices(
     }
 
     private fun postCouldNotPlay(appContext: Context, title: String) {
-        post(appContext, Lang.view("Couldn't play this track"), title.ifBlank { "Spotishit" })
+        post(appContext, Lang.view("Couldn't play this track"), title.ifBlank { "Spoti" })
     }
 
     /**

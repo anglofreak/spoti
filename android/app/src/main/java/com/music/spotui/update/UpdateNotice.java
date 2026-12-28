@@ -506,7 +506,7 @@ public final class UpdateNotice {
             boolean show = !to.isEmpty();
             if (show) {
                 latest = to;
-                Lang.setText(title, "Spotishit v" + to + " is available");
+                Lang.setText(title, "Spoti v" + to + " is available");
                 Lang.setText(body, "You're on v" + installed + ". Get the latest version.");
             }
             if (show == visible) {

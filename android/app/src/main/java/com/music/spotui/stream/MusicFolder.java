@@ -739,7 +739,7 @@ public final class MusicFolder {
                     if (local == null || !local.isFile()) { return null; }
                     index(context, song, local);
                     removeOwned(context, previous, local);
-                    MAIN.post(() -> Lang.toast(context, "Saved in Spotishit instead", Toast.LENGTH_LONG).show());
+                    MAIN.post(() -> Lang.toast(context, "Saved in Spoti instead", Toast.LENGTH_LONG).show());
                     return local;
                 } catch (Exception fallbackError) { Log.w("SpotishitDownloads", "private save also failed; source retained " + fallbackError.getClass().getSimpleName()); }
             }
@@ -778,7 +778,7 @@ public final class MusicFolder {
             SettingsKit.header(column, "Downloads");
             if (chosen == null) { folderRow(context, column); }
             moveRow(context, column);
-            if (chosen == null) { SettingsKit.footer(column, "Files stay on your phone after Spotishit is uninstalled."); }
+            if (chosen == null) { SettingsKit.footer(column, "Files stay on your phone after Spoti is uninstalled."); }
         });
     }
 

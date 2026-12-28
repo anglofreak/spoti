@@ -175,7 +175,7 @@ object PhoneCompanionServer {
             }
             DiscoveredTv(
                 tvDeviceId = obj.optString("tvId"),
-                tvName = obj.optString("tvName", "Spotishit TV"),
+                tvName = obj.optString("tvName", "Spoti TV"),
                 host = manualHost.trim(),
                 port = manualPort,
                 codeHash = obj.optString("codeHash"),
@@ -191,7 +191,7 @@ object PhoneCompanionServer {
             } ?: return@withContext Result.failure(
                 ShownError(
                     if (found.isEmpty()) {
-                        Lang.t("No Spotishit TV found on this Wi-Fi network. Scan the QR code or enter the TV's IP.")
+                        Lang.t("No Spoti TV found on this Wi-Fi network. Scan the QR code or enter the TV's IP.")
                     } else {
                         Lang.t("That 6-digit code didn't match any TV on Wi-Fi. Check the code and try again.")
                     },

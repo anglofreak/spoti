@@ -178,7 +178,7 @@ private fun StartPage(
                     title = Lang.t("Add the Home Server extension"),
                     text = Lang.t(
                         "It reads music from a WebDAV server, such as Nextcloud, ownCloud, a NAS or rclone serve webdav. " +
-                            "It comes with Spotishit and runs in its own sandbox.",
+                            "It comes with Spoti and runs in its own sandbox.",
                     ),
                 ) {
                     if (vm.homeServerInstalled()) {
@@ -209,7 +209,7 @@ private fun StartPage(
         item {
             Text(
                 Lang.t(
-                    "Spotishit connects only to HTTPS addresses you add here, and only the extension you added it to " +
+                    "Spoti connects only to HTTPS addresses you add here, and only the extension you added it to " +
                         "can reach them. Songs you play are kept in the playback cache like other songs.",
                 ),
                 color = PageGrey,
@@ -265,7 +265,7 @@ private fun Hero() {
             Text(Lang.t("Your own music, anywhere"), color = ZiroTextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(4.dp))
             Text(
-                Lang.t("Play the files on your home server with Spotishit's player, lyrics, effects and car support."),
+                Lang.t("Play the files on your home server with Spoti's player, lyrics, effects and car support."),
                 color = ZiroTextPrimary.copy(alpha = 0.86f),
                 fontSize = 13.sp,
             )

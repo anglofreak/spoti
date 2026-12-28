@@ -105,7 +105,7 @@ internal fun OutsideSongBody(song: AddCandidate, connected: Boolean?, onDrive: (
     ) {
         PlacesOf(song)
         Text(
-            Lang.t("Only in Spotishit"),
+            Lang.t("Only in Spoti"),
             color = ZiroTextPrimary,
             fontSize = 20.sp,
             fontWeight = FontWeight.Bold,

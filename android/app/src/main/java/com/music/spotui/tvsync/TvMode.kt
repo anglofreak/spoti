@@ -74,7 +74,7 @@ object TvMode {
     @JvmStatic
     fun friendlyName(raw: String?, television: Boolean = true): String {
         val name = raw?.trim().orEmpty()
-        if (name.isEmpty()) return if (television) "Spotishit TV" else "Phone"
+        if (name.isEmpty()) return if (television) "Spoti TV" else "Phone"
         val words = name.split(' ')
         return if (words.any { isBuildCode(it) }) (if (television) "Android TV" else "Android phone") else name
     }

@@ -160,7 +160,7 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
             landed && w.playing -> "Counting this song on Spotify"
             landed -> "Paused on Spotify"
             countedTrackId == w.trackId -> "Counting this song on Spotify"
-            failedTrackId == w.trackId -> "Spotify did not play this song; it plays in Spotishit only"
+            failedTrackId == w.trackId -> "Spotify did not play this song; it plays in Spoti only"
             else -> "Starting on Spotify"
         }
     }
@@ -296,7 +296,7 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
             // The page asked for audio focus as it started, which paused Spotishit. The page is
             // muted to prevent that; if it happens anyway Spotishit resumes once for the track.
             focusResumedTrack = id
-            log("audio focus went to the page as it started: Spotishit resumed")
+            log("audio focus went to the page as it started: Spoti resumed")
             host.resumeLocal()
             return
         }
@@ -340,7 +340,7 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
         ) {
             endedUri = null
             echo(PlayCountRules.ECHO_MS)
-            log("Spotishit went back in ${w.uri}: the page plays on at ${snapshot.positionMs} ms")
+            log("Spoti went back in ${w.uri}: the page plays on at ${snapshot.positionMs} ms")
             control("seek", mapOf("positionMs" to snapshot.positionMs))
             control("resume")
             return
@@ -470,7 +470,7 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
             ) {
                 replayUntil = 0L
                 echo(PlayCountRules.ECHO_MS)
-                log("${w.uri} was picked again on another device: it starts again on Spotishit")
+                log("${w.uri} was picked again on another device: it starts again on Spoti")
                 host.follow(ConnectCommand(commandType = ConnectCommandType.SEEK, positionMs = 0L))
             }
             // Spotishit was paused while the start was on its way.
@@ -583,7 +583,7 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
         if (!PlayCountRules.stopsAtEnd(pageNext, nextLocalUri(), repeatsSong = state.options?.repeat == REPEAT_SONG)) return
         endedUri = w.uri
         echo(PlayCountRules.ECHO_MS)
-        log("the page waits at the end of ${w.uri} for Spotishit's next song")
+        log("the page waits at the end of ${w.uri} for Spoti's next song")
         control("pause")
     }
 
@@ -629,7 +629,7 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
         if (want?.playing == true && localRemainingMs(now) >= PlayCountRules.AGAIN_LEFT_MS &&
             now - startedAgainAt >= PlayCountRules.AGAIN_GAP_MS && mayControl()
         ) {
-            log("the page went on to $uri by itself: Spotishit's song is started there again")
+            log("the page went on to $uri by itself: Spoti's song is started there again")
             startAgain(now)
             return
         }
@@ -654,7 +654,7 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
         }
         refusedTrackId = w.trackId
         refusedSongs++
-        log("no licence for ${w.uri}: it plays in Spotishit only")
+        log("no licence for ${w.uri}: it plays in Spoti only")
         failedTrackId = w.trackId
         landed = false
         cancelStart()
@@ -769,7 +769,7 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
                 if (optionSync.needs(page, local) { it.repeat }) control("repeat", mapOf("mode" to local.repeat))
             }
             is OptionSync.Step.ToLocal -> {
-                log("Spotify asked the page: shuffle=${page.shuffle} repeat=${page.repeat}; Spotishit follows")
+                log("Spotify asked the page: shuffle=${page.shuffle} repeat=${page.repeat}; Spoti follows")
                 host.follow(
                     ConnectCommand(
                         commandType = ConnectCommandType.SET_OPTIONS,
@@ -903,7 +903,7 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
                 shuffle = if (follow.shuffled) true else null,
             )
         }
-        log("Spotify asked the page: $follow; Spotishit follows")
+        log("Spotify asked the page: $follow; Spoti follows")
         graceUntil = now + COMMAND_GRACE_MS
         // Both sides move now; their positions are compared again once they have settled.
         echo(PlayCountRules.ECHO_MS)
@@ -1160,7 +1160,7 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
             sendStart()
             return
         }
-        log("${w.uri} did not start on Spotify: it plays in Spotishit only")
+        log("${w.uri} did not start on Spotify: it plays in Spoti only")
         failedTrackId = w.trackId
         startingSince = 0L
         control("pause")
@@ -1232,7 +1232,7 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
     private fun stopStray() {
         val state = lastPage ?: return
         if (lent || want?.playing == true || state.paused || state.ad) return
-        log("the page plays ${state.uri} without Spotishit: paused")
+        log("the page plays ${state.uri} without Spoti: paused")
         pausedPageAt = host.elapsed()
         echo(PlayCountRules.ECHO_MS)
         control("pause")

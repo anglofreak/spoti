@@ -193,7 +193,7 @@ public final class GithubNudge {
             }
             icon.setBackground(badge);
             head.addView(icon, new LinearLayout.LayoutParams(dp(40), dp(40)));
-            TextView title = text(discord ? "Join the community" : "Enjoying Spotishit?", 18, heavy, ThemeStore.map(TEXT));
+            TextView title = text(discord ? "Join the community" : "Enjoying Spoti?", 18, heavy, ThemeStore.map(TEXT));
             LinearLayout.LayoutParams titleSize = new LinearLayout.LayoutParams(0, -2, 1);
             titleSize.setMarginStart(dp(12));
             titleSize.setMarginEnd(dp(4));
