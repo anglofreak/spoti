@@ -32,18 +32,18 @@ jobs:
             'kotlin.daemon.jvmargs=-Xmx6g' \
             'org.gradle.parallel=false' \
             'org.gradle.workers.max=2' >> ~/.gradle/gradle.properties
-      - name: Build the phone app
+      - name: Build the TV app
         working-directory: android
-        run: ./gradlew :app:assembleMobileRelease --stacktrace
+        run: ./gradlew :app:assembleTvRelease --stacktrace
       - name: Publish on the Releases page
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir out
           for abi in arm64-v8a armeabi-v7a; do
-            cp android/app/build/outputs/apk/mobile/release/*$abi*.apk "out/Spoti-$abi.apk"
+            cp android/app/build/outputs/apk/tv/release/*$abi*.apk "out/Spoti-TV-$abi.apk"
           done
           gh release create "spoti-${{ github.run_number }}" out/*.apk \
             --repo "${{ github.repository }}" --target "${{ github.sha }}" \
-            --title "Spoti (build ${{ github.run_number }})" \
-            --notes "Most phones need Spoti-arm64-v8a.apk. Source code: this repository at the tagged commit."
+            --title "Spoti TV (build ${{ github.run_number }})" \
+            --notes "Android TV: try Spoti-TV-armeabi-v7a.apk if unsure. Source code: this repository at the tagged commit."
