@@ -1,6 +1,6 @@
-# Contributing to Spotishit
+# Contributing to Spoti
 
-Thank you for helping improve Spotishit. This guide explains how the project is organised and what
+Thank you for helping improve Spoti. This guide explains how the project is organised and what
 a contribution needs before it can be merged.
 
 ## Ways to contribute
@@ -70,7 +70,7 @@ Security problems are not reported in public issues. See [SECURITY.md](SECURITY.
 
 ## Licensing of contributions
 
-Spotishit is licensed under the [GNU Affero General Public License version 3](LICENSE). By opening a
+Spoti is licensed under the [GNU Affero General Public License version 3](LICENSE). By opening a
 pull request you agree that your contribution is licensed under the same terms, and you confirm
 that you have the right to submit it.
 

@@ -143,7 +143,7 @@ fun LibraryScreen(id: String, title: String, onOpen: (String, String) -> Unit, o
 fun MoreScreen(onLibrary: () -> Unit, onRecognize: () -> Unit, onOutput: () -> Unit) {
     val context = LocalContext.current
     val now by PhoneLink.now.collectAsState()
-    ListScreen("Spotishit") {
+    ListScreen("Spoti") {
         item { ListRow(stringResource(R.string.your_library), stringResource(R.string.library_detail), WearIcons.Library, onClick = onLibrary) }
         item { ListRow(stringResource(R.string.whats_this_song), stringResource(R.string.recognize_detail), WearIcons.Mic, onClick = onRecognize) }
         item {

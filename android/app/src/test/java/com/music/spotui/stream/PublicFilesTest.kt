@@ -75,7 +75,7 @@ class PublicFilesTest {
     private val app = RuntimeEnvironment.getApplication()
     private lateinit var library: Library
     private val scanner = PublicFiles.scanner
-    private val folder get() = File(Environment.getExternalStorageDirectory(), "Music/Spotishit")
+    private val folder get() = File(Environment.getExternalStorageDirectory(), "Music/Spoti")
 
     @Before
     fun setUp() {
@@ -90,7 +90,7 @@ class PublicFilesTest {
         folder.deleteRecursively()
     }
 
-    private fun save(name: String, text: String) = PublicFiles.create(app, "Music/Spotishit", name) { it.write(text.toByteArray()) }
+    private fun save(name: String, text: String) = PublicFiles.create(app, "Music/Spoti", name) { it.write(text.toByteArray()) }
 
     @Test
     fun aFileIsWrittenIntoTheMusicFolderAndRegistered() {
@@ -112,7 +112,7 @@ class PublicFilesTest {
     @Test
     fun aFileCutOffLeavesNothing() {
         assertThrows(IOException::class.java) {
-            PublicFiles.create(app, "Music/Spotishit", "Song.mp3") {
+            PublicFiles.create(app, "Music/Spoti", "Song.mp3") {
                 it.write(1)
                 throw IOException("The phone is full")
             }

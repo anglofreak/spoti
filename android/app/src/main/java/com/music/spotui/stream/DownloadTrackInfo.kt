@@ -46,7 +46,7 @@ object DownloadTrackInfo {
         val firstAlbumArtist: String? = null,
     )
 
-    private val ahead = Workers.background("Spotishit-track-details")
+    private val ahead = Workers.background("Spoti-track-details")
     private val albums = LruCache<String, SpotifyAlbum>(16)
     private val albumOfTrack = LruCache<String, String>(256)
 

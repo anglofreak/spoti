@@ -1,4 +1,4 @@
-# Spotishit Android Gradle Project
+# Spoti Android Gradle Project
 
 ## Prerequisites
 
@@ -60,7 +60,7 @@ SPOTISHIT_BENCHMARKS=1 ./gradlew :app:testMobileDebugUnitTest --tests '*CountSim
 Release builds are signed with your Android debug key (`~/.android/debug.keystore`), so they install
 directly. Official releases are packed more tightly and signed with the project's release key by the maintainers'
 `:app:assembleWithDirect` and `:app:phoneTest` tasks, which need that key and the maintainers'
-local toolchain; they are not needed to build or test Spotishit yourself.
+local toolchain; they are not needed to build or test Spoti yourself.
 
 A build signed with a different key cannot update an installed copy signed by another key.
 Uninstall one before installing the other.

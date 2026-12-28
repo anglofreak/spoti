@@ -83,7 +83,7 @@ final class ProtectedSessionBootstrap {
             return Boolean.valueOf(obj2 == objArr[0]);
         }
         if (method.getName().equals("toString")) {
-            return "Spotishit session warmup";
+            return "Spoti session warmup";
         }
         return null;
     }

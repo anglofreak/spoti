@@ -26,7 +26,7 @@ object Drive {
     /** A token is asked for again after this time; the service ends it after an hour. */
     private const val TOKEN_MS = 50L * 60L * 1000L
 
-    internal val worker = Workers.single("Spotishit-drive", Thread.MIN_PRIORITY)
+    internal val worker = Workers.single("Spoti-drive", Thread.MIN_PRIORITY)
 
     private var token: String? = null
     private var tokenAt = 0L

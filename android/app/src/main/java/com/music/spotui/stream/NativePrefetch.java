@@ -33,7 +33,7 @@ public final class NativePrefetch {
     private static final Map<Object, Intro> SESSIONS = new IdentityHashMap<>();
     private static final LinkedBlockingDeque<Runnable> QUEUE = new LinkedBlockingDeque<>(64);
     private static final ThreadPoolExecutor WORK = new ThreadPoolExecutor(3, 3, 30, TimeUnit.SECONDS, QUEUE,
-            task -> { Thread t = new Thread(task, "Spotishit-intro"); t.setDaemon(true); return t; },
+            task -> { Thread t = new Thread(task, "Spoti-intro"); t.setDaemon(true); return t; },
             (task, executor) -> { QUEUE.pollLast(); QUEUE.offerFirst(task); });
     private static volatile Context app;
     private static volatile long browsing;
@@ -323,7 +323,7 @@ public final class NativePrefetch {
             } catch (Throwable error) {
                 try { PlaybackReflect.call(session, "fail", error); } catch (Exception ignored) { }
             } finally { forget(intro); }
-        }, "Spotishit-intro-continue");
+        }, "Spoti-intro-continue");
         thread.setDaemon(true); thread.start();
     }
 

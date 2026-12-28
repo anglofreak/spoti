@@ -859,7 +859,7 @@ object InsertedAds {
                 // A downloaded episode is compared with the file its publisher serves now.
                 val address = if (job.file == null) job.url else runBlocking { Podcasts.audioUrl(job.app, job.episodeId) }?.first ?: return
                 val request = Request.Builder().url(address)
-                    .header("User-Agent", "Spotishit/${com.music.spotui.BuildConfig.VERSION_NAME} (Android; podcast comparison)")
+                    .header("User-Agent", "Spoti/${com.music.spotui.BuildConfig.VERSION_NAME} (Android; podcast comparison)")
                     .header("Accept-Encoding", "identity")
                     .build()
                 val c = client.newCall(request)

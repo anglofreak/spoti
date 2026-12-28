@@ -44,7 +44,7 @@ public final class ConnectState {
 
     static final String TAG = "SpotishitConnect";
     static final Handler MAIN = new Handler(Looper.getMainLooper());
-    static final ExecutorService WORK = Workers.pool("Spotishit-connect", 2);
+    static final ExecutorService WORK = Workers.pool("Spoti-connect", 2);
 
     private static final List<WeakReference<Runnable>> LISTENERS = new ArrayList<>();
     private static Context app;

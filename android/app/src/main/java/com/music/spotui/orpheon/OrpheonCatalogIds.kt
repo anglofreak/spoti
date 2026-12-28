@@ -227,7 +227,7 @@ object OrpheonCatalogIds {
     private fun getJson(url: String): JSONObject? {
         val request = Request.Builder().url(url).get()
             .header("Accept", "application/json")
-            .header("User-Agent", "Spotishit (music player)")
+            .header("User-Agent", "Spoti (music player)")
             .build()
         val client = OrpheonEngine.sharedHttpClient.newBuilder().callTimeout(6, TimeUnit.SECONDS).build()
         return runCatching {

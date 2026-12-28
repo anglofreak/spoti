@@ -56,7 +56,7 @@ object LockGlowPublisher {
     )
 
     private val main = Handler(Looper.getMainLooper())
-    private val io = Workers.single("Spotishit-lockglow")
+    private val io = Workers.single("Spoti-lockglow")
 
     private var app: Context? = null
     private var player: (() -> Player?)? = null

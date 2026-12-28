@@ -31,7 +31,7 @@ object AutomixStore {
     private val MISSING = Any()
 
     @Volatile private var app: Context? = null
-    private val worker = Workers.single("Spotishit-automix", Thread.MIN_PRIORITY)
+    private val worker = Workers.single("Spoti-automix", Thread.MIN_PRIORITY)
     private val memory = object : LinkedHashMap<String, Any>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Any>?) = size > MEMORY
     }

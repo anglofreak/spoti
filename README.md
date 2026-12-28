@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="docs/assets/logo.png" width="128" alt="Spotishit logo">
+<img src="docs/assets/logo.png" width="128" alt="Spoti logo">
 
-# Spotishit
+# Spoti
 
 **An open music player framework for Android phones and Android TV.**
 
@@ -32,13 +32,13 @@ word-synced lyrics and a sandboxed extension host, all in one open-source app.
 
 ## Overview
 
-Spotishit is a full-featured music player built as a framework. The app ships the parts every
+Spoti is a full-featured music player built as a framework. The app ships the parts every
 listener touches: the interface, the playback engine, the audio pipeline, lyrics, the library and a
 companion app for Android TV. Where music comes from is decided by **extensions**: small,
 independently developed apps that the player hosts in their own sandbox. Users choose which
 extensions to install and in which order they are asked.
 
-Spotishit 2.0 is a complete rebuild. Every screen, service and audio stage is ordinary Kotlin and
+Spoti 2.0 is a complete rebuild. Every screen, service and audio stage is ordinary Kotlin and
 Java source in this repository, built with Gradle, and released under the GNU Affero General Public
 License.
 
@@ -53,7 +53,7 @@ License.
 </p>
 
 <p align="center">
-  <img src="docs/assets/screenshots/tv-link.png" width="78%" alt="Spotishit TV, linking a phone">
+  <img src="docs/assets/screenshots/tv-link.png" width="78%" alt="Spoti TV, linking a phone">
 </p>
 
 ## Download
@@ -89,7 +89,7 @@ GitHub does not host release builds. To use your own build, see
   returns.
 - **Queue control.** Repeat once or repeat on, smart shuffle with artist spacing, drag-to-reorder
   queue, sleep timer with fade-out, and auto-skip for songs you always skip.
-- **Track checks.** Spotishit compares each stream with the catalog length of the song and skips
+- **Track checks.** Spoti compares each stream with the catalog length of the song and skips
   wrong recordings.
 - **Lossless check.** A FLAC stream is analysed while it plays, and Now Playing labels it
   "Lossless verified", "Hi-Res verified", "Lossy source", "Upsampled", "16-bit audio" or "Not
@@ -116,7 +116,7 @@ GitHub does not host release builds. To use your own build, see
 - Gestures on the cover and mini player, headset multi-press and selectable notification buttons.
 - 22 interface languages.
 
-### Spotishit TV
+### Spoti TV
 - A full Android TV app with Home, Search, Library, lyrics and a 10-foot Now Playing screen.
 - Encrypted pairing over the local network with a QR code or a 6-digit code.
 - Cast from the phone: the TV plays and the phone becomes the remote. The phone can also stream to
@@ -133,12 +133,12 @@ GitHub does not host release builds. To use your own build, see
 ## Extensions
 
 Extensions supply what the player plays: track matching, streams, downloads, lyrics and remote
-devices. Spotishit hosts three kinds:
+devices. Spoti hosts three kinds:
 
 | Kind | How it runs |
 | --- | --- |
 | **Sandboxed extensions** (`.sxt`) | Signed bundles that run in an isolated process with no access to the app's storage or memory. Installed from the in-app catalog or from a file. |
-| **Plugin apps** | Separate Android apps that talk to Spotishit over a versioned AIDL interface under their own Linux user ID. |
+| **Plugin apps** | Separate Android apps that talk to Spoti over a versioned AIDL interface under their own Linux user ID. |
 | **Orpheon extensions** | JavaScript extensions in the Orpheon format, installed from a GitHub, GitLab or Codeberg address or a `.zip` file and run in an embedded engine. |
 
 Every extension appears in **Settings → Extensions**. The user decides the order in which extensions
@@ -147,14 +147,14 @@ single song. A failing or slow extension never blocks the player: the next one i
 asked in parallel after a short delay, and at Lossless the lossless extensions are asked together
 and share the background caching, so no single one receives every request.
 
-The extension store's **Top charts** order extensions by how many Spotishit installations listed
+The extension store's **Top charts** order extensions by how many Spoti installations listed
 them as installed in the last 30 days. To be counted, the app sends the ids of its installed
 extensions, a random installation id made on the device and the app version to
 `obeliskbots.us/spotishit/api/extensions/inventory`, at most once a day or a minute after the list
 changes. No account, song or device details are sent. **Count my extensions in Top charts** in the
 store's settings turns the report off; the charts are still shown.
 
-Spotishit does not bundle any content extension in its source. Extensions are separate software,
+Spoti does not bundle any content extension in its source. Extensions are separate software,
 developed and distributed by their authors under their own licences and terms.
 
 **Writing an extension:** start with the [plugin architecture](docs/plugins/ARCHITECTURE.md), the
@@ -172,7 +172,7 @@ flowchart LR
     Host -->|AIDL| Apps["Plugin apps"]
     Host -->|isolated process| SXT["Sandboxed .sxt"]
     Host -->|embedded engine| Orpheon["Orpheon extensions"]
-    UI <-->|encrypted LAN| TV["Spotishit TV"]
+    UI <-->|encrypted LAN| TV["Spoti TV"]
 ```
 
 | Module | Purpose |
@@ -183,7 +183,7 @@ flowchart LR
 | [`android/http`](android/http) | The small JSON client that both metadata clients use, on top of OkHttp. |
 | [`android/build-logic`](android/build-logic) | Gradle convention plugins and build-time bytecode hooks. |
 | [`modules/plugin-host`](modules/plugin-host) | Plugin discovery, verification, consent, sandboxing and dispatch. |
-| [`android/libs/maven`](android/libs/maven) | The published Spotishit plugin API, so the project builds on its own. |
+| [`android/libs/maven`](android/libs/maven) | The published Spoti plugin API, so the project builds on its own. |
 
 ## Building from source
 
@@ -228,7 +228,7 @@ More build notes, including targeted test runs, are in [`android/README.md`](and
 
 ## Credits and inspiration
 
-Many of Spotishit's newer features started as ideas from two other open-source music players.
+Many of Spoti's newer features started as ideas from two other open-source music players.
 People love the experience they offer, so if you like these features, try the projects they
 came from:
 
@@ -240,7 +240,7 @@ came from:
   BitChord's providers. BitChord is also the reference for Last.fm and ListenBrainz
   scrobbling, Automix, stats for nerds and casting.
 - **[Revera](https://github.com/caruno-git/Revera)** by caruno-git and contributors (GPL-3.0).
-  Spotishit's podcasts (show pages, episodes and episode audio) and complete artist
+  Spoti's podcasts (show pages, episodes and episode audio) and complete artist
   discographies adapt Revera's catalog requests and show page layout, and lyrics translation
   adapts its whole-song translation request. Revera is also the reference for queue tools.
 
@@ -255,17 +255,17 @@ taking part is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Legal
 
-Spotishit is free software: you can redistribute it and modify it under the terms of the
+Spoti is free software: you can redistribute it and modify it under the terms of the
 [GNU Affero General Public License version 3](LICENSE). It is distributed in the hope that it will be
 useful, but **without any warranty**.
 
-Spotishit is not affiliated with, endorsed by, or sponsored by Spotify AB or any other music
+Spoti is not affiliated with, endorsed by, or sponsored by Spotify AB or any other music
 service. All product names and trademarks are the property of their owners and are used only to
-identify the services a user chooses to connect. Spotishit does not host or distribute music. Users
+identify the services a user chooses to connect. Spoti does not host or distribute music. Users
 are responsible for using it, and any extension they install, in line with the law and with the
 terms of the services they connect. See [NOTICE.md](NOTICE.md) for the full notice and upstream
 attributions, and [`licenses/`](licenses) for third-party licence texts.
 
 <div align="center">
-<sub>Made by O.B.L. and the Spotishit contributors.</sub>
+<sub>Made by O.B.L. and the Spoti contributors.</sub>
 </div>

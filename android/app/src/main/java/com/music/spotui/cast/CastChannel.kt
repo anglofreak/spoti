@@ -83,10 +83,10 @@ class CastChannel(
         // Sent before anything can be answered: the receiver ignores a sender it has no connection to.
         connectTo(CastMessages.RECEIVER_ID)
         // Before the reader, whose end stops the timer: a receiver may close the connection at once.
-        timer = Workers.timer("Spotishit-cast-heartbeat").also { t ->
+        timer = Workers.timer("Spoti-cast-heartbeat").also { t ->
             t.scheduleWithFixedDelay({ heartbeat() }, HEARTBEAT_MS, HEARTBEAT_MS, TimeUnit.MILLISECONDS)
         }
-        Thread({ readLoop(input) }, "Spotishit-cast-read").apply { isDaemon = true }.start()
+        Thread({ readLoop(input) }, "Spoti-cast-read").apply { isDaemon = true }.start()
     }
 
     /** Opens a virtual connection to [destination] (the receiver platform or an app's transport). */

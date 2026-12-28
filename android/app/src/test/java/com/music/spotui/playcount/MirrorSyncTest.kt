@@ -255,7 +255,7 @@ class MirrorSyncTest {
         assertEquals("shuffle on the desktop", Step.ToLocal(shuffled), sync.step(shuffled, off, 1_000L))
         assertEquals("on its way", Step.None, sync.step(shuffled, off, 1_500L))
         assertEquals(Step.None, sync.step(shuffled, shuffled, 2_000L))
-        assertEquals("repeat in Spotishit", Step.ToPage(PageOptions(true, 1)), sync.step(shuffled, PageOptions(true, 1), 3_000L))
+        assertEquals("repeat in Spoti", Step.ToPage(PageOptions(true, 1)), sync.step(shuffled, PageOptions(true, 1), 3_000L))
         assertEquals(Step.None, sync.step(PageOptions(true, 1), PageOptions(true, 1), 3_400L))
         assertEquals("both off again on the desktop", Step.ToLocal(off), sync.step(off, PageOptions(true, 1), 4_000L))
     }
@@ -269,7 +269,7 @@ class MirrorSyncTest {
         assertEquals("shuffle off", Step.ToLocal(off), sync.step(off, shuffled, 3_500L))
         assertEquals("repeat the list", Step.ToLocal(repeated), sync.step(repeated, off, 6_000L))
         assertEquals("repeat one", Step.ToLocal(PageOptions(false, 2)), sync.step(PageOptions(false, 2), repeated, 8_000L))
-        assertEquals("shuffle before Spotishit shows it", Step.ToLocal(PageOptions(true, 2)), sync.step(PageOptions(true, 2), repeated, 8_300L))
+        assertEquals("shuffle before Spoti shows it", Step.ToLocal(PageOptions(true, 2)), sync.step(PageOptions(true, 2), repeated, 8_300L))
     }
 
     /** The page runs one request after the other and reports its state after each of them. */
@@ -278,7 +278,7 @@ class MirrorSyncTest {
         val both = PageOptions(true, 1)
         val sync = OptionSync()
         assertEquals(Step.None, sync.step(off, off, 0L))
-        assertEquals("shuffle and repeat in Spotishit", Step.ToPage(both), sync.step(off, both, 1_000L))
+        assertEquals("shuffle and repeat in Spoti", Step.ToPage(both), sync.step(off, both, 1_000L))
         assertEquals("shuffle is set, repeat follows", Step.None, sync.step(shuffled, both, 1_200L))
         assertEquals(Step.None, sync.step(both, both, 1_400L))
 
@@ -327,7 +327,7 @@ class MirrorSyncTest {
         val queue = listOf("a", "b", "c", "d")
         assertEquals(1, MirrorList.nextRow("d", queue, 0, shuffled = false))
         assertEquals(3, MirrorList.nextRow("d", queue, 0, shuffled = true))
-        assertEquals("a song Spotishit does not hold", 1, MirrorList.nextRow("x", queue, 0, shuffled = true))
+        assertEquals("a song Spoti does not hold", 1, MirrorList.nextRow("x", queue, 0, shuffled = true))
         assertEquals("a song already played", 3, MirrorList.nextRow("a", queue, 2, shuffled = true))
     }
 
@@ -350,7 +350,7 @@ class MirrorSyncTest {
         sync.reset()
         sync.step(off, off, 10_000L)
         assertEquals(Step.ToLocal(repeated), sync.step(repeated, off, 11_000L))
-        assertEquals("Spotishit kept its own setting, so the page shows that", Step.ToPage(off), sync.step(repeated, off, 14_000L))
+        assertEquals("Spoti kept its own setting, so the page shows that", Step.ToPage(off), sync.step(repeated, off, 14_000L))
     }
 
     @Test

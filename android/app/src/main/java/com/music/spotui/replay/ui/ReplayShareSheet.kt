@@ -320,7 +320,7 @@ internal suspend fun saveToGallery(
 ): Boolean = withContext(Dispatchers.IO) {
     val name = "$prefix-${label.replace(' ', '-').lowercase(Locale.ROOT)}.png"
     runCatching {
-        val folder = "${Environment.DIRECTORY_PICTURES}/Spotishit"
+        val folder = "${Environment.DIRECTORY_PICTURES}/Spoti"
         if (PublicFiles.direct) {
             PublicFiles.allowed(context, ask = true)
             PublicFiles.create(context, folder, name, bitmap::writePng)

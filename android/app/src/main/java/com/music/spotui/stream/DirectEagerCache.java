@@ -215,7 +215,7 @@ public final class DirectEagerCache {
      */
     private static long fetch(Context context, String cdnUrl, String assetId, File target) throws Exception {
         DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
-                .setUserAgent("Spotishit/1.8.410 AndroidXMedia3/1.10.1")
+                .setUserAgent("Spoti/1.8.410 AndroidXMedia3/1.10.1")
                 .setConnectTimeoutMs(10_000)
                 .setReadTimeoutMs(15_000)
                 .setAllowCrossProtocolRedirects(true);

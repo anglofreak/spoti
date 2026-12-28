@@ -231,7 +231,7 @@ private fun DjHomeScreen(activity: Activity, engine: DjEngine, close: () -> Unit
                     Icon(Icons.Rounded.Close, contentDescription = Lang.t("Close"), tint = Color.White, modifier = Modifier.size(22.dp))
                 }
                 Text(
-                    Lang.t("Spotishit DJ"),
+                    Lang.t("Spoti DJ"),
                     color = Color.White,
                     fontFamily = AppTitle,
                     fontSize = 18.sp,

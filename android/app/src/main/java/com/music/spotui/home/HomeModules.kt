@@ -111,7 +111,7 @@ object HomeModules {
     val TILE_COUNTS = intArrayOf(2, 4, 6, 8)
 
     val PRESETS = listOf(
-        Preset("Spotishit", DEFAULT),
+        Preset("Spoti", DEFAULT),
         Preset(
             "Minimal",
             Arrangement(Layout.MINIMAL, DEFAULT_ORDER, setOf(Module.NOW_PLAYING), 8),

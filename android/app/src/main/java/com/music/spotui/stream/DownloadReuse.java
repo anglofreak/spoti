@@ -29,7 +29,7 @@ import java.util.concurrent.ExecutorService;
  * again. With download sources installed this runs at Direct's place in the Downloads order.
  */
 public final class DownloadReuse {
-    private static final ExecutorService WORK = Workers.single("Spotishit-save-cache");
+    private static final ExecutorService WORK = Workers.single("Spoti-save-cache");
     private static final Map<String, List<Object>> PENDING = new HashMap<>();
 
     private DownloadReuse() { }

@@ -23,7 +23,7 @@ import java.util.concurrent.TimeUnit;
 final class FrameworkTasks {
     static final Handler MAIN = new Handler(Looper.getMainLooper());
     static final Executor WORK = new ThreadPoolExecutor(1, 1, 15, TimeUnit.SECONDS,
-            new ArrayBlockingQueue<>(1), task -> new Thread(task, "Spotishit-Links"),
+            new ArrayBlockingQueue<>(1), task -> new Thread(task, "Spoti-Links"),
             new ThreadPoolExecutor.DiscardOldestPolicy());
 
     private FrameworkTasks() { }

@@ -1,10 +1,10 @@
 <!--
-Spotishit - an open music player framework.
-Copyright (C) 2026 Spotishit contributors.
+Spoti - an open music player framework.
+Copyright (C) 2026 Spoti contributors.
 
-This file is part of Spotishit and is distributed under the terms of the
+This file is part of Spoti and is distributed under the terms of the
 GNU Affero General Public License version 3. See LICENSE and NOTICE.md in
-the project root. Spotishit is not affiliated with, endorsed by, or
+the project root. Spoti is not affiliated with, endorsed by, or
 sponsored by any music streaming service.
 -->
 
@@ -34,7 +34,7 @@ The wire revision is 7. The host continues to support plugins of earlier revisio
 The wire revision is 6. The host continues to support plugins of earlier revisions.
 
 - **Live radio.** New capability `radio` (`CAP_RADIO`, bit 13) and sub-interface `IRadioProvider`, fetched through `ISpotishitPlugin.getRadioProvider()`, which is appended after every existing method so earlier transaction codes are unchanged. `getRadioHome` returns `RadioSection` rows (stations or genre tags), `searchStations` takes a name and an optional tag in the request bundle (`PluginContract.Radio` keys), and `resolveStation` returns a `RadioStation` with a current stream address just before playback.
-- **Host rules.** Spotishit plays only HTTPS stream addresses without user information, reads them without its media cache, and limits each radio call to 12 seconds.
+- **Host rules.** Spoti plays only HTTPS stream addresses without user information, reads them without its media cache, and limits each radio call to 12 seconds.
 - **Helpers.** `SandboxedExtension.RadioProviderStub` and `SpotishitPluginService.createRadioBinder()`.
 - **Tests.** Parcel round trips for `RadioStation` and `RadioSection`.
 

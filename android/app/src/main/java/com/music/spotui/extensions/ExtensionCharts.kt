@@ -216,7 +216,7 @@ object ExtensionCharts {
             readTimeout = 15_000
             instanceFollowRedirects = false
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "Spotishit-ExtensionStore")
+            setRequestProperty("User-Agent", "Spoti-ExtensionStore")
             if (body != null) {
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")

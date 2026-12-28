@@ -226,7 +226,7 @@ class CountScenarioTest {
         spotify.fates += Fate(reachesMs = 300L, repliesMs = 400L)
         player.skip(true)
         pass(60.0)
-        check("Spotishit went back", player.position() > 55_000L)
+        check("Spoti went back", player.position() > 55_000L)
     }
 
     /** The page went on to the song by itself while the start of it was under way. */
@@ -239,7 +239,7 @@ class CountScenarioTest {
             spotify.fates += Fate(reachesMs = 3_000L + step * 300L, repliesMs = 3_100L + step * 300L)
             while (player.song === songs[0]) pass(0.5)
             pass(50.0)
-            check("Spotishit went back", player.position() > 45_000L)
+            check("Spoti went back", player.position() > 45_000L)
         }
     }
 
@@ -254,7 +254,7 @@ class CountScenarioTest {
             spotify.fates += Fate(reachesMs = step * 500L, repliesMs = 100L + step * 500L)
             while (player.ledger.plays.size < 2) pass(0.5)
             pass(50.0)
-            check("Spotishit went back", player.position() > 45_000L)
+            check("Spoti went back", player.position() > 45_000L)
         }
     }
 

@@ -57,7 +57,7 @@ final class FlacLyricsTags {
             int position = commentPosition(blocks);
             Comment old =
                     position < 0
-                            ? new Comment("Spotishit", List.of())
+                            ? new Comment("Spoti", List.of())
                             : parse(blocks.get(position).data);
             Block comment = new Block(VORBIS_COMMENT, serialize(withLyrics(old, lyrics, ttml)));
             if (position >= 0) {

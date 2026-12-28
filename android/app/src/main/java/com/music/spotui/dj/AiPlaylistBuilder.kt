@@ -232,7 +232,7 @@ object AiPlaylistBuilder {
     }
 
     private const val PLAN_SYSTEM =
-        "You are Spotishit's playlist curator. You build one playlist for one specific listener. You receive their " +
+        "You are Spoti's playlist curator. You build one playlist for one specific listener. You receive their " +
             "listening profile, a numbered list of songs from their own library (L-numbers, with play counts, likes and " +
             "known style details), a numbered list of catalog songs they have not played that are related to their taste " +
             "and the request (N-numbers), and their request.\n" +

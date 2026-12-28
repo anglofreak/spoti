@@ -77,7 +77,7 @@ public final class DownloadMetadata {
         AppUse.INSTANCE.whenUsed(() -> {
             Log.i("SpotishitRepair", "saved music repair scheduled");
             new Handler(Looper.getMainLooper()).postDelayed(() -> {
-                Thread worker = new Thread(() -> repair(context.getApplicationContext()), "Spotishit-download-tags");
+                Thread worker = new Thread(() -> repair(context.getApplicationContext()), "Spoti-download-tags");
                 worker.setDaemon(true); worker.start();
             }, 2500L);
             return Unit.INSTANCE;

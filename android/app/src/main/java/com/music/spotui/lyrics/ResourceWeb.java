@@ -184,7 +184,7 @@ public final class ResourceWeb {
             } catch (Throwable error) {
                 Log.w(LOG_TAG, "WebView code release unavailable", error);
             }
-        }, "Spotishit-web-memory");
+        }, "Spoti-web-memory");
         worker.setDaemon(true);
         worker.start();
     }

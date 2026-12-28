@@ -119,7 +119,7 @@ object WearBridge {
     private lateinit var app: Application
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val io = Executors.newCachedThreadPool { r -> Thread(r, "Spotishit-wear").apply { isDaemon = true } }
+    private val io = Executors.newCachedThreadPool { r -> Thread(r, "Spoti-wear").apply { isDaemon = true } }
 
     @Volatile private var started = false
     private var watchNearby = false

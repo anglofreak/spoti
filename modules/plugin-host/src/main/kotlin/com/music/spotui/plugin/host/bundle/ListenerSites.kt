@@ -38,7 +38,7 @@ object ListenerSites {
             ?: return Result.failure(IllegalArgumentException("That address is not valid"))
         val scheme = uri.scheme?.lowercase(Locale.ROOT).orEmpty()
         if (scheme == "http") {
-            return Result.failure(IllegalArgumentException("Use an https:// address. Spotishit sends passwords only over encrypted connections"))
+            return Result.failure(IllegalArgumentException("Use an https:// address. Spoti sends passwords only over encrypted connections"))
         }
         if (scheme != "https") return Result.failure(IllegalArgumentException("The address must start with https://"))
         if (!uri.rawUserInfo.isNullOrEmpty()) {

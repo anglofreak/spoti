@@ -50,7 +50,7 @@ public final class NetworkNotice {
     private static final ConnectionLosses LOSSES = new ConnectionLosses();
     private static volatile boolean lastSnapshotValidatedOnline = true;
     private static volatile ConnectivitySnapshot lastSnapshot;
-    private static final ExecutorService SAVED_CHECK_EXECUTOR = Workers.single("Spotishit-network-saved");
+    private static final ExecutorService SAVED_CHECK_EXECUTOR = Workers.single("Spoti-network-saved");
 
     private static Handler main;
     private static ConnectivityManager manager;

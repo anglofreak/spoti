@@ -70,7 +70,7 @@ class DriveBackupTest {
         assertTrue(DriveBackup.changed(context))
         DriveBackup.save(context, api)
 
-        assertEquals(listOf("Spotishit/Backups/Samsung SM-S931U settings.json"), backups().map(drive::place))
+        assertEquals(listOf("Spoti/Backups/Samsung SM-S931U settings.json"), backups().map(drive::place))
         assertTrue(DriveBackup.others(context, api).isEmpty())
         assertTrue(DriveStore.now(context).savedAt > 0L)
     }
@@ -244,7 +244,7 @@ class DriveBackupTest {
         val label = DriveLabel("Samsung SM-S931U.json", mapOf(DriveApi.KIND to "backup", "device" to DriveStore.device(context)), "root")
         api.write(label, "{}".toRequestBody())
         DriveBackup.save(context, api)
-        assertEquals(listOf("Spotishit/Backups/Samsung SM-S931U settings.json"), backups().map(drive::place))
+        assertEquals(listOf("Spoti/Backups/Samsung SM-S931U settings.json"), backups().map(drive::place))
     }
 
     @Test

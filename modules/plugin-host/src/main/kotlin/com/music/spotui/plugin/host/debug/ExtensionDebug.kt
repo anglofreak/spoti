@@ -312,7 +312,7 @@ object ExtensionDebug {
     private fun Writer.writeLines(extensionId: String, header: String = "") {
         val stats = stats(extensionId)
         val format = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
-        append("Spotishit extension debug report\n")
+        append("Spoti extension debug report\n")
         append("Extension: ").append(extensionId).append('\n')
         append("Written: ").append(format.format(Date())).append('\n')
         if (header.isNotBlank()) append(header.trimEnd()).append('\n')

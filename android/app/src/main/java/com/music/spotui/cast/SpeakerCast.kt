@@ -560,7 +560,7 @@ object SpeakerCast {
         if (want) {
             runCatching {
                 val lock = wakeLock ?: (app.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
-                    .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "Spotishit:cast")
+                    .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "Spoti:cast")
                     .apply { setReferenceCounted(false) }
                     .also { wakeLock = it }
                 lock.acquire(WAKE_LOCK_MS)
@@ -568,7 +568,7 @@ object SpeakerCast {
             if (wifiLock == null) {
                 wifiLock = runCatching {
                     (app.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager)
-                        .createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "Spotishit:cast")
+                        .createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "Spoti:cast")
                         .apply { setReferenceCounted(false); acquire() }
                 }.getOrNull()
             }

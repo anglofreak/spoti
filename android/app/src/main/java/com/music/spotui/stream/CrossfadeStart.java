@@ -465,7 +465,7 @@ public final class CrossfadeStart {
                 p.epoch = epoch; p.begun = SystemClock.elapsedRealtime(); p.bearer = NbStream.bearer(); p.account = NativePrefetch.account();
                 pending = p;
                 Pending preparing = p;
-                Thread thread = new Thread(() -> resolve(context, preparing), "Spotishit-crossfade-prepare");
+                Thread thread = new Thread(() -> resolve(context, preparing), "Spoti-crossfade-prepare");
                 thread.setDaemon(true); thread.start();
             }
             if (p != null && p.player != null && p.player.getPlayerError() != null) {

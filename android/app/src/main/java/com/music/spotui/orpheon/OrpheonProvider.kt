@@ -1219,7 +1219,7 @@ class OrpheonProvider(
         callback: IDownloadCallback,
     ) {
         try {
-            val builder = Request.Builder().url(url).header("User-Agent", "Spotishit/${com.music.spotui.BuildConfig.VERSION_NAME}")
+            val builder = Request.Builder().url(url).header("User-Agent", "Spoti/${com.music.spotui.BuildConfig.VERSION_NAME}")
             for ((name, value) in headers) runCatching { builder.header(name, value) }
             val call = downloadClient.newCall(builder.build())
             activeDownloads[requestId] = call

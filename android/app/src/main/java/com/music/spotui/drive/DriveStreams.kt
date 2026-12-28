@@ -75,7 +75,7 @@ internal object DriveStreams {
     /** The files that the player gave up, with the time since start-up; they are left alone as long. */
     private val broken = ConcurrentHashMap<String, Long>()
 
-    private val readers = Workers.pool("Spotishit-drive-read", 2 * PARTS)
+    private val readers = Workers.pool("Spoti-drive-read", 2 * PARTS)
 
     /** The copy of [provider] for the song [trackId] and the quality [tier], or null. */
     fun find(context: Context, trackId: String, provider: String, tier: String): DriveCopy? =

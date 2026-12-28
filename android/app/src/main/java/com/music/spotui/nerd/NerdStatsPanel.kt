@@ -140,7 +140,7 @@ fun NerdStatsPanel(onClose: () -> Unit) {
 }
 
 private fun currentRows(context: Context): List<NerdStats.Row> {
-    val remote = TvCast.tvName.value?.let { "Spotishit TV · $it" }
+    val remote = TvCast.tvName.value?.let { "Spoti TV · $it" }
         ?: SpeakerCast.activeName.value?.let { "Google Cast · $it" }
     val source = listOf(SongPlayer.currentSource, SongPlayer.currentQuality)
         .map { it.trim() }

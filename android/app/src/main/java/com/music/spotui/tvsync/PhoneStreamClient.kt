@@ -47,7 +47,7 @@ object PhoneStreamClient {
     private class Known(val stream: ConfirmedPhoneStream, val atMs: Long)
 
     private val confirmed = ConcurrentHashMap<String, Known>()
-    private val worker = Workers.single("Spotishit-phone-prepare")
+    private val worker = Workers.single("Spoti-phone-prepare")
 
     @Volatile
     private var preparing: String? = null
@@ -173,7 +173,7 @@ object PhoneStreamClient {
     fun declinedFor(spotifyId: String): Declined? = declined[spotifyId.trim()]
 
     // Hints are sent one at a time; a newer hint of the same kind replaces one not yet sent.
-    private val hintWorker = Workers.single("Spotishit-phone-hints")
+    private val hintWorker = Workers.single("Spoti-phone-hints")
     private val pendingHints = ConcurrentHashMap<String, org.json.JSONObject>()
 
     /**

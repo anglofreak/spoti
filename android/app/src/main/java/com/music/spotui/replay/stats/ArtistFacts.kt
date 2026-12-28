@@ -382,7 +382,7 @@ object ArtistFacts {
     private const val FILE_NAME = "artist_facts.json"
     private const val PREFS = "spotishit_replay"
     private const val PREF_GENRES = "genres"
-    private const val USER_AGENT = "Spotishit/${BuildConfig.VERSION_NAME}"
+    private const val USER_AGENT = "Spoti/${BuildConfig.VERSION_NAME}"
     private const val MAX_NAME_LENGTH = 120
     private const val MAX_GENRES_PER_ARTIST = 2
     private const val MAX_ARTISTS = 4_000

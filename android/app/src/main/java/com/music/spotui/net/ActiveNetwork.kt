@@ -45,7 +45,7 @@ object ActiveNetwork {
     private const val ADDRESS = "https://api.spotify.com/"
 
     private val main = Handler(Looper.getMainLooper())
-    private val worker = Workers.pool("Spotishit-vpn-check", 2)
+    private val worker = Workers.pool("Spoti-vpn-check", 2)
     private val listeners = CopyOnWriteArrayList<Runnable>()
 
     /** The VPN the answer below belongs to, or null while the active network names a transport of its own. */

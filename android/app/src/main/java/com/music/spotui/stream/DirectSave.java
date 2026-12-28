@@ -67,7 +67,7 @@ public final class DirectSave {
                         public final void run() {
                             DirectSave.run(applicationContext, obj, obj2, j);
                         }
-                    }, "Spotishit-direct-save");
+                    }, "Spoti-direct-save");
                     thread.setDaemon(true);
                     thread.start();
                     return true;
@@ -92,7 +92,7 @@ public final class DirectSave {
         }
         String strBearer = NbStream.bearer();
         if (strBearer.isEmpty()) {
-            throw new IOException("Spotify session unavailable; open Spotishit again");
+            throw new IOException("Spotify session unavailable; open Spoti again");
         }
         if (!epochCurrent(j2)) {
             throw new IOException("Cancelled");
@@ -175,7 +175,7 @@ public final class DirectSave {
                 // Cover prefetch is optional.
             }
             if (!PlaybackDownloadAuth.awaitSession(context, epoch)) {
-                throw new IOException(epochCurrent(epoch) ? "Spotify session unavailable; open Spotishit again" : "Cancelled");
+                throw new IOException(epochCurrent(epoch) ? "Spotify session unavailable; open Spoti again" : "Cancelled");
             }
             wav = decrypt(context, track, trackId, durationMs, epoch, workspace, started);
             File target = new File(workspace, trackId + "-" + System.nanoTime() + ".m4a");
@@ -278,7 +278,7 @@ public final class DirectSave {
             httpURLConnection.setConnectTimeout(20000);
             httpURLConnection.setReadTimeout(30000);
             httpURLConnection.setInstanceFollowRedirects(true);
-            httpURLConnection.setRequestProperty("user-agent", "Spotishit/1.8.410 AndroidXMedia3/1.10.1");
+            httpURLConnection.setRequestProperty("user-agent", "Spoti/1.8.410 AndroidXMedia3/1.10.1");
             int responseCode = httpURLConnection.getResponseCode();
             if (responseCode < 200 || responseCode >= 300) {
                 throw new IOException("encrypted audio HTTP " + responseCode);

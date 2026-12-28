@@ -279,7 +279,7 @@ object SponsorSkip {
             .addQueryParameter("categories", categories)
             .addQueryParameter("actionTypes", "[\"skip\"]")
             .build()
-        val request = Request.Builder().url(url).header("X-CLIENT-NAME", "Spotishit").build()
+        val request = Request.Builder().url(url).header("X-CLIENT-NAME", "Spoti").build()
         return client.newCall(request).execute().use { response ->
             when {
                 // No segments for any id with that prefix.

@@ -770,7 +770,7 @@ public final class ProtectedSpotify {
                 ProtectedAudioOutput.configure(this.player);
                 trace("native output configured with media focus and unity app gain");
                 step("drm-setup");
-                DataSource.Factory readTimeoutMs = new DefaultHttpDataSource.Factory().setUserAgent("Spotishit/1.8.410 AndroidXMedia3/1.10.1").setConnectTimeoutMs(8000).setReadTimeoutMs(8000);
+                DataSource.Factory readTimeoutMs = new DefaultHttpDataSource.Factory().setUserAgent("Spoti/1.8.410 AndroidXMedia3/1.10.1").setConnectTimeoutMs(8000).setReadTimeoutMs(8000);
                 HttpMediaDrmCallback httpMediaDrmCallback = new HttpMediaDrmCallback(ProtectedSpotify.LICENSE, true, readTimeoutMs);
                 ProtectedWebAuth.State stateCurrent = ProtectedWebAuth.current(str2);
                 httpMediaDrmCallback.setKeyRequestProperty("Authorization", "Bearer " + (stateCurrent == null ? str2 : stateCurrent.bearer));

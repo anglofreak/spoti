@@ -106,7 +106,7 @@ class DriveApiTest {
             folders.backups
         }
         assertEquals(
-            listOf("Spotishit", "Spotishit/Backups", "Spotishit/Music", "Spotishit/Music/Ada", "Spotishit/Music/Ada/First", "Spotishit/Music/Ada/Second"),
+            listOf("Spoti", "Spoti/Backups", "Spoti/Music", "Spoti/Music/Ada", "Spoti/Music/Ada/First", "Spoti/Music/Ada/Second"),
             drive.files.values.map(drive::place).sorted(),
         )
     }

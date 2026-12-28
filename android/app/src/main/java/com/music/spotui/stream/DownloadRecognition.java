@@ -819,7 +819,7 @@ public final class DownloadRecognition {
         Set<File> dirs = new LinkedHashSet<>();
         File musicRoot = safeCanonicalFile(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC));
         if (musicRoot != null) {
-            dirs.add(safeCanonicalFile(new File(musicRoot, "Spotishit")));
+            dirs.add(safeCanonicalFile(new File(musicRoot, "Spoti")));
             dirs.add(safeCanonicalFile(new File(musicRoot, "spotui")));
             try {
                 SharedPreferences prefs = context.getSharedPreferences(MUSIC_PREFS, Context.MODE_PRIVATE);
@@ -840,7 +840,7 @@ public final class DownloadRecognition {
         File extMusic = context.getExternalFilesDir(Environment.DIRECTORY_MUSIC);
         if (extMusic != null) {
             dirs.add(safeCanonicalFile(extMusic));
-            dirs.add(safeCanonicalFile(new File(extMusic, "Spotishit")));
+            dirs.add(safeCanonicalFile(new File(extMusic, "Spoti")));
         }
         dirs.add(safeCanonicalFile(new File(context.getFilesDir(), "downloads")));
         dirs.add(safeCanonicalFile(new File(context.getFilesDir(), "music")));

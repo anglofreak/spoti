@@ -83,11 +83,11 @@ object CastMediaServer {
         socket.bind(InetSocketAddress(0))
         server = socket
         val executor = ThreadPoolExecutor(0, 6, 30, TimeUnit.SECONDS, java.util.concurrent.SynchronousQueue()) { r ->
-            Thread(r, "Spotishit-cast-serve").apply { isDaemon = true }
+            Thread(r, "Spoti-cast-serve").apply { isDaemon = true }
         }
         executor.rejectedExecutionHandler = ThreadPoolExecutor.DiscardPolicy()
         pool = executor
-        Thread({ acceptLoop(socket) }, "Spotishit-cast-accept").apply { isDaemon = true }.start()
+        Thread({ acceptLoop(socket) }, "Spoti-cast-accept").apply { isDaemon = true }.start()
         Log.i(TAG, "serving on port ${socket.localPort}")
     }
 

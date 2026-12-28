@@ -41,7 +41,7 @@ import org.json.JSONObject;
 public final class LyricsImport {
     private static final String TAG = "SpotishitTtml";
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final ExecutorService WORK = Workers.single("Spotishit-ttml-import");
+    private static final ExecutorService WORK = Workers.single("Spoti-ttml-import");
     private static final Object CACHE_LOCK = new Object();
 
     /** The lyrics read last and the file they came from. Guarded by {@link #CACHE_LOCK}. */
@@ -178,7 +178,7 @@ public final class LyricsImport {
             Song song = new Song(id, view.title(), duration);
             Activity activity = activity(view.getContext());
             if (!(activity instanceof ComponentActivity)) {
-                status(id, "Open the lyrics screen from Spotishit to import a file.");
+                status(id, "Open the lyrics screen from Spoti to import a file.");
                 return;
             }
             openPicker((ComponentActivity) activity, bridge, song);
@@ -306,7 +306,7 @@ public final class LyricsImport {
                 }
                 new AtomicFile(file).delete();
                 cache("", null);
-                status(id, "Removed your TTML. Spotishit is using its normal lyric sources again.");
+                status(id, "Removed your TTML. Spoti is using its normal lyric sources again.");
                 reload(bridge);
                 LyricsEmbed.refresh(context, id);
             } catch (Throwable error) {

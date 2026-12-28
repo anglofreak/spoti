@@ -52,7 +52,7 @@ internal object PodcastFeeds {
     // Feed indexes kept at once; each can hold hundreds of episodes.
     private const val MAX_INDEXES = 8
     private const val MAX_FEEDS_TRIED = 2
-    private const val USER_AGENT = "Spotishit podcast player"
+    private const val USER_AGENT = "Spoti podcast player"
 
     /** One episode read from a feed. [key] is the normalized title. */
     data class Entry(

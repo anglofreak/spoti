@@ -1,23 +1,23 @@
 <!--
-Spotishit - an open music player framework.
-Copyright (C) 2026 Spotishit contributors.
+Spoti - an open music player framework.
+Copyright (C) 2026 Spoti contributors.
 
-This file is part of Spotishit and is distributed under the terms of the
+This file is part of Spoti and is distributed under the terms of the
 GNU Affero General Public License version 3. See LICENSE and NOTICE.md in
-the project root. Spotishit is not affiliated with, endorsed by, or
+the project root. Spoti is not affiliated with, endorsed by, or
 sponsored by any music streaming service.
 -->
 
-# Spotishit Plugin Architecture
+# Spoti Plugin Architecture
 
 ## 1. Overview
 
-Spotishit is an Android music player framework (`com.music.spotishit`, Java/Kotlin namespace `com.music.spotui`) consisting of a user interface, local playback engine, audio DSP pipeline, offline download manager, and plugin host. Content sources, remote playback integrations, and alternative web-player engines are provided by external plugins distributed as separate Android applications (APKs) from independent repositories.
+Spoti is an Android music player framework (`com.music.spotishit`, Java/Kotlin namespace `com.music.spotui`) consisting of a user interface, local playback engine, audio DSP pipeline, offline download manager, and plugin host. Content sources, remote playback integrations, and alternative web-player engines are provided by external plugins distributed as separate Android applications (APKs) from independent repositories.
 
 This architecture replaces tightly coupled built-in source implementations with a versioned plugin contract while keeping the host core clean:
 
-1. **Sandboxed mode (default):** Each plugin runs as a separate installed Android APK under its own Linux UID and OS process. Communication with Spotishit crosses process boundaries strictly through versioned AIDL Binder interfaces, `ParcelFileDescriptor` byte streams/pipes, and explicit `Intent` launches.
-2. **Dangerous mode (explicit opt-in per plugin):** A plugin that declares it requires in-process execution (for example, to host an embedded browser runtime sharing audio focus and playback telemetry inside the Spotishit process) can be loaded into Spotishit's process via an isolated `ClassLoader` only after explicit user consent on a dedicated warning screen.
+1. **Sandboxed mode (default):** Each plugin runs as a separate installed Android APK under its own Linux UID and OS process. Communication with Spoti crosses process boundaries strictly through versioned AIDL Binder interfaces, `ParcelFileDescriptor` byte streams/pipes, and explicit `Intent` launches.
+2. **Dangerous mode (explicit opt-in per plugin):** A plugin that declares it requires in-process execution (for example, to host an embedded browser runtime sharing audio focus and playback telemetry inside the Spoti process) can be loaded into Spoti's process via an isolated `ClassLoader` only after explicit user consent on a dedicated warning screen.
 
 The host also accepts sources that are part of the app (`BuiltInProvider`). They take part in matching, playback and downloads through the same dispatcher and the same user-defined order as plugins. Direct is always registered. `BuiltInYouTube` registers a YouTube source while the license service declines Direct on the device and the YouTube plugin is not installed, so that such a device has a source without any plugin; installing the plugin removes it again.
 
@@ -25,10 +25,10 @@ The host also accepts sources that are part of the app (`BuiltInProvider`). They
 
 ## 2. Design Goals and Boundaries
 
-- **Process isolation by default:** Faults, crashes, network retries, or native dependencies in content plugins must not destabilize the Spotishit player process unless the user explicitly enables Dangerous Mode for a specific plugin.
-- **Zero reflection into host internals for sandboxed plugins:** Sandboxed plugins have no access to Spotishit memory, `SongPlayer`, `ExoPlayer`, `SharedPreferences`, or internal `filesDir`.
-- **Host-owned playback and storage:** Spotishit owns ExoPlayer rendering, DSP (`SoundProcessor`), local audio cache, queue management, per-network gating (`Wi-Fi` / `Cellular`), per-track source pinning, and final download persistence (`DownloadCache`). Plugins supply track matches, stream descriptors or file descriptors, downloaded bytes written to a host-supplied `ParcelFileDescriptor`, lyrics, declarative settings, or remote device state.
-- **Neutral interoperability:** Plugin discovery and IPC contracts describe observable capability boundaries (metadata matching, URL/FD resolution, playback state notifications, remote transport control) without coupling Spotishit to third-party service internals.
+- **Process isolation by default:** Faults, crashes, network retries, or native dependencies in content plugins must not destabilize the Spoti player process unless the user explicitly enables Dangerous Mode for a specific plugin.
+- **Zero reflection into host internals for sandboxed plugins:** Sandboxed plugins have no access to Spoti memory, `SongPlayer`, `ExoPlayer`, `SharedPreferences`, or internal `filesDir`.
+- **Host-owned playback and storage:** Spoti owns ExoPlayer rendering, DSP (`SoundProcessor`), local audio cache, queue management, per-network gating (`Wi-Fi` / `Cellular`), per-track source pinning, and final download persistence (`DownloadCache`). Plugins supply track matches, stream descriptors or file descriptors, downloaded bytes written to a host-supplied `ParcelFileDescriptor`, lyrics, declarative settings, or remote device state.
+- **Neutral interoperability:** Plugin discovery and IPC contracts describe observable capability boundaries (metadata matching, URL/FD resolution, playback state notifications, remote transport control) without coupling Spoti to third-party service internals.
 
 ---
 
@@ -36,7 +36,7 @@ The host also accepts sources that are part of the app (`BuiltInProvider`). They
 
 ### 3.1 Package Visibility (Android 11+ / API 30+)
 
-Spotishit builds with `compileSdk 36` and `minSdk 26`. For package visibility, the host and plugins declare `<queries>` entries in `AndroidManifest.xml`:
+Spoti builds with `compileSdk 36` and `minSdk 26`. For package visibility, the host and plugins declare `<queries>` entries in `AndroidManifest.xml`:
 
 **Host (`com.music.spotishit`) manifest:**
 ```xml
@@ -56,7 +56,7 @@ Spotishit builds with `compileSdk 36` and `minSdk 26`. For package visibility, t
 
 ### 3.2 Plugin Service Declaration
 
-Each plugin exposes an exported `<service>` with an `<intent-filter>` for `com.music.spotishit.action.PLUGIN` and `<meta-data>` tags describing its static identity before Spotishit ever binds to it:
+Each plugin exposes an exported `<service>` with an `<intent-filter>` for `com.music.spotishit.action.PLUGIN` and `<meta-data>` tags describing its static identity before Spoti ever binds to it:
 
 ```xml
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
@@ -111,7 +111,7 @@ Each plugin exposes an exported `<service>` with an `<intent-filter>` for `com.m
 | Metadata Key | Type | Required | Description |
 | --- | --- | --- | --- |
 | `com.music.spotishit.plugin.ID` | `String` | Yes | Globally unique stable identifier (reverse-DNS recommended, e.g. `com.music.spotui.plugin.monochrome`). |
-| `com.music.spotishit.plugin.NAME` | `String` | Yes | Human-readable display name shown in Spotishit Settings and Now Playing source labels. |
+| `com.music.spotishit.plugin.NAME` | `String` | Yes | Human-readable display name shown in Spoti Settings and Now Playing source labels. |
 | `com.music.spotishit.plugin.DESCRIPTION` | `String` | No | Short factual description shown in the plugin manager list and approval dialog. |
 | `com.music.spotishit.plugin.AUTHOR` | `String` | No | Author or organization string. |
 | `com.music.spotishit.plugin.API_VERSION` | `int` | Yes | Wire revision (`1` for v1, `2` for v1.1). |
@@ -142,19 +142,19 @@ Manifest `CAPABILITIES` tokens map 1:1 to bit flags in `PluginContract.Capabilit
 | `connect_devices` | `CAP_CONNECT_DEVICES` | `1 << 5` | Reports remote Connect devices and handles playback transfer/pause on remote endpoints. |
 | `playback_observer` | `CAP_PLAYBACK_OBSERVER` | `1 << 6` | Subscribes (opt-in) to host playback state, position, and queue updates via `IPlaybackObserver`. |
 | `remote_control` | `CAP_REMOTE_CONTROL` | `1 << 7` | Dispatches remote transport commands (`play`, `pause`, `seek`, `skip`, `transfer`) to `IPlaybackHostControl`. |
-| `settings_schema` | `CAP_SETTINGS_SCHEMA` | `1 << 8` | Exposes declarative settings items rendered natively by Spotishit. |
+| `settings_schema` | `CAP_SETTINGS_SCHEMA` | `1 << 8` | Exposes declarative settings items rendered natively by Spoti. |
 | `settings_activity` | `CAP_SETTINGS_ACTIVITY` | `1 << 9` | Provides a plugin-owned settings `Activity` launched by explicit `Intent`. |
 | `auth_activity` | `CAP_AUTH_ACTIVITY` | `1 << 10` | Provides a plugin-owned sign-in/account `Activity` launched by explicit `Intent`. |
-| `dangerous_in_process` | `CAP_DANGEROUS_IN_PROCESS` | `1 << 11` | Requests Dangerous Mode classloading into the Spotishit process. |
+| `dangerous_in_process` | `CAP_DANGEROUS_IN_PROCESS` | `1 << 11` | Requests Dangerous Mode classloading into the Spoti process. |
 | `picker_activity` | `CAP_PICKER_ACTIVITY` | `1 << 12` | Exposes a per-track picker Activity and override results. |
-| `radio` | `CAP_RADIO` | `1 << 13` | Lists live radio stations through `IRadioProvider` (API 1.5, wire revision 6). Spotishit plays the returned HTTPS stream itself. |
+| `radio` | `CAP_RADIO` | `1 << 13` | Lists live radio stations through `IRadioProvider` (API 1.5, wire revision 6). Spoti plays the returned HTTPS stream itself. |
 
 ### 3.5 Discovery Lifecycle
 
-1. Spotishit queries `PackageManager.queryIntentServices(Intent(ACTION_PLUGIN), GET_META_DATA)` on startup and on `ACTION_PACKAGE_ADDED` / `ACTION_PACKAGE_CHANGED` / `ACTION_PACKAGE_REMOVED`.
-2. For each resolved `ResolveInfo`, Spotishit reads static manifest `<meta-data>`, computes the APK signing certificate SHA-256 via `PackageManager.GET_SIGNING_CERTIFICATES`, and checks compatibility (`API_VERSION` and `MIN_HOST_API_VERSION`).
+1. Spoti queries `PackageManager.queryIntentServices(Intent(ACTION_PLUGIN), GET_META_DATA)` on startup and on `ACTION_PACKAGE_ADDED` / `ACTION_PACKAGE_CHANGED` / `ACTION_PACKAGE_REMOVED`.
+2. For each resolved `ResolveInfo`, Spoti reads static manifest `<meta-data>`, computes the APK signing certificate SHA-256 via `PackageManager.GET_SIGNING_CERTIFICATES`, and checks compatibility (`API_VERSION` and `MIN_HOST_API_VERSION`).
 3. **Unapproved plugins are never bound.** They appear in **Settings → Plugins** in a *Pending approval* state showing package name, developer-declared capabilities, and signing fingerprint.
-4. Once approved (and enabled), Spotishit binds the service (`BIND_AUTO_CREATE`), verifies `ISpotishitPlugin.getPluginInfo(HOST_API_VERSION)`, calls `initialize(hostConfig, hostCallback)`, and caches sub-interface binders (`IMediaSourcePlugin`, `IDownloadProvider`, `ILyricsProvider`, `IConnectPlugin`, `IPluginSettingsProvider`, and from API 1.5 `IRadioProvider`) matching declared capabilities.
+4. Once approved (and enabled), Spoti binds the service (`BIND_AUTO_CREATE`), verifies `ISpotishitPlugin.getPluginInfo(HOST_API_VERSION)`, calls `initialize(hostConfig, hostCallback)`, and caches sub-interface binders (`IMediaSourcePlugin`, `IDownloadProvider`, `ILyricsProvider`, `IConnectPlugin`, `IPluginSettingsProvider`, and from API 1.5 `IRadioProvider`) matching declared capabilities.
 
 ---
 
@@ -162,7 +162,7 @@ Manifest `CAPABILITIES` tokens map 1:1 to bit flags in `PluginContract.Capabilit
 
 ### 4.1 Custom Signature-less Permission
 
-Android `signature` protection level prevents independently signed third-party APKs from binding or sharing permissions with Spotishit. Therefore, Spotishit defines custom `normal` permissions:
+Android `signature` protection level prevents independently signed third-party APKs from binding or sharing permissions with Spoti. Therefore, Spoti defines custom `normal` permissions:
 
 ```xml
 <permission
@@ -176,11 +176,11 @@ Android `signature` protection level prevents independently signed third-party A
 
 Because `protectionLevel="normal"` is granted at install time without prompting, Android permissions alone do not enforce trust. Trust is enforced symmetrically by both sides:
 
-### 4.2 Host-Side Enforcement (Spotishit)
+### 4.2 Host-Side Enforcement (Spoti)
 
 1. **Package + Signing Certificate Allowlist:** Approval is keyed by `(packageName, signingCertSha256)`. If an installed plugin's signing certificate changes across an update, its approval is automatically revoked and must be re-approved by the user.
-2. **Bound Capability Filtering:** Spotishit only exposes `IPlaybackHostControl` or registers `IPlaybackObserver` if the approved plugin explicitly declared `remote_control` or `playback_observer` and the user approved those capabilities.
-3. **File Descriptor Isolation:** For stream pipes and downloads, Spotishit never exposes filesystem paths inside `filesDir` or `cacheDir`; it passes a `ParcelFileDescriptor` with the minimum required access mode (write-only for downloads, read end kept by ExoPlayer for stream pipes).
+2. **Bound Capability Filtering:** Spoti only exposes `IPlaybackHostControl` or registers `IPlaybackObserver` if the approved plugin explicitly declared `remote_control` or `playback_observer` and the user approved those capabilities.
+3. **File Descriptor Isolation:** For stream pipes and downloads, Spoti never exposes filesystem paths inside `filesDir` or `cacheDir`; it passes a `ParcelFileDescriptor` with the minimum required access mode (write-only for downloads, read end kept by ExoPlayer for stream pipes).
 
 ### 4.3 Plugin-Side Enforcement (`SpotishitPluginService`)
 
@@ -188,7 +188,7 @@ Because `protectionLevel="normal"` is granted at install time without prompting,
 
 1. Resolves packages associated with `callingUid` via `PackageManager.getPackagesForUid(callingUid)`.
 2. Rejects any caller that does not own `com.music.spotishit`.
-3. Verifies `com.music.spotishit`'s signing certificate digest against `PluginContract.HOST_SIGNING_CERT_SHA256` (`afd8e5082cd64cd42e6d32b7d3ab639c2cd81111cccd5d70c35a21311050476f`). Debug builds of a plugin may optionally allow additional developer-configured host package/signature pins for testing local Spotishit builds.
+3. Verifies `com.music.spotishit`'s signing certificate digest against `PluginContract.HOST_SIGNING_CERT_SHA256` (`afd8e5082cd64cd42e6d32b7d3ab639c2cd81111cccd5d70c35a21311050476f`). Debug builds of a plugin may optionally allow additional developer-configured host package/signature pins for testing local Spoti builds.
 
 ---
 
@@ -255,7 +255,7 @@ Structured error payload (Section 8).
 - `Bundle extras`
 
 #### `TrackDescriptor`
-Canonical track identity assembled by Spotishit for matching, streaming, downloads, and lyrics. The dispatcher asks the app-provided metadata resolver for missing ISRC or duration before matching, prefetching, downloading, and fetching lyrics. If the catalog lacks either value, the existing null or zero sentinel remains.
+Canonical track identity assembled by Spoti for matching, streaming, downloads, and lyrics. The dispatcher asks the app-provided metadata resolver for missing ISRC or duration before matching, prefetching, downloading, and fetching lyrics. If the catalog lacks either value, the existing null or zero sentinel remains.
 - `String spotishitTrackId` (internal key or URI)
 - `String spotifyTrackId` (22-character Base62 ID, nullable)
 - `String isrc` (12-character ISRC, nullable)
@@ -336,7 +336,7 @@ Batch hint for speculative match caching and intro buffering.
 #### `DownloadRequest`
 - `String requestId`
 - `TrackDescriptor track`
-- `ParcelFileDescriptor targetFd` (writable FD opened by Spotishit)
+- `ParcelFileDescriptor targetFd` (writable FD opened by Spoti)
 - `String preferredQuality`
 - `long resumeOffsetBytes`
 - `Bundle extras`
@@ -371,7 +371,7 @@ Batch hint for speculative match caching and intro buffering.
 - `Bundle extras`
 
 #### `RemoteCommand`
-Inbound remote playback command sent by a Connect plugin to Spotishit.
+Inbound remote playback command sent by a Connect plugin to Spoti.
 - `int commandType` (`1=PLAY`, `2=PAUSE`, `3=RESUME`, `4=SEEK`, `5=SKIP_NEXT`, `6=SKIP_PREV`, `7=TRANSFER`, `8=SET_SHUFFLE`, `9=SET_REPEAT`, `10=SET_VOLUME`, `11=ALIGN_QUEUE`)
 - `String trackUri`
 - `String spotifyTrackId`
@@ -412,7 +412,7 @@ The player supplies the pause reason and context URI. The host publishes changes
 Short-lived credentials returned by the broker. Fields are nullable `accessToken` and `clientToken`, `expiresAtEpochMs`, `signedOut`, optional `PluginError`, and `extras`. The broker may return null when access is unavailable.
 
 #### `SettingItem`
-Declarative settings row rendered inside Spotishit Settings. For `TEXT`, display `stringValue` in an editable field and submit edits using `updateSettingString`.
+Declarative settings row rendered inside Spoti Settings. For `TEXT`, display `stringValue` in an editable field and submit edits using `updateSettingString`.
 - `String key`
 - `int type` (`0=GROUP`, `1=HINT`, `2=TOGGLE`, `3=CHOICE`, `4=SLIDER`, `5=ACTION`, `6=STATUS_BADGE`, `7=LAUNCH_SETTINGS`, `8=LAUNCH_AUTH`, `9=TEXT`)
 - `String title`
@@ -655,13 +655,13 @@ For expired or rejected URLs, call `PluginDispatcher.refreshPlayback(track, prov
 
 ### 7.1 Binder Threading Rules
 
-- **Host rule:** Spotishit never invokes synchronous AIDL methods from the Android main/UI thread. All plugin queries run on bounded host coroutine dispatchers / worker pools.
+- **Host rule:** Spoti never invokes synchronous AIDL methods from the Android main/UI thread. All plugin queries run on bounded host coroutine dispatchers / worker pools.
 - **Plugin rule:** Binder calls arrive on an arbitrary Android Binder thread pool thread. Plugins must not mutate UI state directly from Binder callbacks and should offload network or blocking I/O to their own executors/coroutines for `oneway` methods (`prefetchHints`, callbacks) while returning promptly on synchronous calls.
 - **`oneway` backpressure:** High-frequency state updates (`notifyLocalTrackPlayback`, `onPlaybackStateChanged`, `onProgress`, `prefetchHints`) are `oneway` so neither side stalls on the other's event loop.
 
 ### 7.2 Operation Timeout Budgets
 
-Spotishit enforces per-operation timeouts using cancellation tokens (`Job` / request epoch) so a slow or hung plugin never blocks playback dispatch:
+Spoti enforces per-operation timeouts using cancellation tokens (`Job` / request epoch) so a slow or hung plugin never blocks playback dispatch:
 
 | Operation | Default Host Timeout | Behavior on Timeout |
 | --- | --- | --- |
@@ -680,12 +680,12 @@ Spotishit enforces per-operation timeouts using cancellation tokens (`Job` / req
 1. **Stream Pipes (`TRANSPORT_PIPE_FD`):**
    - When returning a pipe created with `ParcelFileDescriptor.createReliablePipe()` or `createPipe()`, the plugin duplicates/returns the **read end** in `StreamResult.streamFd`, closes its local copy of the read end immediately after marshaling, and streams bytes into the **write end** on a background thread.
    - The plugin closes the write end cleanly on EOF, or calls `closeWithError(reason)` on failure.
-   - Spotishit wraps the read end inside an ExoPlayer `DataSource` and closes it when playback stops, skips, or seeks past end.
+   - Spoti wraps the read end inside an ExoPlayer `DataSource` and closes it when playback stops, skips, or seeks past end.
 2. **Seekable File Descriptors (`TRANSPORT_SEEKABLE_FD`):**
    - For pre-buffered or chunk-cached files inside the plugin's own private storage, the plugin opens a read-only FD (`ParcelFileDescriptor.MODE_READ_ONLY`) and passes it in `StreamResult.streamFd` with `seekable = true`.
 3. **Downloads (`DownloadRequest.targetFd`):**
-   - Spotishit creates a temporary file in its private staging directory, passes an open read-write FD to the plugin, and closes its local write copy only after verifying completion via `IDownloadCallback.onCompleted` before atomically committing the file into `DownloadCache`.
-   - On `onFailed` or cancellation, Spotishit closes the FD and deletes the staging file.
+   - Spoti creates a temporary file in its private staging directory, passes an open read-write FD to the plugin, and closes its local write copy only after verifying completion via `IDownloadCallback.onCompleted` before atomically committing the file into `DownloadCache`.
+   - On `onFailed` or cancellation, Spoti closes the FD and deletes the staging file.
 4. **Transaction Size Limit:** Android Binder imposes a ~1 MB per-process transaction buffer limit. Large payloads (audio bytes, large TTML/JSON lyrics > 256 KB) must cross via `ParcelFileDescriptor` (`streamFd`, `targetFd`, `contentFd`) or HTTP URL rather than inline `byte[]` or `String` values.
 
 ---
@@ -711,9 +711,9 @@ All recoverable failures return a structured `PluginError` rather than throwing 
 
 ### Pinned Track Semantics
 
-Spotishit supports per-track pinning (`Tune.pin` equivalent). When `TrackDescriptor.pinned == true`:
-- Spotishit suppresses network/quality auto-skip heuristics for that plugin.
-- If the pinned plugin returns `ERROR_NOT_FOUND` or fails stream resolution, Spotishit **does not fall back** to another provider; it pauses playback and shows `PluginError.userMessage` (or `"<PluginName> doesn't have this track"`).
+Spoti supports per-track pinning (`Tune.pin` equivalent). When `TrackDescriptor.pinned == true`:
+- Spoti suppresses network/quality auto-skip heuristics for that plugin.
+- If the pinned plugin returns `ERROR_NOT_FOUND` or fails stream resolution, Spoti **does not fall back** to another provider; it pauses playback and shows `PluginError.userMessage` (or `"<PluginName> doesn't have this track"`).
 
 ---
 
@@ -724,7 +724,7 @@ Spotishit supports per-track pinning (`Tune.pin` equivalent). When `TrackDescrip
 | Aspect | Sandboxed Mode (Default) | Dangerous Mode (Opt-In) |
 | --- | --- | --- |
 | Execution boundary | Separate APK process & Linux UID | Loaded in-process via `PathClassLoader` / `createPackageContext(..., CONTEXT_INCLUDE_CODE)` |
-| Memory & storage isolation | Complete OS isolation | Shares Spotishit process memory, storage access, and lifecycle |
+| Memory & storage isolation | Complete OS isolation | Shares Spoti process memory, storage access, and lifecycle |
 | Exposed host API | AIDL interfaces (`ISpotishitPlugin`, `IHostCallback`, `IPlaybackHostControl`) | AIDL metadata + `SpotishitDangerousHost` Java/Kotlin interfaces |
 | Default state after install | Pending approval (disabled until approved) | Pending approval; Dangerous Mode remains **OFF** even after normal approval |
 | Signing key rotation | Re-approval required | Dangerous Mode immediately disabled + re-consent required |
@@ -798,9 +798,9 @@ A plugin requesting in-process execution **never** loads in-process automaticall
    - Plugin name, package ID, version, and signing certificate SHA-256
    - Author-supplied `DANGEROUS_REASON`
    - Explicit risk disclosures:
-     - Runs directly inside Spotishit's process and memory space
+     - Runs directly inside Spoti's process and memory space
      - Can read active account state, queues, playback history, and host storage
-     - Bugs or crashes in the plugin can crash Spotishit
+     - Bugs or crashes in the plugin can crash Spoti
      - Automatically disabled if the plugin's signing certificate changes
 3. Confirmation requires an explicit affirmative action (**Enable in-process access**, optionally protected by a brief delay or confirmation checkbox).
-4. Spotishit records the granted certificate pin `(packageName, certSha256, dangerousApproved = true)` and prompts a clean initialization/restart if required by the native web engine.
+4. Spoti records the granted certificate pin `(packageName, certSha256, dangerousApproved = true)` and prompts a clean initialization/restart if required by the native web engine.

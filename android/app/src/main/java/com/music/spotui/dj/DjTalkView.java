@@ -43,7 +43,7 @@ final class DjTalkView extends View implements DjEngine.Listener {
         density = context.getResources().getDisplayMetrics().density;
         name = Lang.t("AI DJ");
         skip = Lang.t("TAP TO SKIP");
-        Lang.describe(this, "Spotishit DJ is talking. Tap to skip.");
+        Lang.describe(this, "Spoti DJ is talking. Tap to skip.");
     }
 
     @Override

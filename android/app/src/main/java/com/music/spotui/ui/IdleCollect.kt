@@ -136,7 +136,7 @@ object IdleCollect {
     /** Releases memory on a background-priority thread; false when a step has to wait. */
     private suspend fun release(entry: LifecycleOwner): Boolean {
         val finished = CompletableDeferred<Boolean>()
-        thread(name = "Spotishit-idle-release", isDaemon = true) {
+        thread(name = "Spoti-idle-release", isDaemon = true) {
             Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
             finished.complete(
                 BackgroundMemory.releaseWhileShown {

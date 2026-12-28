@@ -436,7 +436,7 @@ private fun ColourSharing(editor: Editor) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         ShareButton(copyLabel.text, Modifier.weight(1f)) {
             val code = ThemeStore.share(ThemeStore.currentName(context), ThemeStore.palette(ThemeStore.current(context)))
-            clipboard.setPrimaryClip(ClipData.newPlainText("Spotishit colours", code))
+            clipboard.setPrimaryClip(ClipData.newPlainText("Spoti colours", code))
             copyLabel.confirm()
         }
         ShareButton("Paste", Modifier.weight(1f)) {

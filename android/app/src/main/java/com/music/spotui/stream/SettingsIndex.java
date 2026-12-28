@@ -101,7 +101,7 @@ public final class SettingsIndex {
         b.page(about, ABOUT, "version info information website github open source licence license");
         b.page("Extensions", EXTENSIONS, "plugins add-ons addons sources install store");
         b.page("Listening history", HISTORY, "recently played recent songs plays stats statistics top");
-        b.page("Spotishit TV", TV, "television cast casting android tv pair big screen");
+        b.page("Spoti TV", TV, "television cast casting android tv pair big screen");
 
         // Appearance.
         // Designs, colours, fonts, bars, effects, Your Library and Now Playing are all edited in Customize.
@@ -256,7 +256,7 @@ public final class SettingsIndex {
         b.row("Reset gestures and buttons", GESTURES, "restore default controls", gestures);
         b.page("Navigation", NAVIGATION, "tabs bottom bar tab bar start page startup", controls);
         b.row("Tabs in the bar", NAVIGATION, "bottom bar tabs reorder", controls, "Navigation");
-        b.row("Open Spotishit on", NAVIGATION, "start tab start page launch", controls, "Navigation");
+        b.row("Open Spoti on", NAVIGATION, "start tab start page launch", controls, "Navigation");
         b.row("Reset navigation", NAVIGATION, "restore default tabs", controls, "Navigation");
         b.row("Vibration", CONTROLS, "haptic feedback touch vibrate buzz tap", controls);
         b.row("Quick Settings tile", CONTROLS, "quick settings tile notification shade pull down play pause shortcut", controls);

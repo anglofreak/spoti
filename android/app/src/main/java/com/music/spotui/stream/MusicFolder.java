@@ -56,7 +56,7 @@ public final class MusicFolder {
     private static final String BACKUP_DIR = "retag-backup";
     private static volatile Context app;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final ExecutorService WORK = Workers.single("Spotishit-music-folder");
+    private static final ExecutorService WORK = Workers.single("Spoti-music-folder");
 
     private MusicFolder() { }
 
@@ -92,8 +92,8 @@ public final class MusicFolder {
     }
 
     static String folder(Context context) {
-        String name = preferences(context).getString("folder", "Spotishit");
-        return "Music/" + (validFolder(name) ? name : "Spotishit") + "/";
+        String name = preferences(context).getString("folder", "Spoti");
+        return "Music/" + (validFolder(name) ? name : "Spoti") + "/";
     }
 
     static String extension(File source) {
@@ -739,7 +739,7 @@ public final class MusicFolder {
                     if (local == null || !local.isFile()) { return null; }
                     index(context, song, local);
                     removeOwned(context, previous, local);
-                    MAIN.post(() -> Lang.toast(context, "Saved in Spotishit instead", Toast.LENGTH_LONG).show());
+                    MAIN.post(() -> Lang.toast(context, "Saved in Spoti instead", Toast.LENGTH_LONG).show());
                     return local;
                 } catch (Exception fallbackError) { Log.w("SpotishitDownloads", "private save also failed; source retained " + fallbackError.getClass().getSimpleName()); }
             }
@@ -778,7 +778,7 @@ public final class MusicFolder {
             SettingsKit.header(column, "Downloads");
             if (chosen == null) { folderRow(context, column); }
             moveRow(context, column);
-            if (chosen == null) { SettingsKit.footer(column, "Files stay on your phone after Spotishit is uninstalled."); }
+            if (chosen == null) { SettingsKit.footer(column, "Files stay on your phone after Spoti is uninstalled."); }
         });
     }
 
@@ -789,7 +789,7 @@ public final class MusicFolder {
             EditText input = new EditText(context);
             Haptics.follow(input);
             input.setSingleLine(true);
-            input.setText(preferences(context).getString("folder", "Spotishit"));
+            input.setText(preferences(context).getString("folder", "Spoti"));
             input.setSelectAllOnFocus(true);
             AlertDialog dialog = Lang.positive(AppAlert.form(context, "Folder inside Music", input), "Save", null).create();
             dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {

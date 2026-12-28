@@ -235,7 +235,7 @@ public final class AutoBackup {
         long now = System.currentTimeMillis();
         if (!force && !due(now, p.getLong("last", 0L), p.getString("hash", ""), hash)) return Result.UNCHANGED;
         if (!hasAccess(app, uri)) {
-            p.edit().putString("error", "Spotishit can't reach the backup file any more. Choose it again.").apply();
+            p.edit().putString("error", "Spoti can't reach the backup file any more. Choose it again.").apply();
             return Result.NO_ACCESS;
         }
         byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
@@ -243,11 +243,11 @@ public final class AutoBackup {
             writeFully(app.getContentResolver(), uri, bytes);
         } catch (FileNotFoundException | SecurityException error) {
             Log.w(TAG, "backup file unavailable: " + error.getClass().getSimpleName());
-            p.edit().putString("error", "Spotishit can't reach the backup file any more. Choose it again.").apply();
+            p.edit().putString("error", "Spoti can't reach the backup file any more. Choose it again.").apply();
             return Result.MISSING;
         } catch (Throwable error) {
             Log.w(TAG, "backup failed: " + error.getClass().getSimpleName());
-            p.edit().putString("error", "The last backup didn't finish. Spotishit tries again tomorrow.").apply();
+            p.edit().putString("error", "The last backup didn't finish. Spoti tries again tomorrow.").apply();
             return Result.FAILED;
         }
         p.edit().putLong("last", now).putString("hash", hash).remove("error").apply();

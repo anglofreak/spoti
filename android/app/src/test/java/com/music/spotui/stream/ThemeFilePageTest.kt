@@ -103,7 +103,7 @@ class ThemeFilePageTest {
         }
         ThemeFiles.open(context, editor)
         waitForEnd(answered(file))
-        assertEquals("Not a Spotishit theme", editor.notice)
+        assertEquals("Not a Spoti theme", editor.notice)
         assertNotSame(Looper.getMainLooper().thread, reader)
     }
 

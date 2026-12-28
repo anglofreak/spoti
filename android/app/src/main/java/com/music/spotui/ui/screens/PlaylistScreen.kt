@@ -491,7 +491,7 @@ private const val LOGO_ZOOM = 1.12f
 internal fun SpotuiCircularLogo(
     size: Dp,
     modifier: Modifier = Modifier,
-    contentDescription: String = "Spotishit",
+    contentDescription: String = "Spoti",
 ) {
     val resources = LocalContext.current.resources
     val pixels = with(LocalDensity.current) { (size * LOGO_ZOOM).roundToPx() }

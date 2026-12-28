@@ -44,7 +44,7 @@ class FileInUseTest {
         player.setMediaItem(MediaItem.fromUri(SONG))
         player.prepare()
         assertTrue(SongPlayer.isReadingFile(SONG))
-        assertFalse(SongPlayer.isReadingFile("/storage/emulated/0/Music/Spotishit/other.m4a"))
+        assertFalse(SongPlayer.isReadingFile("/storage/emulated/0/Music/Spoti/other.m4a"))
 
         player.stop()
         assertFalse(SongPlayer.isReadingFile(SONG))
@@ -66,6 +66,6 @@ class FileInUseTest {
     }
 
     private companion object {
-        const val SONG = "/storage/emulated/0/Music/Spotishit/Song - Artist [1].m4a"
+        const val SONG = "/storage/emulated/0/Music/Spoti/Song - Artist [1].m4a"
     }
 }

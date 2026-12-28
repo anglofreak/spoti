@@ -204,7 +204,7 @@ internal class ExtensionInstaller(
         // The shared client follows redirects by default.
         val request = Request.Builder()
             .url(address)
-            .header("User-Agent", "Spotishit/${BuildConfig.VERSION_NAME}")
+            .header("User-Agent", "Spoti/${BuildConfig.VERSION_NAME}")
             .build()
         SharedHttp.base.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("Download failed (HTTP ${response.code})")

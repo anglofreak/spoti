@@ -23,7 +23,7 @@ import java.util.concurrent.ExecutorService;
 /** Decodes the cover of the song away from the main thread and shows it in the head of the page. */
 final class LyricsCover {
     /** Decodes covers and the pictures of contributors, one after the other. */
-    static final ExecutorService MEDIA_WORK = Workers.single("Spotishit-native-lyrics-art");
+    static final ExecutorService MEDIA_WORK = Workers.single("Spoti-native-lyrics-art");
     /** The side of the decoded cover, as large as the full screen shows it at most. */
     private static final int COVER_SIDE = 112;
 

@@ -60,7 +60,7 @@ public final class PlaybackArtists {
     private static final int SHEET = 0xff202b2f;
     private static final String LOADING = "Loading artists…";
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final ExecutorService WORK = Workers.pool("Spotishit-artists", 3);
+    private static final ExecutorService WORK = Workers.pool("Spoti-artists", 3);
     private static WeakReference<NavController> navigation = new WeakReference<>(null);
     private static WeakReference<Dialog> active = new WeakReference<>(null);
 

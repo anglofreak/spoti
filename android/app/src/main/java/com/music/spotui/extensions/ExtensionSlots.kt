@@ -55,7 +55,7 @@ abstract class AppExtensionSlot : ExtensionSlotService() {
     }
 
     internal var memory: Memory = ProcessMemory
-    internal var worker: ScheduledExecutorService = Workers.timer("Spotishit-memory")
+    internal var worker: ScheduledExecutorService = Workers.timer("Spoti-memory")
 
     /** The size of the Java heap after the last collection of [onRest]. Only the worker uses it. */
     private var restedBytes = 0L

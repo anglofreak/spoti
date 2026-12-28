@@ -1,6 +1,6 @@
 # Debugging extensions
 
-Spotishit keeps a debug journal for every extension: sandboxed `.sxt` bundles, extensions
+Spoti keeps a debug journal for every extension: sandboxed `.sxt` bundles, extensions
 installed as separate apps, and built-in providers such as Orpheon scripts. Use it to find out
 why an extension was not asked, what it answered, how long it took, and what it fetched.
 

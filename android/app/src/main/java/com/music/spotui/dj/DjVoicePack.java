@@ -303,7 +303,7 @@ final class DjVoicePack {
         HttpURLConnection connection = (HttpURLConnection) new URL(address).openConnection();
         connection.setConnectTimeout(15000);
         connection.setReadTimeout(30000);
-        connection.setRequestProperty("User-Agent", "Spotishit");
+        connection.setRequestProperty("User-Agent", "Spoti");
         try {
             int code = connection.getResponseCode();
             if (code != HttpURLConnection.HTTP_OK) {

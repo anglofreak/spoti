@@ -25,7 +25,7 @@ fix and credit you in the release notes unless you prefer to stay anonymous.
 
 In scope:
 
-- the Spotishit app and its Android TV flavor;
+- the Spoti app and its Android TV flavor;
 - the plugin host: discovery, signature checks, consent, the sandbox and the AIDL interfaces;
 - the encrypted phone and TV pairing and sync protocol;
 - the extension catalog verification and the update check.

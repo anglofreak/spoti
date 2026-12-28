@@ -57,7 +57,7 @@ object SongRecognition {
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/json")
             connection.setRequestProperty("Content-Language", "en_US")
-            connection.setRequestProperty("User-Agent", "Spotishit/${BuildConfig.VERSION_NAME} (Android ${Build.VERSION.RELEASE})")
+            connection.setRequestProperty("User-Agent", "Spoti/${BuildConfig.VERSION_NAME} (Android ${Build.VERSION.RELEASE})")
             connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             when (val code = connection.responseCode) {
                 404 -> JSONObject().put("match", false)

@@ -41,7 +41,7 @@ class ProtoAndConnectStateTest {
         val descriptor = ConnectStateProto.DeviceDescriptor(
             deviceId = "0123456789abcdef0123456789abcdef01234567",
             sessionId = "fedcba9876543210fedcba9876543210",
-            displayName = "Spotishit",
+            displayName = "Spoti",
             clientId = "d8a5ed958d274c2e8ee717e6a4b0971d",
             softwareVersion = "1.0.0",
             deviceType = ConnectDeviceType.SMARTPHONE,

@@ -233,7 +233,7 @@ public final class SeekStudio {
             final String failure = style == null ? (error == null ? "Could not read the skin" : error) : null;
             new Handler(Looper.getMainLooper()).post(() ->
                     result.done(style == null ? null : () -> SeekStyle.apply(app, style), failure));
-        }, "Spotishit-seek-skin").start();
+        }, "Spoti-seek-skin").start();
     }
 
     private static String skinName(Context c, Uri uri) {

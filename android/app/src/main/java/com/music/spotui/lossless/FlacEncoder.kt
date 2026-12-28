@@ -41,7 +41,7 @@ class FlacEncoder(
     val channels: Int,
     val bitsPerSample: Int,
     val blockSize: Int = DEFAULT_BLOCK_SIZE,
-    vendor: String = "Spotishit",
+    vendor: String = "Spoti",
     comments: List<Pair<String, String>> = emptyList(),
     pictures: List<Picture> = emptyList(),
     paddingBytes: Int = DEFAULT_PADDING,

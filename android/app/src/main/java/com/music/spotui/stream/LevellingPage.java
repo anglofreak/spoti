@@ -98,7 +98,7 @@ final class LevellingPage {
         int learned = MeasuredLoudness.learned(context);
         String measured = learned == 0
                 ? "No songs measured yet."
-                : "Spotishit has measured " + learned + (learned == 1 ? " song." : " songs.");
+                : "Spoti has measured " + learned + (learned == 1 ? " song." : " songs.");
         group(context, content, "Learned songs");
         hint(
                 context, content,
@@ -110,7 +110,7 @@ final class LevellingPage {
                 "Songs are measured again as you listen",
                 () -> AppAlert.confirm(
                         context, "Forget measured volumes?",
-                        "Spotishit measures each song again the next time it plays.", "Forget",
+                        "Spoti measures each song again the next time it plays.", "Forget",
                         () -> {
                             MeasuredLoudness.forgetAll(context);
                             reopen.run();

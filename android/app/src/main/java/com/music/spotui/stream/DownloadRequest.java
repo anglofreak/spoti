@@ -46,7 +46,7 @@ public final class DownloadRequest {
                 new Handler(Looper.getMainLooper()).post(() -> Lang.toast(context,
                         "Choose a download source", Toast.LENGTH_LONG).show());
             }
-            NbStream.legacy("markDownloading", new Class[]{Object.class, boolean.class, String.class}, song, false, "Open Spotishit to choose a download source.");
+            NbStream.legacy("markDownloading", new Class[]{Object.class, boolean.class, String.class}, song, false, "Open Spoti to choose a download source.");
             DownloadReuse.complete(callback, false);
             Log.i("SpotishitDownloads", "no download source took this track");
             return true;

@@ -91,7 +91,7 @@ public final class MemoryProbe {
             MAIN.post(() -> execute(operation, tag, argument));
             return;
         }
-        Thread worker = new Thread(() -> execute(operation, tag, argument), "Spotishit-probe");
+        Thread worker = new Thread(() -> execute(operation, tag, argument), "Spoti-probe");
         worker.setDaemon(true);
         worker.start();
     }

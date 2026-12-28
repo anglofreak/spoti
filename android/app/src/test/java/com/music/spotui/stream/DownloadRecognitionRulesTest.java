@@ -111,11 +111,11 @@ public final class DownloadRecognitionRulesTest {
                 "", "", "Never Gonna Give You Up (Remaster)", "Rick Astley", "",
                 213_500L, 8_000_000L, 320_000, false, false, false, 1000L, false);
         DownloadRecognitionRules.AudioCandidate byIsrc = candidate(
-                "/Music/Spotishit/Track [1111111111111111111111].flac",
+                "/Music/Spoti/Track [1111111111111111111111].flac",
                 "1111111111111111111111", "USRC17607839", "Track", "Rick Astley", "",
                 213_000L, 28_000_000L, 900_000, true, true, false, 2000L, false);
         DownloadRecognitionRules.AudioCandidate byId = candidate(
-                "/Music/Spotishit/Never Gonna Give You Up - Rick Astley [4uLU6hMCjMI75M1A2tKUQC].m4a",
+                "/Music/Spoti/Never Gonna Give You Up - Rick Astley [4uLU6hMCjMI75M1A2tKUQC].m4a",
                 "spotify:track:4uLU6hMCjMI75M1A2tKUQC", "", "Never Gonna Give You Up", "Rick Astley", "",
                 213_000L, 6_000_000L, 256_000, false, false, false, 3000L, false);
 
@@ -143,10 +143,10 @@ public final class DownloadRecognitionRulesTest {
         DownloadRecognitionRules.TrackQuery query = new DownloadRecognitionRules.TrackQuery(
                 102, "", "5555555555555555555555", "", "Midnight City", "M83", 243_000L);
         DownloadRecognitionRules.AudioCandidate good = candidate(
-                "/Music/Spotishit/Midnight City - M83 [102] (1).m4a",
+                "/Music/Spoti/Midnight City - M83 [102] (1).m4a",
                 "", "", "Midnight City", "M83", "", 0L, 1000L, 0, false, false, false, 0, false);
         DownloadRecognitionRules.AudioCandidate wrongArtist = candidate(
-                "/Music/Spotishit/Midnight City - Other Artist [102].m4a",
+                "/Music/Spoti/Midnight City - Other Artist [102].m4a",
                 "", "", "Midnight City", "Other Artist", "", 0L, 1000L, 0, false, false, false, 0, false);
         assertEquals(DownloadRecognitionRules.MatchKind.LEGACY_FILENAME, DownloadRecognitionRules.matchKind(query, good));
         assertEquals(DownloadRecognitionRules.MatchKind.NONE, DownloadRecognitionRules.matchKind(query, wrongArtist));
@@ -157,7 +157,7 @@ public final class DownloadRecognitionRulesTest {
         List<DownloadRecognitionRules.AudioCandidate> library = new java.util.ArrayList<>();
         for (int i = 0; i < 2_500; i++) {
             library.add(candidate(
-                    "/Music/Spotishit/Track " + i + " - Artist [" + (i + 1) + "].m4a",
+                    "/Music/Spoti/Track " + i + " - Artist [" + (i + 1) + "].m4a",
                     "", "", "Track " + i, "Artist", "", 180_000L,
                     1000L, 0, false, false, false, 0L, false));
         }
@@ -179,7 +179,7 @@ public final class DownloadRecognitionRulesTest {
         DownloadRecognitionRules.TrackQuery query = new DownloadRecognitionRules.TrackQuery(
                 523868137, "", "3UaFnnUo80mv431WHEzaj9", "", "Implicit Demand For Proof", "Twenty One Pilots", 291_933L);
         DownloadRecognitionRules.AudioCandidate saved = candidate(
-                "/Music/Spotishit/Implicit Demand For Proof - Twenty One Pilots [523868137].m4a",
+                "/Music/Spoti/Implicit Demand For Proof - Twenty One Pilots [523868137].m4a",
                 "", "", "Implicit Demand For Proof - Twenty One Pilots [523868137]", "<unknown>",
                 "", 291_933L, 1000L, 0, false, false, false, 0L, false);
         assertEquals(DownloadRecognitionRules.MatchKind.LEGACY_FILENAME, DownloadRecognitionRules.matchKind(query, saved));
@@ -190,7 +190,7 @@ public final class DownloadRecognitionRulesTest {
         DownloadRecognitionRules.TrackQuery query = new DownloadRecognitionRules.TrackQuery(
                 102, "", "5555555555555555555555", "GBAAA1111111", "Midnight City", "M83", 243_000L);
         DownloadRecognitionRules.AudioCandidate liveDifferentIsrc = candidate(
-                "/Music/Spotishit/Midnight City - M83.mp3",
+                "/Music/Spoti/Midnight City - M83.mp3",
                 "", "GBAAA2222222", "Midnight City", "M83", "Live",
                 243_000L, 7_000_000L, 320_000, false, false, false, 1000L, false);
 
@@ -240,11 +240,11 @@ public final class DownloadRecognitionRulesTest {
                 "", "US1112223334", "Song Title", "Main Artist", "",
                 200_000L, 3_200_000L, 128_000, false, false, false, 1000L, false);
         DownloadRecognitionRules.AudioCandidate mp3HighComplete = candidate(
-                "/Music/Spotishit/Song Title - Main Artist [2222222222222222222222].mp3",
+                "/Music/Spoti/Song Title - Main Artist [2222222222222222222222].mp3",
                 "2222222222222222222222", "US1112223334", "Song Title", "Main Artist", "Album",
                 200_000L, 8_000_000L, 320_000, false, true, true, 2000L, false);
         DownloadRecognitionRules.AudioCandidate flac = candidate(
-                "/Music/Spotishit/Song Title - Main Artist [2222222222222222222222] (1).flac",
+                "/Music/Spoti/Song Title - Main Artist [2222222222222222222222] (1).flac",
                 "2222222222222222222222", "US1112223334", "Song Title (Remaster)", "Main Artist", "",
                 200_500L, 25_000_000L, 950_000, true, false, false, 5000L, false);
 
@@ -262,10 +262,10 @@ public final class DownloadRecognitionRulesTest {
 
         // Lossy tiebreaker: bitrate -> tags complete -> oldest timestamp.
         DownloadRecognitionRules.AudioCandidate sparseOlder = candidate(
-                "/Music/Spotishit/A (1).m4a", "", "GB1234567890", "A", "B", "",
+                "/Music/Spoti/A (1).m4a", "", "GB1234567890", "A", "B", "",
                 180_000L, 5_760_000L, 256_000, false, false, false, 1000L, false);
         DownloadRecognitionRules.AudioCandidate fullNewer = candidate(
-                "/Music/Spotishit/A.m4a", "3333333333333333333333", "GB1234567890", "A", "B", "Alb",
+                "/Music/Spoti/A.m4a", "3333333333333333333333", "GB1234567890", "A", "B", "Alb",
                 180_000L, 5_760_000L, 256_000, false, true, true, 9000L, false);
         List<DownloadRecognitionRules.DuplicateGroup> tieGroups = DownloadRecognitionRules.groupDuplicates(
                 Arrays.asList(sparseOlder, fullNewer));
@@ -273,7 +273,7 @@ public final class DownloadRecognitionRulesTest {
         assertEquals(fullNewer.path, tieGroups.get(0).keep.path);
 
         DownloadRecognitionRules.AudioCandidate equallyFullOldest = candidate(
-                "/Music/Spotishit/A-old.m4a", "3333333333333333333333", "GB1234567890", "A", "B", "Alb",
+                "/Music/Spoti/A-old.m4a", "3333333333333333333333", "GB1234567890", "A", "B", "Alb",
                 180_000L, 5_760_000L, 256_000, false, true, true, 500L, false);
         List<DownloadRecognitionRules.DuplicateGroup> ageGroups = DownloadRecognitionRules.groupDuplicates(
                 Arrays.asList(fullNewer, equallyFullOldest));

@@ -45,7 +45,7 @@ object DownloadPanel {
 
     private const val TAG = "SpotishitDownloads"
 
-    private val scanner = Workers.single("Spotishit-download-scan")
+    private val scanner = Workers.single("Spoti-download-scan")
     /**
      * The list downloads the sheet can show, oldest first: every batch that is still running, and
      * the batch opened last. Each list has its own batch, so opening the sheet for a second list

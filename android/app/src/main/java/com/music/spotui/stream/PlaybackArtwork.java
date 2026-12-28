@@ -72,7 +72,7 @@ public final class PlaybackArtwork {
     private static final ThreadPoolExecutor WORK = new ThreadPoolExecutor(
             1, 1, 20, TimeUnit.SECONDS, new LinkedBlockingQueue<>(96),
             run -> {
-                Thread thread = new Thread(run, "Spotishit-artwork");
+                Thread thread = new Thread(run, "Spoti-artwork");
                 thread.setDaemon(true);
                 return thread;
             },
@@ -101,7 +101,7 @@ public final class PlaybackArtwork {
         context = owner.getApplicationContext();
         store = new PlaybackArtworkStore(context.getFilesDir());
         installed = true;
-        Thread repair = new Thread(PlaybackArtwork::repair, "Spotishit-artwork-repair");
+        Thread repair = new Thread(PlaybackArtwork::repair, "Spoti-artwork-repair");
         repair.setDaemon(true);
         repair.start();
     }

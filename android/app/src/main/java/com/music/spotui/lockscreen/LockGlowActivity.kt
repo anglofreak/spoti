@@ -99,7 +99,7 @@ class LockGlowActivity : ComponentActivity() {
             .setTitle(Lang.t("Remember your background"))
             .setMessage(
                 Lang.format(
-                    "Spotishit puts your own lock screen picture back whenever music stops. {}",
+                    "Spoti puts your own lock screen picture back whenever music stops. {}",
                     if (canAsk) {
                         Lang.t("Android only lets apps read the current wallpaper with \"All files access\". You can allow it, or pick the picture yourself.")
                     } else {
@@ -161,7 +161,7 @@ class LockGlowActivity : ComponentActivity() {
             chooser.launch(LockGlow.chooserIntent(this))
         } catch (_: ActivityNotFoundException) {
             runCatching { chooser.launch(Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER)) }
-                .onSuccess { toast("Choose \"Spotishit lock screen\"") }
+                .onSuccess { toast("Choose \"Spoti lock screen\"") }
                 .onFailure {
                     toast("Not available on this phone")
                     finishSetup()

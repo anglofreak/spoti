@@ -78,7 +78,7 @@ object OffloadCheck {
         // The processor may sleep as soon as the chip has its data or is paused, which would delay
         // the check and the end of the pause.
         private val awake = app.getSystemService(PowerManager::class.java)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Spotishit:offload")
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Spoti:offload")
             .apply { setReferenceCounted(false) }
 
         private val renew = Runnable {

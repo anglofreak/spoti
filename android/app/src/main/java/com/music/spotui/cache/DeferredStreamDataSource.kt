@@ -264,7 +264,7 @@ class DeferredStreamDataSource(
         @JvmStatic
         fun isSourceUnavailable(error: Throwable?): Boolean =
             generateSequence(error) { it.cause }.take(12).any { it is SourceUnavailableException }
-        const val USER_AGENT = "Spotishit/${com.music.spotui.BuildConfig.VERSION_NAME}"
+        const val USER_AGENT = "Spoti/${com.music.spotui.BuildConfig.VERSION_NAME}"
 
         /** Brief delay before starting lookahead so the cached intro gets first CPU/IO priority. */
         const val DEFAULT_EARLY_DELAY_MS = 150L
@@ -279,7 +279,7 @@ class DeferredStreamDataSource(
         private const val LOOKUP_WAIT_MS = 20_000L
 
         private val EARLY_POOL: ExecutorService = Executors.newCachedThreadPool { runnable ->
-            Thread(runnable, "Spotishit-early-stream").apply { isDaemon = true }
+            Thread(runnable, "Spoti-early-stream").apply { isDaemon = true }
         }
 
         fun isPlaceholder(url: String?): Boolean =

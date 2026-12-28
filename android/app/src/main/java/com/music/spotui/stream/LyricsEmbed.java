@@ -35,7 +35,7 @@ import org.json.JSONObject;
 /** Framework component for lyrics embed. */
 public final class LyricsEmbed {
     private static final String TAG = "SpotishitLyrics";
-    private static final ExecutorService WORK = Workers.single("Spotishit-lyrics-embed");
+    private static final ExecutorService WORK = Workers.single("Spoti-lyrics-embed");
 
     /** True on a thread that is re-saving files with new lyrics, so those saves queue no further lookups. */
     private static final ThreadLocal<Boolean> REFRESHING = new ThreadLocal<>();

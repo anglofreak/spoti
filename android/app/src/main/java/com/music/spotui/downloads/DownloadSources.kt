@@ -117,9 +117,9 @@ object DownloadSources {
      * verify a file made from a lossy one; they are cleared when read and the files are checked again.
      */
     private const val VERSION = 2
-    private val writer = Workers.single("Spotishit-download-sources")
+    private val writer = Workers.single("Spoti-download-sources")
     /** Runs the spectrum check on saved FLAC files one at a time, at low priority. */
-    private val checker = Workers.background("Spotishit-download-check")
+    private val checker = Workers.background("Spoti-download-check")
     private val lock = Any()
     @Volatile private var loaded: MutableMap<String, Source>? = null
 

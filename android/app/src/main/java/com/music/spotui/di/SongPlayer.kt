@@ -3259,7 +3259,7 @@ object SongPlayer {
         markPlayerLocality(p, isLocal = false)
         SoundFx.prepareTrack(appContext, p, song)
         val http = DefaultHttpDataSource.Factory()
-            .setUserAgent("Spotishit")
+            .setUserAgent("Spoti")
             .setAllowCrossProtocolRedirects(false)
         p.setMediaSource(DefaultMediaSourceFactory(DefaultDataSource.Factory(appContext, http)).createMediaSource(item))
         watchRadioTitles(p, query, token, station)

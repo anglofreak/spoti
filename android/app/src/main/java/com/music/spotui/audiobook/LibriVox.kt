@@ -87,7 +87,7 @@ object LibriVox {
         return chapters.mapIndexed { index, chapter -> chapter.copy(number = index + 1) }
     }
     private const val API = "https://librivox.org/api/feed/audiobooks/"
-    private const val USER_AGENT = "Spotishit audiobook player"
+    private const val USER_AGENT = "Spoti audiobook player"
     private const val SUMMARY_FIELDS = "{id,title,description,language,totaltimesecs,authors,url_iarchive,url_zip_file,url_librivox,url_text_source}"
 
     private val client: OkHttpClient by lazy {

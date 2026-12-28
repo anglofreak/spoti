@@ -132,7 +132,7 @@ object DiagnosticLog {
                 val send = Intent(Intent.ACTION_SEND)
                     .setType("text/plain")
                     .putExtra(Intent.EXTRA_STREAM, uri)
-                    .putExtra(Intent.EXTRA_SUBJECT, "Spotishit log")
+                    .putExtra(Intent.EXTRA_SUBJECT, "Spoti log")
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 val chooser = Intent.createChooser(send, Lang.t("Share log"))
                 if (context !is android.app.Activity) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -149,7 +149,7 @@ object DiagnosticLog {
         val text = redact(collect(app))
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         val name = "spotishit-log-$stamp.txt"
-        val folder = Environment.DIRECTORY_DOWNLOADS + "/Spotishit"
+        val folder = Environment.DIRECTORY_DOWNLOADS + "/Spoti"
         if (PublicFiles.direct) {
             if (!PublicFiles.allowed(app, ask = true)) return null
             return PublicFiles.create(app, folder, name) { it.write(text.toByteArray(Charsets.UTF_8)) }
@@ -176,7 +176,7 @@ object DiagnosticLog {
         } catch (_: Throwable) {
             "?"
         }
-        out.append("Spotishit ").append(version)
+        out.append("Spoti ").append(version)
             .append(" | Android ").append(Build.VERSION.RELEASE)
             .append(" | ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
             .append(" | saved ").append(Date()).append('\n')

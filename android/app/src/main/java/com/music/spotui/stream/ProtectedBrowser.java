@@ -81,7 +81,7 @@ public final class ProtectedBrowser {
                 }
                 if (textView == null) {
                     textView = new TextView(activity);
-                    Lang.setText(textView, "← Return to Spotishit");
+                    Lang.setText(textView, "← Return to Spoti");
                     textView.setTextSize(14.0f);
                     textView.setTextColor(-16777216);
                     textView.setTypeface(Typeface.DEFAULT, 1);
@@ -97,7 +97,7 @@ public final class ProtectedBrowser {
                     viewGroup.addView(textView, layoutParams);
                     set("returnToAppControl", textView);
                 }
-                Lang.describe(textView, "Return to Spotishit");
+                Lang.describe(textView, "Return to Spoti");
                 textView.setMinHeight(dp(activity, 48));
                 textView.setElevation(dp(activity, 100));
                 textView.setEnabled(true);

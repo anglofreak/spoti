@@ -531,7 +531,7 @@ class LockGlowWallpaperService : WallpaperService() {
             textRestMs = LockGlowLyrics.RESTS
             if (song == null) {
                 // The wallpaper preview before any song has played shows where the lyrics go.
-                if (isPreview) lyrics.drawTitle(canvas, alpha, "Your lyrics appear here", "Spotishit", accent)
+                if (isPreview) lyrics.drawTitle(canvas, alpha, "Your lyrics appear here", "Spoti", accent)
                 return
             }
             if (song.lyrics) {

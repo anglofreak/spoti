@@ -214,7 +214,7 @@ public final class BackgroundMemory {
                         });
                     }
                 }
-            }, "Spotishit-memory");
+            }, "Spoti-memory");
             worker.setDaemon(true);
             worker.start();
         }
@@ -390,7 +390,7 @@ public final class BackgroundMemory {
                     });
                 }
             }
-        }, "Spotishit-memory");
+        }, "Spoti-memory");
         worker.setDaemon(true);
         worker.start();
     }
@@ -458,7 +458,7 @@ public final class BackgroundMemory {
                     }
                 });
             }
-        }, "Spotishit-memory-check");
+        }, "Spoti-memory-check");
         worker.setDaemon(true);
         worker.start();
     };
@@ -843,7 +843,7 @@ public final class BackgroundMemory {
                         }
                     });
                 }
-            }, "Spotishit-memory");
+            }, "Spoti-memory");
             worker.setDaemon(true);
             worker.start();
         } }, 12000L);
@@ -946,7 +946,7 @@ public final class BackgroundMemory {
             } finally {
                 RUNNING.set(false);
             }
-        }, "Spotishit-memory");
+        }, "Spoti-memory");
         worker.setDaemon(true);
         worker.start();
     }

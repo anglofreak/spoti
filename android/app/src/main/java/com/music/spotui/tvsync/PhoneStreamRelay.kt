@@ -89,7 +89,7 @@ object PhoneStreamRelay {
     private val sessions = ConcurrentHashMap<String, Session>()
 
     // Loads the start of a newly resolved stream into the phone's cache, one at a time.
-    private val warmer = Workers.single("Spotishit-relay-warm")
+    private val warmer = Workers.single("Spoti-relay-warm")
     private const val WARM_BYTES = 1L shl 20
 
     // Drops written bytes; used when only the cache should be filled (works on every API level).

@@ -334,7 +334,7 @@ private fun CodeSheet(item: SpotifyCodeState.Item, onDismiss: () -> Unit) {
             }
             Spacer(Modifier.height(14.dp))
             Text(
-                Lang.t("Point the Spotify app or Spotishit's scanner at this code to open it."),
+                Lang.t("Point the Spotify app or Spoti's scanner at this code to open it."),
                 color = Muted,
                 fontSize = 13.sp,
                 textAlign = TextAlign.Center,
@@ -524,7 +524,7 @@ private fun ScannerDialog(onDismiss: () -> Unit) {
                     } else {
                         state = ScanState.Problem(
                             Lang.t("Can't open this yet"),
-                            Lang.t("This code points to something Spotishit can't open yet."),
+                            Lang.t("This code points to something Spoti can't open yet."),
                         )
                     }
                 }
@@ -633,7 +633,7 @@ private fun ScannerDialog(onDismiss: () -> Unit) {
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            cameraError?.let { Lang.t(it) } ?: Lang.t("Spotishit uses the camera only while this scanner is open."),
+                            cameraError?.let { Lang.t(it) } ?: Lang.t("Spoti uses the camera only while this scanner is open."),
                             color = Muted,
                             fontSize = 14.sp,
                             textAlign = TextAlign.Center,

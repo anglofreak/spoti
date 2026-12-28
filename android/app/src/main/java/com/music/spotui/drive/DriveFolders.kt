@@ -23,7 +23,7 @@ internal class DriveFolders(private val api: DriveApi) {
     }
     private val home: String by lazy {
         // The listener may have moved this folder or given it another name.
-        (api.list(HOME).firstOrNull() ?: api.createFolder("Spotishit", HOME, color = RED)).id
+        (api.list(HOME).firstOrNull() ?: api.createFolder("Spoti", HOME, color = RED)).id
     }
 
     val backups: String by lazy { folder("Backups", home) }

@@ -46,7 +46,7 @@ sealed class MeaningResult {
 object Genius {
 
     private const val BASE = "https://genius.com/api"
-    private const val USER_AGENT = "Spotishit"
+    private const val USER_AGENT = "Spoti"
     private const val MAX_NOTES = 150
 
     /** Finds the song and reads its description and annotations. Blocking; call off the main thread. */

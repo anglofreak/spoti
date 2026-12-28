@@ -706,7 +706,7 @@ class PluginProviderBridge(private val host: PluginHost) : ProviderBridge {
         val done = CompletableDeferred<Boolean>()
         val worker = Thread({
             done.complete(runCatching { commitOutcome(appContext, model, outcome) }.getOrDefault(false))
-        }, "Spotishit-plugin-save")
+        }, "Spoti-plugin-save")
         worker.isDaemon = true
         worker.start()
         val result = withTimeoutOrNull(DownloadRules.SAVE_LIMIT_MS) { done.await() }

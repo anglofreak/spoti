@@ -85,7 +85,7 @@ class TvCompanionService : Service() {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channel = NotificationChannel(
             CHANNEL_ID,
-            Lang.t("Spotishit TV Companion"),
+            Lang.t("Spoti TV Companion"),
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
             description = Lang.t("Keeps local Wi-Fi sync and phone download streaming available for paired TVs.")
@@ -106,7 +106,7 @@ class TvCompanionService : Service() {
         }
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_devices)
-            .setContentTitle(Lang.t("Spotishit TV Companion"))
+            .setContentTitle(Lang.t("Spoti TV Companion"))
             .setContentText(subtitle)
             .setOngoing(true)
             .setSilent(true)

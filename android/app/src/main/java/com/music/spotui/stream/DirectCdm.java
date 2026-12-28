@@ -960,7 +960,7 @@ public final class DirectCdm {
         httpURLConnection.setDoOutput(true);
         httpURLConnection.setInstanceFollowRedirects(true);
         httpURLConnection.setRequestProperty("Content-Type", "application/octet-stream");
-        httpURLConnection.setRequestProperty("user-agent", "Spotishit/1.8.410 AndroidXMedia3/1.10.1");
+        httpURLConnection.setRequestProperty("user-agent", "Spoti/1.8.410 AndroidXMedia3/1.10.1");
         if (str2 != null && str2.length() > 0) {
             httpURLConnection.setRequestProperty("Authorization", "Bearer " + str2);
         }

@@ -238,7 +238,7 @@ class OrpheonLiveHarnessTest {
     /** Times the first byte and checks decoded audio from the start of the file. */
     private fun checkStart(url: String, headers: Map<String, String>, song: Song) {
         val started = System.currentTimeMillis()
-        val request = Request.Builder().url(url).header("User-Agent", "Spotishit/1.3.2")
+        val request = Request.Builder().url(url).header("User-Agent", "Spoti/1.3.2")
             .header("Range", "bytes=0-${START_BYTES - 1}")
         headers.forEach { (name, value) -> if (!name.equals("range", true)) request.header(name, value) }
         runCatching {
@@ -266,7 +266,7 @@ class OrpheonLiveHarnessTest {
     /** Downloads the whole file, decodes every frame and compares the sample count with the header. */
     private fun checkWholeFile(url: String, headers: Map<String, String>, song: Song): Boolean {
         val started = System.currentTimeMillis()
-        val request = Request.Builder().url(url).header("User-Agent", "Spotishit/1.3.2")
+        val request = Request.Builder().url(url).header("User-Agent", "Spoti/1.3.2")
         headers.forEach { (name, value) -> request.header(name, value) }
         return runCatching {
             CLIENT.newCall(request.build()).execute().use { response ->
