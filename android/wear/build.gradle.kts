@@ -31,7 +31,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.music.spotishit"
+        applicationId = "com.music.spoti"
         minSdk = 30
         targetSdk = 34
         versionCode = 15

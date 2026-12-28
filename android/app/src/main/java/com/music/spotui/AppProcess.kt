@@ -23,7 +23,7 @@ import java.io.File
  * extension.
  */
 object AppProcess {
-    /** The full name, such as "com.music.spotishit:lockglow". */
+    /** The full name, such as "com.music.spoti:lockglow". */
     @JvmStatic
     val name: String by lazy(LazyThreadSafetyMode.PUBLICATION) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) Application.getProcessName() else written()

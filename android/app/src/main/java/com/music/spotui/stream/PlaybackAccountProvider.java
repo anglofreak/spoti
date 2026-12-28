@@ -24,7 +24,7 @@ import android.os.Process;
  *
  * <p>Only the application itself may call it; the calling uid is checked before
  * {@link PlaybackAccounts#command} handles the request. The authority is
- * {@code com.music.spotishit.playbackaccounts}.
+ * {@code com.music.spoti.playbackaccounts}.
  */
 public final class PlaybackAccountProvider extends ContentProvider {
     public boolean onCreate() { PlaybackAccounts.install(getContext()); return true; }

@@ -76,9 +76,9 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        // Shipped identity: the release installs over com.music.spotishit and keeps its data.
+        // Shipped identity: the release installs over com.music.spoti and keeps its data.
         // The code namespace above stays com.music.spotui.
-        applicationId = "com.music.spotishit"
+        applicationId = "com.music.spoti"
         minSdk = 26
         targetSdk = 34
         versionCode = 15

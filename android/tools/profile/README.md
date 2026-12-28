@@ -15,8 +15,8 @@ Record a new profile when screens were added or changed a lot.
 2. Open the app once and wait 15 seconds, close it, and empty its profile. This needs a phone with root access:
 
    ```
-   adb shell am force-stop com.music.spotishit
-   adb shell su -c "truncate -s 0 /data/misc/profiles/cur/0/com.music.spotishit/primary.prof"
+   adb shell am force-stop com.music.spoti
+   adb shell su -c "truncate -s 0 /data/misc/profiles/cur/0/com.music.spoti/primary.prof"
    ```
 
 3. Open the app and use it for some minutes: Home, a playlist, an album, an artist, Library, Liked Songs, search, previews, Now Playing with its sheets, lyrics, settings, Customize, playback with the screen off.
@@ -24,8 +24,8 @@ Record a new profile when screens were added or changed a lot.
 4. Make the app write its profile, and turn it into text:
 
    ```
-   adb shell su -c "kill -USR1 $(adb shell pidof -s com.music.spotishit)"
-   adb shell su -c "/apex/com.android.art/bin/profman --dump-classes-and-methods --profile-file=/data/misc/profiles/cur/0/com.music.spotishit/primary.prof --apk=$(adb shell pm path com.music.spotishit | cut -d: -f2) --dex-location=base.apk" > recording.txt
+   adb shell su -c "kill -USR1 $(adb shell pidof -s com.music.spoti)"
+   adb shell su -c "/apex/com.android.art/bin/profman --dump-classes-and-methods --profile-file=/data/misc/profiles/cur/0/com.music.spoti/primary.prof --apk=$(adb shell pm path com.music.spoti | cut -d: -f2) --dex-location=base.apk" > recording.txt
    ```
 
 5. Update the rules. The mapping file must be the one of the build that was recorded. Recorded methods are added, and the classes are replaced by the ones that the recorded start loaded:
@@ -43,9 +43,9 @@ Names in the source change, and a rule for a name that is gone does nothing. A r
 2. Record while the app is opened and used, and keep the lines of the app's own process:
 
    ```
-   adb shell su -c "atrace --async_start -b 40960 -a com.music.spotishit dalvik"
+   adb shell su -c "atrace --async_start -b 40960 -a com.music.spoti dalvik"
    adb shell su -c "atrace --async_stop" > trace.txt
-   grep "|$(adb shell pidof -s com.music.spotishit)|JIT compiling" trace.txt > recording.txt
+   grep "|$(adb shell pidof -s com.music.spoti)|JIT compiling" trace.txt > recording.txt
    ```
 
 3. Update the rules as in step 5 above. The recorded methods are added, and the classes stay as they are.

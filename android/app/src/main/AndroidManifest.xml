@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   Manifest parity with the shipped smali build (v1.8.737). The application id is
-  com.music.spotishit while the code namespace stays com.music.spotui, so every
+  com.music.spoti while the code namespace stays com.music.spotui, so every
   component name is fully qualified.
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
@@ -351,7 +351,7 @@
 
         <provider
             android:name="com.music.spotui.accounts.AccountPoolProvider"
-            android:authorities="com.music.spotishit.accountpool"
+            android:authorities="com.music.spoti.accountpool"
             android:exported="false"
             android:grantUriPermissions="false" />
 
@@ -359,7 +359,7 @@
              screen signs in, and the service refreshes it, all in a separate process. -->
         <provider
             android:name="com.music.spotui.stream.PlaybackAccountProvider"
-            android:authorities="com.music.spotishit.playbackaccounts"
+            android:authorities="com.music.spoti.playbackaccounts"
             android:exported="false"
             android:grantUriPermissions="false" />
 
@@ -570,7 +570,7 @@
             android:exported="true"
             android:excludeFromRecents="true"
             android:noHistory="true"
-            android:taskAffinity="com.music.spotishit.widgetstudio"
+            android:taskAffinity="com.music.spoti.widgetstudio"
             android:theme="@android:style/Theme.DeviceDefault.Wallpaper.NoTitleBar">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />

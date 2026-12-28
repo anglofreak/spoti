@@ -276,7 +276,7 @@ class BundleExtensionStoreTest {
             override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = prefs
             override fun getFilesDir(): File = filesDir
             override fun getExternalFilesDir(type: String?): File? = null
-            override fun getPackageName(): String = "com.music.spotishit"
+            override fun getPackageName(): String = "com.music.spoti"
             override fun getSystemService(name: String): Any? = null
         }
     }

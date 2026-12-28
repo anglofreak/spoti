@@ -16,7 +16,7 @@ import org.junit.Test
 
 /** Checks which processes count as log recorders left over from an earlier start. */
 class DiagnosticLogTest {
-    private val file = "/data/user/0/com.music.spotishit/files/logs/app.log"
+    private val file = "/data/user/0/com.music.spoti/files/logs/app.log"
 
     private fun command(vararg arguments: String) = arguments.joinToString("\u0000", postfix = "\u0000")
 
@@ -30,7 +30,7 @@ class DiagnosticLogTest {
     fun otherProcessesAreLeftAlone() {
         assertFalse(DiagnosticLog.isRecorder(command("logcat", "-d", "-v", "threadtime"), file))
         assertFalse(DiagnosticLog.isRecorder(command("logcat", "-f", "/data/local/tmp/other.log"), file))
-        assertFalse(DiagnosticLog.isRecorder(command("com.music.spotishit"), file))
+        assertFalse(DiagnosticLog.isRecorder(command("com.music.spoti"), file))
         assertFalse(DiagnosticLog.isRecorder("", file))
     }
 }
