@@ -56,6 +56,7 @@ import org.json.JSONObject;
  */
 public final class UpdateNotice {
     static final String FEED = "https://obeliskbots.us/spotishit/version.json";
+    private static final boolean CHECKS_ON = false;
     static final String PAGE = "https://obeliskbots.us/spotishit";
     static final long PERIOD = 6L * 60L * 60L * 1000L;
     static final long REVEAL = 520L;
@@ -253,6 +254,8 @@ public final class UpdateNotice {
     }
 
     private static void check(Activity activity) {
+        // This copy does not look for updates: the feed offers the original project's app.
+        if (!CHECKS_ON) return;
         if (running) {
             return;
         }
