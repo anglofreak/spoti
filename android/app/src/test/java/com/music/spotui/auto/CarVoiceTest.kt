@@ -21,7 +21,7 @@ class CarVoiceTest {
 
     @Test
     fun generalRequestsAskForAnyMusic() {
-        assertEquals(CarVoice.Request("", Kind.ANY, false), CarVoice.parse("play music on Spotishit"))
+        assertEquals(CarVoice.Request("", Kind.ANY, false), CarVoice.parse("play music on Spoti"))
         assertEquals(CarVoice.Request("", Kind.ANY, false), CarVoice.parse(""))
         assertEquals(CarVoice.Request("", Kind.ANY, true), CarVoice.parse("shuffle"))
         assertEquals(CarVoice.Request("", Kind.ANY, true), CarVoice.parse("play some music on shuffle"))
@@ -30,7 +30,7 @@ class CarVoiceTest {
     @Test
     fun likedSongsAndDownloadsAreRecognised() {
         assertEquals(Kind.LIKED, CarVoice.parse("play my liked songs").kind)
-        val shuffled = CarVoice.parse("shuffle my favourite songs on Spotishit")
+        val shuffled = CarVoice.parse("shuffle my favourite songs on Spoti")
         assertEquals(Kind.LIKED, shuffled.kind)
         assertTrue(shuffled.shuffle)
         assertEquals(Kind.DOWNLOADS, CarVoice.parse("play my downloads").kind)
@@ -40,7 +40,7 @@ class CarVoiceTest {
     fun playlistsAreFoundByEitherWordOrder() {
         assertEquals(CarVoice.Request("Road Trip", Kind.PLAYLIST, false), CarVoice.parse("play my Road Trip playlist"))
         assertEquals(CarVoice.Request("chill vibes", Kind.PLAYLIST, true), CarVoice.parse("shuffle playlist chill vibes"))
-        assertEquals(CarVoice.Request("Gym", Kind.PLAYLIST, true), CarVoice.parse("play the Gym playlist on shuffle in Spotishit"))
+        assertEquals(CarVoice.Request("Gym", Kind.PLAYLIST, true), CarVoice.parse("play the Gym playlist on shuffle in Spoti"))
     }
 
     @Test

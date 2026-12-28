@@ -71,7 +71,7 @@ public final class PlaybackAccountActivity extends Activity {
         Button back = PlaybackSetupUi.button(this, "‹", false, this::back); back.setTextSize(26);
         Lang.describe(back, "Back from account setup"); toolbar.addView(back, new LinearLayout.LayoutParams(dp(48), -2));
         LinearLayout label = PlaybackSetupUi.column(this, 0); label.setPaddingRelative(dp(14), 0, 0, 0);
-        label.addView(PlaybackSetupUi.text(this, "Spotishit", 18, true));
+        label.addView(PlaybackSetupUi.text(this, "Spoti", 18, true));
         step = PlaybackSetupUi.text(this, "Playback account", 12, false); step.setTextColor(ThemeStore.map(PlaybackSetupUi.MUTED)); label.addView(step);
         toolbar.addView(label, new LinearLayout.LayoutParams(0, -2, 1)); root.addView(toolbar);
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal); progress.setIndeterminate(true);
@@ -101,7 +101,7 @@ public final class PlaybackAccountActivity extends Activity {
     }
     private void intro() {
         started = false; captured = null; Lang.setText(step, "Playback account · optional"); progress.setVisibility(View.INVISIBLE);
-        LinearLayout column = panel("YOUR ACCOUNTS", "Your library.\nSeparate playback.", "Connect a second Spotify account to handle playback in Spotishit.");
+        LinearLayout column = panel("YOUR ACCOUNTS", "Your library.\nSeparate playback.", "Connect a second Spotify account to handle playback in Spoti.");
         PlaybackSetupUi.roles(this, column, "Second account · audio, downloads and licenses");
         PlaybackSetupUi.add(column, PlaybackSetupUi.button(this, "Sign in to Spotify", true, () -> open(false)), 28);
         PlaybackSetupUi.add(column, PlaybackSetupUi.button(this, "Not now", false, this::finish), 12);
@@ -128,7 +128,7 @@ public final class PlaybackAccountActivity extends Activity {
             LinearLayout column = panel("JUST A MOMENT", "Connecting your\nplayback account", event.message);
             ProgressBar spinner = new ProgressBar(this); spinner.setIndeterminateTintList(ColorStateList.valueOf(ThemeStore.map(PlaybackSetupUi.ACCENT)));
             LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(dp(44), dp(44)); layout.topMargin = dp(28); column.addView(spinner, layout);
-            TextView note = PlaybackSetupUi.text(this, "This completes automatically. Playback stays inside Spotishit.", 14, false);
+            TextView note = PlaybackSetupUi.text(this, "This completes automatically. Playback stays inside Spoti.", 14, false);
             note.setTextColor(ThemeStore.map(PlaybackSetupUi.MUTED)); PlaybackSetupUi.add(column, note, 24);
             PlaybackSetupUi.add(column, PlaybackSetupUi.button(this, "Cancel", false, this::back), 28);
         }
@@ -165,11 +165,11 @@ public final class PlaybackAccountActivity extends Activity {
             Button[] details = new Button[1];
             details[0] = PlaybackSetupUi.button(this, "Copy connection details", false, () -> {
                 ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                if (clipboard != null) { clipboard.setPrimaryClip(ClipData.newPlainText("Spotishit account setup", auth == null ? "Account setup could not initialize" : auth.report()));
+                if (clipboard != null) { clipboard.setPrimaryClip(ClipData.newPlainText("Spoti account setup", auth == null ? "Account setup could not initialize" : auth.report()));
                     CopiedLabel.show(details[0], "Copy connection details"); }
             }); PlaybackSetupUi.add(column, details[0], 12);
         }
-        PlaybackSetupUi.add(column, PlaybackSetupUi.button(this, "Return to Spotishit", false, this::finish), 12);
+        PlaybackSetupUi.add(column, PlaybackSetupUi.button(this, "Return to Spoti", false, this::finish), 12);
     }
     private void renewRequest() {
         try {

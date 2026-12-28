@@ -126,7 +126,7 @@ object TvLanDiscovery {
                         if (tvId.isBlank() || host.isBlank() || port !in 1..65535) continue
                         found[tvId] = DiscoveredTv(
                             tvDeviceId = tvId,
-                            tvName = obj.optString("name", "Spotishit TV").ifBlank { "Spotishit TV" },
+                            tvName = obj.optString("name", "Spoti TV").ifBlank { "Spoti TV" },
                             host = host,
                             port = port,
                             codeHash = obj.optString("codeHash"),

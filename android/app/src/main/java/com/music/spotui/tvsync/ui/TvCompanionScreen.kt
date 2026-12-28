@@ -227,7 +227,7 @@ fun TvCompanionScreen(
         if (busy) return
         scope.launch {
             busy = true
-            statusMessage = Lang.format("Connecting to {} and syncing your Spotishit setup…", uri.tvName)
+            statusMessage = Lang.format("Connecting to {} and syncing your Spoti setup…", uri.tvName)
             statusIsError = false
             val res = PhoneCompanionServer.pairByQr(context, uri)
             res.fold(
@@ -381,7 +381,7 @@ fun TvCompanionScreen(
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
                 }
                 Text(
-                    "Spotishit TV",
+                    "Spoti TV",
                     color = Color.White,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Black,
@@ -580,7 +580,7 @@ private fun TvHero(brand: ImageBitmap?, linked: Boolean) {
             if (brand != null) {
                 Image(
                     bitmap = brand,
-                    contentDescription = "Spotishit logo",
+                    contentDescription = "Spoti logo",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .size(76.dp)
@@ -821,7 +821,7 @@ private fun LinkPanel(
                     .background(ZiroSurface)
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
-                PairStep(1, "Open Spotishit on your TV", last = false)
+                PairStep(1, "Open Spoti on your TV", last = false)
                 PairStep(2, "Scan the code it shows", last = false)
                 PairStep(3, "Your setup comes along", last = true)
             }

@@ -637,7 +637,7 @@ public final class ThemeStore {
         } catch (Exception ignored) {
             // Text that is no JSON document is no theme either.
         }
-        throw new IllegalArgumentException("That file isn't a Spotishit theme");
+        throw new IllegalArgumentException("That file isn't a Spoti theme");
     }
 
     private static void setName(String[] holder, String name) {
@@ -647,7 +647,7 @@ public final class ThemeStore {
     /** A theme as text that can be sent in a message. */
     public static String share(String name, int[] colors) {
         String quoted = name.replace('"', '\'');
-        return "Spotishit theme \"" + quoted + "\"\n" + join(colors, "#%06X");
+        return "Spoti theme \"" + quoted + "\"\n" + join(colors, "#%06X");
     }
 
     /** The name in a text of {@link #share}. */

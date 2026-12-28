@@ -132,7 +132,7 @@ object DiagnosticLog {
                 val send = Intent(Intent.ACTION_SEND)
                     .setType("text/plain")
                     .putExtra(Intent.EXTRA_STREAM, uri)
-                    .putExtra(Intent.EXTRA_SUBJECT, "Spotishit log")
+                    .putExtra(Intent.EXTRA_SUBJECT, "Spoti log")
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 val chooser = Intent.createChooser(send, Lang.t("Share log"))
                 if (context !is android.app.Activity) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -176,7 +176,7 @@ object DiagnosticLog {
         } catch (_: Throwable) {
             "?"
         }
-        out.append("Spotishit ").append(version)
+        out.append("Spoti ").append(version)
             .append(" | Android ").append(Build.VERSION.RELEASE)
             .append(" | ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
             .append(" | saved ").append(Date()).append('\n')

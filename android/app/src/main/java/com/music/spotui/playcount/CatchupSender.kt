@@ -646,7 +646,7 @@ internal class CatchupSender(private val host: CatchupHost, private val lender: 
      * mirror at once. The page stops, unless it plays that same song and the mirror goes on with it.
      */
     private fun yieldForLocal(trackId: String?) {
-        host.log("Spotishit plays: catch-up waits")
+        host.log("Spoti plays: catch-up waits")
         stopReplay("Waiting while you listen", 0L, pausePage = trackId == null || replay?.trackId != trackId)
     }
 

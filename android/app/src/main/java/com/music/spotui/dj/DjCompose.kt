@@ -785,7 +785,7 @@ internal fun DjBrainPanel(engine: DjEngine, check: KeyCheck, onCheck: (KeyCheck)
             exit = shrinkVertically(tween(200)) + fadeOut(tween(120)),
         ) {
             Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                SmallNote(Lang.t("Any OpenAI-compatible endpoint works. Spotishit reads its model list and picks models for you."))
+                SmallNote(Lang.t("Any OpenAI-compatible endpoint works. Spoti reads its model list and picks models for you."))
                 Spacer(Modifier.height(10.dp))
                 PlainField(endpoint, Lang.t("Endpoint"), DjSettings.DEFAULT_BASE) {
                     endpoint = it

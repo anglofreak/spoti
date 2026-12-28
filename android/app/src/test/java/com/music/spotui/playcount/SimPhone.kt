@@ -299,7 +299,7 @@ internal class SimPhone(val seed: Long, weather: SimWeather, private val traced:
             if (other && elsewhere) {
                 time.after(random.between(500, 2_500)) {
                     if (spotify.active == SimSpotify.Device.OTHER && player.playing && alive) {
-                        note("Spotishit yields to the other device")
+                        note("Spoti yields to the other device")
                         player.pause()
                     }
                 }
@@ -360,7 +360,7 @@ internal class SimPhone(val seed: Long, weather: SimWeather, private val traced:
             expected = null
         } else if (time.now - open.since > 6_000L) {
             expected = null
-            if (spotify.online) fault("BUTTON", "${open.button} in the other app did nothing in Spotishit")
+            if (spotify.online) fault("BUTTON", "${open.button} in the other app did nothing in Spoti")
         }
     }
 

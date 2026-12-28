@@ -46,7 +46,7 @@ final class PlaybackLoginPage {
                 + "const paint=()=>{let style=document.getElementById(\"spotishit-playback-login-style\");if(!style){style=document.createElement(\"style\");style.id=\"spotishit-playback-login-style\";(document.head||document.documentElement).appendChild(style);}style.textContent="
                 + JSONObject.quote(css) + ";};paint();" + primary
                 + "const label=()=>{const card=document.getElementById(\"spotishit-onboarding\");if(!card)return;"
-                + "card.setAttribute(\"aria-label\",\"Spotishit playback account sign-in\");"
+                + "card.setAttribute(\"aria-label\",\"Spoti playback account sign-in\");"
                 + "const heading=card.querySelector(\"h1\");if(heading)heading.textContent=\"Connect your playback account\";"
                 + "const copy=card.querySelector(\".spotishit-onboarding__copy > p:last-child\");if(copy)copy.textContent=\"Sign in below for playback and downloads. Your primary account keeps your library and playlists. Your password stays on Spotify’s sign-in page.\";};"
                 + "if(document.readyState===\"loading\"){document.addEventListener(\"DOMContentLoaded\",()=>{paint();label();},{once:true});}else{label();}})();";

@@ -574,7 +574,7 @@ private class NoticeOverlay(val activity: Activity, private val item: AppNotice.
                 y = if (chrome > 0) (chrome - navigation).coerceAtLeast(0) else (12 * density).toInt()
             }
             header?.let { placeOver(it) }
-            title = "Spotishit notice"
+            title = "Spoti notice"
             windowAnimations = 0
         }
         return runCatching {

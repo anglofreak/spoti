@@ -10,8 +10,8 @@
   sponsored by any music streaming service.
 -->
 <resources>
-    <string name="app_name">Spotishit</string>
-    <string name="tile_label">Spotishit</string>
+    <string name="app_name">Spoti</string>
+    <string name="tile_label">Spoti</string>
     <string name="tile_description">Now playing, and recognize a song</string>
 
     <!-- The texts of the screens. Their translations are generated from the phone app's language tables. -->
@@ -35,11 +35,11 @@
     <string name="repeat_list">List</string>
     <string name="repeat_once">Once</string>
     <string name="repeat_track">Track</string>
-    <string name="your_phone_detail">Spotishit on the phone plays</string>
+    <string name="your_phone_detail">Spoti on the phone plays</string>
     <string name="this_watch_detail">Speaker or Bluetooth headphones</string>
     <string name="output_note">The phone sends each song to the watch. Songs that only play through Direct stay on the phone.</string>
-    <string name="waiting_for_phone">Waiting for Spotishit on your phone</string>
-    <string name="open_on_phone">Open Spotishit on your phone</string>
+    <string name="waiting_for_phone">Waiting for Spoti on your phone</string>
+    <string name="open_on_phone">Open Spoti on your phone</string>
     <string name="phone_not_connected">Phone not connected</string>
     <string name="on_this_watch">On this watch</string>
     <string name="paused_on_watch">Paused on the watch</string>
@@ -54,7 +54,7 @@
     <string name="like">Add to Liked Songs</string>
     <string name="queue">Queue</string>
     <string name="more">More</string>
-    <string name="needs_microphone">Spotishit needs the microphone to hear the song</string>
+    <string name="needs_microphone">Spoti needs the microphone to hear the song</string>
     <string name="no_match">No match. Try again closer to the music.</string>
     <string name="looking_it_up">Looking it up…</string>
     <string name="listening">Listening…</string>
@@ -65,5 +65,5 @@
     <string name="microphone_not_allowed">The microphone is not allowed</string>
     <string name="microphone_not_available">The microphone is not available</string>
     <string name="phone_no_answer">The phone did not answer</string>
-    <string name="open_app">Open Spotishit</string>
+    <string name="open_app">Open Spoti</string>
 </resources>

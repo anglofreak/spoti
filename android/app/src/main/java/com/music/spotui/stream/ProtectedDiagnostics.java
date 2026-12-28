@@ -594,7 +594,7 @@ final class ProtectedDiagnostics {
             ? attemptReport.toString()
             : ProtectedLogText.concise(journal.isEmpty() ? "No detailed logs yet." : journal.toString());
         String previousAttempt = previousAttemptReport != null ? previousAttemptReport.toString() : "None";
-        return "Spotishit native protected logs " + RELEASE
+        return "Spoti native protected logs " + RELEASE
             + "\nAndroid API=" + Build.VERSION.SDK_INT + " manufacturer=" + Build.MANUFACTURER + " model=" + Build.MODEL
             + "\nNative route enabled=" + enabled
             + "\nLast crash=" + (lastCrash != null ? lastCrash : "None recorded")
