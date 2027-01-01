@@ -87,6 +87,7 @@ import com.music.spotui.data.preferences.catalogId
 import com.music.spotui.data.preferences.getRecentItems
 import com.music.spotui.data.preferences.recentAlbum
 import com.music.spotui.di.SongPlayer
+import com.music.spotui.play.PlaylistSearch
 import com.music.spotui.stream.Lang
 import com.music.spotui.tvsync.PhoneDownloadCatalog
 import com.music.spotui.ui.components.TiltedCover
@@ -168,6 +169,7 @@ fun TvSearchScreen(
     onOpenArtist: (name: String, id: String) -> Unit,
     onOpenShow: (id: String, name: String) -> Unit,
     onOpenCategory: (genre: String, title: String) -> Unit,
+    onOpenPlaylist: (id: String, name: String) -> Unit,
 ) {
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -228,6 +230,14 @@ fun TvSearchScreen(
     val found = (resultsResp as? Response.Success)?.data ?: SearchResults()
     val results = remember(found) { distinctRows(found) }
     val mixed = remember(results) { mixResults(results) }
+
+    val playlists by produceState(emptyList<PlaylistSearch.Found>(), query.trim()) {
+        val trimmed = query.trim()
+        value = emptyList()
+        if (trimmed.isEmpty()) return@produceState
+        delay(280L)
+        value = PlaylistSearch.find(trimmed)
+    }
 
     LaunchedEffect(results.songs) {
         if (results.songs.isNotEmpty()) SongPlayer.prefetchSongs(results.songs, context, count = if (TvPerf.lowEnd) 4 else 10)
@@ -316,12 +326,13 @@ fun TvSearchScreen(
         )
 
         // Result types offered as filters, in Spotify's order; only types with results are shown.
-        val filters = remember(results) {
+        val filters = remember(results, playlists) {
             buildList {
                 add("All")
                 if (results.songs.isNotEmpty()) add("Songs")
                 if (results.artists.isNotEmpty()) add("Artists")
                 if (results.albums.isNotEmpty()) add("Albums")
+                if (playlists.isNotEmpty()) add("Playlists")
                 if (results.shows.isNotEmpty()) add("Podcasts & Shows")
                 if (results.episodes.isNotEmpty()) add("Episodes")
             }
@@ -407,6 +418,15 @@ fun TvSearchScreen(
                             }
                         }
                     }
+                    if (playlists.isNotEmpty()) {
+                        item(key = "playlists") {
+                            TvSearchShelf("Playlists") {
+                                items(playlists, key = { "y:${it.id}" }) { playlist ->
+                                    TvPlaylistCard(playlist, onOpenPlaylist)
+                                }
+                            }
+                        }
+                    }
                     if (results.shows.isNotEmpty()) {
                         item(key = "shows") {
                             TvSearchShelf("Podcasts & Shows") {
@@ -464,6 +484,12 @@ fun TvSearchScreen(
                                 }
                             }
                         }
+                        val playlistRows = if (shown == "Playlists") playlists.chunked(5) else emptyList()
+                        items(playlistRows.size, key = { "playlists-$it" }) { index ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(TvDimens.rowSpacing)) {
+                                playlistRows[index].forEach { TvPlaylistCard(it, onOpenPlaylist) }
+                            }
+                        }
                         val showRows = showCells.chunked(5)
                         items(showRows.size, key = { "shows-$it" }) { index ->
                             Row(horizontalArrangement = Arrangement.spacedBy(TvDimens.rowSpacing)) {
@@ -484,6 +510,18 @@ fun TvSearchScreen(
             }
         }
     }
+}
+
+@Composable
+private fun TvPlaylistCard(playlist: PlaylistSearch.Found, onOpen: (id: String, name: String) -> Unit) {
+    TvHomeCarouselCard(
+        title = playlist.name,
+        subtitle = if (playlist.owner.isBlank()) "Playlist" else "Playlist • ${Lang.name(playlist.owner)}",
+        imageUrl = playlist.image,
+        circular = false,
+        onFocused = {},
+        onClick = { onOpen(playlist.id, playlist.name) },
+    )
 }
 
 /** A titled, horizontally scrolling row of result cards. */

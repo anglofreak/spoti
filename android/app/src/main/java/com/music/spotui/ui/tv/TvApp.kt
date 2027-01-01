@@ -274,6 +274,7 @@ fun TvApp() {
                         onOpenAlbum = { name, artist, id -> navigateTo(TvDestination.Album(name, artist, id)) },
                         onOpenArtist = { name, id -> navigateTo(TvDestination.Artist(name, id)) },
                         onOpenShow = { id, name -> navigateTo(TvDestination.Show(id, name)) },
+                        onOpenPlaylist = { id, name -> navigateTo(TvDestination.Playlist(id, name)) },
                         onOpenCategory = { genre, title -> navigateTo(TvDestination.Category(genre, title)) },
                     )
 
