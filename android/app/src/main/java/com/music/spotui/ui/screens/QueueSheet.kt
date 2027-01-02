@@ -54,6 +54,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,25 +96,47 @@ import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.di.SpotifyShuffleMode
 import com.music.spotui.di.SpotifyWebPlayer
+import com.music.spotui.play.RadioBuilder
 import com.music.spotui.play.SearchOverlay
+import com.music.spotui.playlistedit.PlaylistPicker
+import com.music.spotui.podcast.npv.EpisodeNow
 import com.music.spotui.queue.QueueTools
+import com.music.spotui.queue.SavedQueues
 import com.music.spotui.stream.Lang
 import com.music.spotui.stream.PlaybackQueue
 import com.music.spotui.stream.PlayerContextLink
 import com.music.spotui.stream.QueueActions
 import com.music.spotui.stream.SleepTimer
+import com.music.spotui.stream.SpeedsAndEffects
 import com.music.spotui.ui.components.AppModalBottomSheet
 import com.music.spotui.ui.components.MenuGlyphs
 import com.music.spotui.ui.components.MenuSheetHandle
+import com.music.spotui.ui.components.accentOnDark
 import com.music.spotui.ui.components.MenuSheetShape
+import com.music.spotui.ui.components.OptionsMenuSheet
+import com.music.spotui.ui.components.ResilientArtworkImage
 import com.music.spotui.ui.components.SheetPeek
+import com.music.spotui.ui.components.SongMenu
 import com.music.spotui.ui.components.choice
 import com.music.spotui.ui.components.rememberOfflineUnavailableTrackIds
 import com.music.spotui.ui.components.shrinkingFrom
 import com.music.spotui.ui.components.visibleDelay
+import com.music.spotui.ui.create.CreateFlow
+import com.music.spotui.ui.create.NamePlaylistScreen
+import com.music.spotui.ui.podcast.EpisodeSpeedSheet
+import com.music.spotui.ui.podcast.PodcastGlyphs
+import com.music.spotui.ui.podcast.speedLabel
+import com.music.spotui.ui.radio.AddToRadioButton
+import com.music.spotui.ui.radio.RadioSourcesLine
 import com.music.spotui.ui.theme.AppPalette
 import com.music.spotui.ui.theme.AppSans
 import com.music.spotui.ui.viewmodel.PlayerViewModel
+import com.music.spotui.update.AppNotice
+import com.music.spotui.update.AppNoticeKind
+import com.music.spotui.update.NetworkNotice
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 // The colours of the official app's queue.
 internal val QueueSheetColor = Color(0xFF1F1F1F)
@@ -133,6 +156,7 @@ private val SearchButtonSize = 44.dp
 private val FooterFade = 12.dp
 private val FooterGap = 8.dp
 private val FooterBottom = 6.dp
+private const val UNDO_CLEAR_MS = 5_000L
 
 /** The play queue, which opens as a sheet over the page that is shown. */
 object QueueSheetState {
@@ -217,16 +241,24 @@ private fun QueueContent(peek: SheetPeek) {
     val selected = remember { mutableStateListOf<String>() }
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
-    val accent = Color(AppPalette.toArgb())
+    // The songs to save as a playlist, taken when its button is tapped; the queue may move on while the name is typed.
+    var savingSongs by remember { mutableStateOf<List<SongsModel>?>(null) }
+    var showSavedQueues by remember { mutableStateOf(false) }
+    var savedQueuesRevision by remember { mutableIntStateOf(0) }
+    val accent = accentOnDark(AppPalette)
 
     fun closeSearch() {
         searching = false
         query = ""
     }
 
+    // The host of a Jam arranges its queue; a change made here would be undone at once.
+    val follows = com.music.spotui.room.RoomUi.sessionActive && com.music.spotui.room.RoomGate.isGuest
+
     Column(Modifier.fillMaxSize()) {
         QueueHeader(
-            contextTitle = PlayerContextLink.title(vm.currentSongAlbum.value),
+            // The strip below names the Jam.
+            contextTitle = if (follows) "" else PlayerContextLink.title(vm.currentSongAlbum.value),
             editing = editing,
             onSearch = {
                 if (searching) {
@@ -237,13 +269,18 @@ private fun QueueContent(peek: SheetPeek) {
                     searching = true
                 }
             },
-            onEdit = {
+            onEdit = if (follows) null else ({
                 editing = !editing
                 selected.clear()
                 closeSearch()
-            },
+            }),
         )
         if (searching) QueueSearchField(query, onQuery = { query = it }, onClose = ::closeSearch)
+        com.music.spotui.room.RoomQueueBanner(onCloseQueue = { peek.close(QueueSheetState::close) })
+
+        // Empty when no radio plays on this phone.
+        val sources = SongPlayer.currentState()?.let(RadioBuilder::playing).orEmpty()
+        RadioSourcesLine(sources)
 
         // Reordering: the row being dragged, how far it has moved, and its section's working order.
         var draggingKey by remember { mutableStateOf<String?>(null) }
@@ -274,7 +311,7 @@ private fun QueueContent(peek: SheetPeek) {
             version++
         }
 
-        fun dragHandle(row: QueueRow, list: MutableList<QueueRow>): Modifier? = if (filtering) null else Modifier.pointerInput(row.key, manualRows, contextRows) {
+        fun dragHandle(row: QueueRow, list: MutableList<QueueRow>): Modifier? = if (filtering || follows) null else Modifier.pointerInput(row.key, manualRows, contextRows) {
             detectDragGestures(
                 onDragStart = { draggingKey = row.key; dragOffset = 0f },
                 onDragEnd = {
@@ -301,12 +338,15 @@ private fun QueueContent(peek: SheetPeek) {
         @Composable
         fun UpcomingRow(row: QueueRow, list: MutableList<QueueRow>, onPlay: () -> Unit) {
             val checked = row.key in selected
+            val roomNote = com.music.spotui.room.rememberRoomQueueRowNote(row.song.spotifyTrackId.orEmpty(), row.song.title)
             QueueUpcomingRow(
                 song = row.song,
                 checked = checked.takeIf { editing },
                 lifted = if (draggingKey == row.key) dragOffset else null,
                 handle = dragHandle(row, list),
                 offlineUnavailable = row.song.id in offlineUnavailable,
+                roomNote = roomNote,
+                onMenu = { SongMenu.open(row.song, "") }.takeUnless { editing },
             ) {
                 when {
                     !editing -> onPlay()
@@ -323,13 +363,26 @@ private fun QueueContent(peek: SheetPeek) {
             LazyColumn(Modifier.fillMaxSize(), listState, contentPadding = PaddingValues(bottom = FooterFade + FooterGap + iconTileHeight() + FooterBottom)) {
                 if (current != null && currentShown) {
                     item(key = "now") {
-                        QueueTrackRow(song = current, titleColor = accent, playing = playing) { PlayPause(playing) }
+                        QueueTrackRow(song = current, titleColor = accent, playing = playing, onMenu = { SongMenu.open(current, "") }) { PlayPause(playing) }
                     }
                 }
                 if (manualShown.isNotEmpty()) {
                     item(key = "manual-head") {
                         QueueSection(Lang.t("Next in queue")) {
-                            if (!filtering) QueueSectionAction("Clear queue") { PlaybackQueue.clearManual(); version++ }
+                            if (!filtering && !follows) QueueSectionAction("Clear queue") {
+                                val cleared = PlaybackQueue.clearManualForUndo(null)
+                                if (cleared != null) {
+                                    selected.removeAll { it.startsWith("q") }
+                                    version++
+                                    AppNotice.show(
+                                        Lang.t("Queue cleared"),
+                                        AppNoticeKind.INFO,
+                                        UNDO_CLEAR_MS,
+                                        Lang.t("Undo"),
+                                        Runnable { PlaybackQueue.restoreManual(cleared) },
+                                    )
+                                }
+                            }
                         }
                     }
                     items(manualShown, key = { it.key }) { row ->
@@ -339,14 +392,15 @@ private fun QueueContent(peek: SheetPeek) {
                 if (contextShown.isNotEmpty()) {
                     item(key = "context-head") {
                         val from = PlayerContextLink.title(vm.currentSongAlbum.value, contextShown.first().song.id).ifBlank { Lang.t("your music") }
-                        QueueSection(Lang.format(if (shuffleOn) "Shuffling from: {}" else "Next from: {}", from), shuffled = shuffleOn)
+                        QueueSection(Lang.format(if (shuffleOn) "Shuffling from: {}" else "Next from: {}", from), shuffled = shuffleOn) {
+                            if (sources.size == 1 && !editing) AddToRadioButton()
+                        }
                     }
                     items(contextShown, key = { it.key }) { row ->
                         UpcomingRow(row, contextOrder) {
                             vm.updateSongState(row.song.coverUri, row.song.title, row.song.singer, true, row.song.id, row.position, row.song.album)
                             // A queue row tap is the listener's choice (see SongPlayer.playSong).
-                            SongPlayer.markNextPlayOrigin("user")
-                            SongPlayer.playSong(row.song.url, context)
+                            SongPlayer.playPicked(row.song.url, context)
                         }
                     }
                 }
@@ -367,24 +421,77 @@ private fun QueueContent(peek: SheetPeek) {
             // The footer stays at the bottom of the screen while the sheet is lower than its full height.
             QueueFooter(Modifier.align(Alignment.BottomCenter).graphicsLayer { translationY = -peek.loweredPx }) {
                 if (editing) {
-                    SheetTile(
-                        label = if (selected.isEmpty()) "Select songs to remove" else "Remove ${selected.size}",
-                        active = selected.isNotEmpty(),
-                        accent = accent,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        if (selected.isEmpty()) return@SheetTile
-                        val chosen = selected.toSet()
-                        // Songs added by hand by ticket; context rows from the end so positions stay valid.
-                        manualRows.filter { it.key in chosen }.forEach { PlaybackQueue.removeManual(it.ticket) }
-                        contextRows.filter { it.key in chosen }.sortedByDescending { it.position }.forEach {
-                            QueueActions.removeUpcoming(it.song, it.position)
+                    if (selected.isNotEmpty()) {
+                        SheetTile(
+                            label = "Remove ${selected.size}",
+                            active = true,
+                            accent = accent,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            val chosen = selected.toSet()
+                            // Songs added by hand by ticket; context rows from the end so positions stay valid.
+                            manualRows.filter { it.key in chosen }.forEach { PlaybackQueue.removeManual(it.ticket) }
+                            contextRows.filter { it.key in chosen }.sortedByDescending { it.position }.forEach {
+                                QueueActions.removeUpcoming(it.song, it.position)
+                            }
+                            selected.clear()
+                            version++
                         }
-                        selected.clear()
-                        version++
+                    } else {
+                        val canShuffle = manualRows.size >= 2 || contextRows.size >= 2
+                        val canSave = remember(allSongs) { allSongs.any(QueueTools::canBeSaved) }
+                        val hasSaved = remember(editing, version, savedQueuesRevision) { SavedQueues.hasAny(context) }
+                        if (canShuffle) {
+                            SheetTile(
+                                label = "Shuffle once",
+                                active = false,
+                                accent = accent,
+                                modifier = Modifier.weight(1f),
+                                icon = painterResource(R.drawable.ic_player_shuffle),
+                            ) {
+                                if (PlaybackQueue.shuffleUpcoming(null)) version++
+                            }
+                        }
+                        if (canSave) {
+                            SheetTile(
+                                label = "New playlist",
+                                active = false,
+                                accent = accent,
+                                modifier = Modifier.weight(1f),
+                                icon = rememberVectorPainter(MenuGlyphs.Notes),
+                            ) {
+                                if (NetworkNotice.isOffline(context)) {
+                                    AppNotice.warning(Lang.t("You're offline"))
+                                } else {
+                                    savingSongs = allSongs
+                                }
+                            }
+                        }
+                        if (hasSaved) {
+                            SheetTile(
+                                label = "Queues",
+                                active = false,
+                                accent = accent,
+                                modifier = Modifier.weight(1f),
+                                icon = rememberVectorPainter(MenuGlyphs.Queue),
+                            ) {
+                                showSavedQueues = true
+                            }
+                        }
+                        if (!canShuffle && !canSave && !hasSaved) {
+                            SheetTile(
+                                label = "Select songs to remove",
+                                active = false,
+                                accent = accent,
+                                modifier = Modifier.weight(1f),
+                            ) {}
+                        }
                     }
+                } else if (EpisodeNow.episodeId(current?.url) != null && remember(queue) { queue.all { EpisodeNow.episodeId(it.url) != null } }) {
+                    TimerTile(accent)
+                    SpeedTile(accent)
                 } else {
-                    SheetTile("Shuffle", shuffleOn, accent, Modifier.width(FooterTileWidth).choice(shuffleOn), painterResource(R.drawable.ic_player_shuffle)) {
+                    if (!follows) SheetTile("Shuffle", shuffleOn, accent, Modifier.width(FooterTileWidth).choice(shuffleOn), painterResource(R.drawable.ic_player_shuffle)) {
                         if (spotifyShuffle) {
                             if (vm.shuffleState.value) vm.updateShuffleState(false)
                             SpotifyWebPlayer.setSpotifyShuffleMode(if (shuffleOn) SpotifyShuffleMode.OFF else SpotifyShuffleMode.SHUFFLE)
@@ -397,6 +504,37 @@ private fun QueueContent(peek: SheetPeek) {
                 }
             }
         }
+        savingSongs?.let { songs ->
+            val existingNames = remember {
+                PlaylistPicker.held(context, PlaylistPicker.Order.RECENTS)
+                    .orEmpty()
+                    .filterNot { it.kept }
+                    .map { it.name }
+            }
+            NamePlaylistScreen(
+                initial = remember(existingNames) { CreateFlow.suggestedName(existingNames) },
+                onCreated = { id, name ->
+                    savingSongs = null
+                    QueueTools.fillNewPlaylist(context, QueueTools.saveableForPlaylist(songs), id, name)
+                },
+                onDismiss = { savingSongs = null },
+            )
+        }
+        if (showSavedQueues) {
+            SavedQueuesSheet(
+                onRestored = {
+                    showSavedQueues = false
+                    editing = false
+                    selected.clear()
+                    savedQueuesRevision++
+                    version++
+                },
+                onDismiss = {
+                    showSavedQueues = false
+                    savedQueuesRevision++
+                },
+            )
+        }
     }
 }
 
@@ -406,7 +544,7 @@ private fun QueueContent(peek: SheetPeek) {
  * buttons stand beneath it.
  */
 @Composable
-internal fun QueueHeader(contextTitle: String, editing: Boolean, onSearch: () -> Unit, onEdit: () -> Unit) {
+internal fun QueueHeader(contextTitle: String, editing: Boolean, onSearch: () -> Unit, onEdit: (() -> Unit)?) {
     val name = Lang.t("Queue")
     val action = Lang.t(if (editing) "Done" else "Edit")
     val title = LocalTextStyle.current.copy(color = Color.White, lineHeight = 26.sp, fontWeight = FontWeight.Bold)
@@ -451,7 +589,7 @@ private fun QueueTitle(name: String, contextTitle: String, style: TextStyle, mod
 }
 
 @Composable
-private fun QueueButtons(action: String, editing: Boolean, onSearch: () -> Unit, onEdit: () -> Unit) {
+private fun QueueButtons(action: String, editing: Boolean, onSearch: () -> Unit, onEdit: (() -> Unit)?) {
     if (!editing) {
         val label = Lang.t("Search the queue")
         Box(
@@ -464,7 +602,7 @@ private fun QueueButtons(action: String, editing: Boolean, onSearch: () -> Unit,
                 .semantics { contentDescription = label },
         ) { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(24.dp)) }
     }
-    Text(
+    if (onEdit != null) Text(
         action,
         color = if (editing) Color.Black else Color.White,
         fontSize = 13.sp,
@@ -586,11 +724,11 @@ private fun QueueFooter(modifier: Modifier, tiles: @Composable RowScope.() -> Un
 
 /** Opens the sleep timer and shows the time that is left. */
 @Composable
-private fun TimerTile(accent: Color) {
+internal fun TimerTile(accent: Color) {
     var open by remember { mutableStateOf(false) }
     var mode by remember { mutableIntStateOf(SleepTimer.mode()) }
     var left by remember { mutableLongStateOf(SleepTimer.remainingMs()) }
-    LaunchedEffect(open) {
+    LaunchedEffect(open, SleepTimerChanges.count) {
         mode = SleepTimer.mode()
         left = SleepTimer.remainingMs()
         while (mode != SleepTimer.OFF) {
@@ -606,4 +744,122 @@ private fun TimerTile(accent: Color) {
     }
     SheetTile(label, mode != SleepTimer.OFF, accent, Modifier.width(FooterTileWidth), rememberVectorPainter(MenuGlyphs.Timer)) { open = true }
     if (open) SleepTimerSheet(onDismiss = { open = false })
+}
+
+/** Shows how fast podcasts play and opens the sheet that changes it. Stands in the place of Shuffle while a podcast plays. */
+@Composable
+private fun SpeedTile(accent: Color) {
+    val context = LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    val speed = remember(open, SongPlayer.currentRequest) { SpeedsAndEffects.episodeSpeed(context, SongPlayer.currentRequest) }
+    SheetTile("Speed", speed != 1f, accent, Modifier.width(FooterTileWidth), rememberVectorPainter(PodcastGlyphs.Speed), speedLabel(speed)) { open = true }
+    if (open) EpisodeSpeedSheet(onDismiss = { open = false })
+}
+
+/**
+ * Lists the queues saved on disk when opened from Queue > Edit and releases them on close.
+ * Tapping a row restores that queue at its exact song and second while saving the active queue.
+ */
+@Composable
+private fun SavedQueuesSheet(onRestored: () -> Unit, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var entries by remember { mutableStateOf<List<SavedQueues.Entry>?>(null) }
+    var busy by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        entries = withContext(Dispatchers.IO) { SavedQueues.list(context) }
+    }
+
+    OptionsMenuSheet(
+        onDismiss = { if (!busy) onDismiss() },
+        header = {
+            Text(
+                Lang.t("Saved queues"),
+                color = Color.White,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            )
+        },
+    ) {
+        val list = entries
+        if (list != null && list.isEmpty()) {
+            Text(
+                Lang.t("No saved queues"),
+                color = QueueMuted,
+                fontSize = 14.sp,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 20.dp),
+            )
+        } else {
+            list.orEmpty().forEach { entry ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = !busy) {
+                            val state = SongPlayer.currentState() ?: return@clickable
+                            busy = true
+                            scope.launch {
+                                val loaded = withContext(Dispatchers.IO) { SavedQueues.load(context, entry.id) }
+                                if (loaded != null && SavedQueues.applyLoaded(context, state, loaded, startPlayback = true)) {
+                                    busy = false
+                                    onRestored()
+                                } else {
+                                    entries = withContext(Dispatchers.IO) { SavedQueues.list(context) }
+                                    busy = false
+                                }
+                            }
+                        }
+                        .padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                ) {
+                    ResilientArtworkImage(
+                        url = entry.coverUri,
+                        modifier = Modifier.size(48.dp).clip(RoundedCornerShape(4.dp)).background(QueueTileColor),
+                        highRes = false,
+                        compact = true,
+                        contentDescription = "",
+                    )
+                    Column(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp)) {
+                        Text(
+                            Lang.name(entry.title),
+                            color = Color.White,
+                            fontSize = 16.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        // A long title is cut, never the time after it.
+                        Row(Modifier.padding(top = 2.dp)) {
+                            Text(
+                                Lang.name(entry.songTitle),
+                                color = QueueMuted,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Text(" · " + SavedQueues.formatPosition(entry.positionMs), color = QueueMuted, fontSize = 13.sp, maxLines = 1)
+                        }
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = !busy) {
+                                scope.launch {
+                                    withContext(Dispatchers.IO) { SavedQueues.delete(context, entry.id) }
+                                    entries = withContext(Dispatchers.IO) { SavedQueues.list(context) }
+                                }
+                            }
+                            .semantics { contentDescription = Lang.t("Remove saved queue") },
+                    ) {
+                        Icon(MenuGlyphs.Trash, contentDescription = null, tint = QueueMuted, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+        }
+    }
 }

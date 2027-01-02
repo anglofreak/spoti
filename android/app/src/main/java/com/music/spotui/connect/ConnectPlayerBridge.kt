@@ -23,7 +23,9 @@ import com.music.spotui.di.CurrentSongState
 import com.music.spotui.di.PlaybackTransitionGuard
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.di.SpotifyWebPlayer
+import com.music.spotui.di.without
 import com.music.spotui.play.LocalShuffle
+import com.music.spotui.play.OfferedQueue
 import com.music.spotui.podcast.InsertedAds
 import com.music.spotui.podcast.Podcasts
 import com.music.spotui.stream.CatalogReads
@@ -113,7 +115,7 @@ class ConnectPlayerBridge internal constructor(
             ctx != null && ctx.kind == "album" && TrackUri.isValidTrackId(ctx.id) -> "spotify:album:${ctx.id}"
             else -> trackUri
         }
-        val repeatMode = when (state?.trackRepeat?.value) {
+        val repeatMode = when (state?.keptRepeat) {
             com.music.spotui.di.TrackRepeat.LIST -> ConnectRepeatMode.CONTEXT
             com.music.spotui.di.TrackRepeat.ONCE, com.music.spotui.di.TrackRepeat.ON -> ConnectRepeatMode.TRACK
             else -> ConnectRepeatMode.OFF
@@ -141,6 +143,7 @@ class ConnectPlayerBridge internal constructor(
             timestampElapsedMs = SystemClock.elapsedRealtime(),
             // A stream can come without a length of its own.
             endMs = InsertedAds.toCatalogMs(SongPlayer.getDuration()).takeIf { it > 0L } ?: durationMs,
+            speed = ConnectManager.playbackSpeed.takeIf { it > 0f } ?: 1f,
         )
     }
 
@@ -441,7 +444,7 @@ class ConnectPlayerBridge internal constructor(
             placed?.let { if (live.queue.value.map { song -> song.id } != it.map { song -> song.id }) return@loadList }
             val currentId = live.queue.value.getOrNull(live.songIndex.value)?.connectId ?: return@loadList
             if (list.songs.none { it.connectId == currentId }) return@loadList
-            choice = placeList(live, list, currentId, pick.index, pick.shuffle ?: LocalShuffle.enabled(), placed)
+            choice = placeList(live, list, currentId, list.rowOf(pick.index), pick.shuffle ?: LocalShuffle.enabled(), placed)
             placed = live.queue.value
         }
     }
@@ -467,20 +470,21 @@ class ConnectPlayerBridge internal constructor(
                 val currentId = live.queue.value.getOrNull(live.songIndex.value)?.connectId ?: return@loadList
                 if (!live.isLatestUserChoice(choice) || live.queue.value.map { it.id } != before.map { it.id }) return@loadList
                 if (list.songs.none { it.connectId == currentId }) return@loadList
-                choice = placeList(live, list, currentId, pick.index, shuffled, before)
+                choice = placeList(live, list, currentId, list.rowOf(pick.index), shuffled, before)
                 placed = live.queue.value
                 return@loadList
             }
             if (!live.isLatestPendingChoice(choice)) return@loadList
             val first = when {
                 pick.trackId != null -> list.songs.firstOrNull { it.connectId == pick.trackId } ?: return@loadList
-                shuffled && pick.index <= 0 -> list.songs.random()
+                shuffled && pick.index <= 0 -> list.songs.without(OfferedQueue.leftOut(appContext, list.context, list.songs, true)).random()
                 else -> {
-                    val playable = PlaybackTransitionGuard.firstPlayableIndex(list.songs, PlaybackTransitionGuard.skipUnavailable())
-                    list.songs.getOrNull(pick.index)?.takeIf { pick.index > 0 } ?: list.songs[playable.coerceAtLeast(0)]
+                    val out = OfferedQueue.leftOut(appContext, list.context, list.songs, shuffled)
+                    val playable = PlaybackTransitionGuard.firstPlayableIndex(list.songs, PlaybackTransitionGuard.skipUnavailable(), out)
+                    list.songs.getOrNull(list.rowOf(pick.index))?.takeIf { pick.index > 0 } ?: list.songs[playable.coerceAtLeast(0)]
                 }
             }
-            choice = placeList(live, list, first.connectId, pick.index, shuffled, null)
+            choice = placeList(live, list, first.connectId, list.rowOf(pick.index), shuffled, null)
             placed = live.queue.value
             val at = live.songIndex.value.takeIf { live.queue.value.getOrNull(it)?.connectId == first.connectId }
                 ?: live.queue.value.indexOfFirst { it.connectId == first.connectId }.coerceAtLeast(0)

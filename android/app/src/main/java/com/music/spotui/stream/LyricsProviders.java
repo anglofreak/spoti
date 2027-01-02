@@ -12,6 +12,7 @@
 package com.music.spotui.stream;
 
 import android.util.Log;
+import com.music.spotui.cache.PlaybackCache;
 import com.music.spotui.lyrics.TtmlLyrics;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -352,16 +353,23 @@ public final class LyricsProviders {
         return DownloadRecognitionRules.normalizeIsrc(cached[0]);
     }
 
+    /** Whether the metadata read earlier calls the track explicit, or null when none was read or it does not say so. */
+    static Boolean cachedExplicit(String id) {
+        String[] cached = id == null || id.isEmpty() ? null : IDENTITY.get(id);
+        return cached == null || cached[2] == null ? null : Boolean.valueOf(cached[2]);
+    }
+
     static String[] identity(String id) {
         String[] cached = IDENTITY.get(id);
         if (cached != null) return cached;
-        String[] result = {null, null};
+        String[] result = {null, null, null};
         try {
             String bearer = NbStream.bearer();
             if (bearer != null && !bearer.isEmpty()) {
                 JSONObject metadata = new JSONObject(Drmare.metadata(Drmare.gid(id), bearer));
                 result = identityFrom(metadata);
                 IDENTITY.put(id, result);
+                if (Boolean.parseBoolean(result[2])) PlaybackCache.INSTANCE.noteExplicit(id);
             }
         } catch (Throwable error) {
             Log.w(TAG, "Spotify ISRC lookup failed " + error.getClass().getSimpleName());
@@ -377,7 +385,11 @@ public final class LyricsProviders {
             if (entry != null && "isrc".equalsIgnoreCase(entry.optString("type")) && entry.optString("id").matches("[A-Za-z0-9]{12}")) isrc = entry.optString("id").toUpperCase(Locale.ROOT);
         }
         long duration = metadata.optLong("duration");
-        return new String[]{isrc, duration > 0 ? String.valueOf(duration) : null};
+        // The metadata names the field only for explicit tracks; without a track there is no statement.
+        String explicit = metadata.has("explicit") && !metadata.isNull("explicit")
+                ? String.valueOf(metadata.optBoolean("explicit"))
+                : metadata.has("name") ? "false" : null;
+        return new String[]{isrc, duration > 0 ? String.valueOf(duration) : null, explicit};
     }
 
     static JSONObject label(JSONObject data, String source, boolean exact) throws Exception {
@@ -539,10 +551,20 @@ public final class LyricsProviders {
     static boolean sameArtist(String theirs, String ours) {
         String candidate = normalize(theirs);
         if (!candidate.isEmpty() && candidate.equals(normalize(ours))) return true;
+        String first = normalize(primaryArtist(ours));
         for (String part : theirs.split(",\\s*|\\s+&\\s+|\\s+feat\\.?\\s+")) {
-            if (!part.trim().isEmpty() && normalize(part).equals(normalize(primaryArtist(ours)))) return true;
+            String name = normalize(part);
+            if (!name.isEmpty() && (name.equals(first) || shortName(name, first) || shortName(first, name))) return true;
         }
         return false;
+    }
+
+    /**
+     * Whether {@code name} is {@code full} without its last words, as in "Noam" for "Noam Kaniel":
+     * files on the phone often have such a tag. Title, version and length are compared too.
+     */
+    private static boolean shortName(String name, String full) {
+        return name.length() > 2 && !name.equals("the") && full.startsWith(name + " ");
     }
 
     private static String primaryArtist(String artist) {

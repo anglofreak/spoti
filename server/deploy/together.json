@@ -1,0 +1,4 @@
+{
+  "server": "wss://together.example.org/ws",
+  "on": true
+}

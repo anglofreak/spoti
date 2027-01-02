@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
@@ -59,7 +61,9 @@ import com.music.spotui.orpheon.OrpheonWelcome
 import com.music.spotui.plugin.host.bundle.ExtensionSetup
 import com.music.spotui.plugin.host.debug.ExtensionDebug
 import com.music.spotui.stream.Lang
+import com.music.spotui.ui.DateText
 import com.music.spotui.ui.components.AttentionDotColor
+import com.music.spotui.ui.components.shrinkingFrom
 import com.music.spotui.ui.extensions.StorePalette.Accent as AppPalette
 import com.music.spotui.ui.extensions.StorePalette.Background as ZiroBackground
 import com.music.spotui.ui.extensions.StorePalette.Red as ZiroRed
@@ -68,10 +72,11 @@ import com.music.spotui.ui.extensions.StorePalette.TextSecondary as ZiroTextSeco
 import com.music.spotui.ui.plugins.PluginDetailInfo
 import com.music.spotui.ui.window.acrossPage
 import com.music.spotui.ui.window.insidePage
+import java.time.LocalDate
 
 /**
  * The head of the page, laid out like a store listing: back button, icon beside the name and publisher,
- * badges and one full-width action, over a soft wash of the extension's colour.
+ * badges, how many have it, and one full-width action, over a haze of its icon's colours.
  */
 @Composable
 internal fun ExtensionHero(
@@ -83,18 +88,28 @@ internal fun ExtensionHero(
     onBack: () -> Unit,
     onPrimary: () -> Unit,
 ) {
-    val tint = listing.brandColor?.let { Color(it.toInt()) } ?: AppPalette
+    Box(Modifier.acrossPage(toEdge = true)) {
+        ExtensionHaze(listing.iconUrl, brandOf(listing), Modifier.matchParentSize())
+        Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to ZiroBackground.copy(alpha = 0.34f), 1f to ZiroBackground)))
+        HeroContent(listing, developerMode, issue, primary, texts, onBack, onPrimary)
+    }
+}
+
+@Composable
+private fun HeroContent(
+    listing: ExtensionListing,
+    developerMode: Boolean,
+    issue: ExtensionIssues.Issue?,
+    primary: PrimaryAction?,
+    texts: ExtensionPageTexts,
+    onBack: () -> Unit,
+    onPrimary: () -> Unit,
+) {
     Column(
         modifier = Modifier
-            .acrossPage()
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(tint.copy(alpha = 0.26f), ZiroBackground),
-                ),
-            )
             .statusBarsPadding()
-            .insidePage()
+            .insidePage(toEdge = true)
             .padding(horizontal = 16.dp),
     ) {
         Row(
@@ -188,6 +203,8 @@ internal fun ExtensionHero(
             )
         }
         Spacer(Modifier.height(16.dp))
+        StoreInfoStrip(listing)
+        Spacer(Modifier.height(16.dp))
         HeroAction(listing, issue, primary, onPrimary)
     }
 }
@@ -251,7 +268,7 @@ private fun HeroAction(listing: ExtensionListing, issue: ExtensionIssues.Issue?,
 }
 
 @Composable
-internal fun BrowserCheckSection(onRun: () -> Unit) {
+internal fun BrowserCheckSection(running: Boolean, onRun: () -> Unit) {
     // The check runs by itself when the extension asks for it; the button runs it now.
     // One row in one card, so the section does not leave an empty card around the button.
     Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp)) {
@@ -267,7 +284,11 @@ internal fun BrowserCheckSection(onRun: () -> Unit) {
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f).padding(start = 4.dp),
                 )
-                ExtensionGhostButton(Lang.t("Run check"), onClick = onRun)
+                if (running) {
+                    Text(Lang.t("Checking…"), color = ZiroTextSecondary, fontSize = 14.sp, modifier = Modifier.padding(end = 4.dp))
+                } else {
+                    ExtensionGhostButton(Lang.t("Run check"), onClick = onRun)
+                }
             }
         }
     }
@@ -311,10 +332,13 @@ internal fun AccountSection(account: ExtensionAccount, onSignIn: () -> Unit, onS
     }
 }
 
-/** What the extension does and where it comes from. */
+/** What the extension does and where it comes from, with the [downloads] that its repository counts. */
 @Composable
-internal fun AboutSection(listing: ExtensionListing) {
+internal fun AboutSection(listing: ExtensionListing, downloads: Long?) {
     Column(Modifier.padding(horizontal = 16.dp)) {
+        listing.origin?.takeIf { it.isNotBlank() }?.let {
+            OriginCard(it, listing.stars, downloads, Modifier.padding(top = 20.dp))
+        }
         ExtensionSectionHeading(Lang.t("Details"), Modifier.padding(top = 20.dp, bottom = 10.dp))
         val about = listing.description.ifBlank { listing.tagline }
         if (about.isNotBlank()) {
@@ -330,17 +354,6 @@ internal fun AboutSection(listing: ExtensionListing) {
                 modifier = Modifier.padding(top = 16.dp),
             )
             capabilities.forEach { ExtensionCapabilityRow(it) }
-        }
-        Spacer(Modifier.height(16.dp))
-        StoreInfoStrip(listing)
-        if (!listing.origin.isNullOrBlank()) {
-            Text(
-                text = "${Lang.t("Origin")} · ${listing.origin}",
-                color = ZiroTextSecondary,
-                fontSize = 11.sp,
-                lineHeight = 15.sp,
-                modifier = Modifier.padding(top = 10.dp),
-            )
         }
     }
 }
@@ -503,17 +516,16 @@ private fun TechnicalFact(label: String, value: String) {
     }
 }
 
-/**
- * Horizontal facts under the About text, like a store listing: what it adds, size and version,
- * separated by thin rules. How it runs and what accounts it uses are listed under What it does.
- */
+/** The facts above the button, like a store listing: how many have it, its size, version and last change. */
 @Composable
 private fun StoreInfoStrip(listing: ExtensionListing) {
     val facts = buildList {
-        add(Lang.t("Adds") to listing.features.size.toString())
+        if (listing.installs > 0) add(Lang.t("Installs") to shortCount(listing.installs))
         formatExtensionSize(listing.sizeBytes)?.let { add(Lang.t("Size") to it) }
         (listing.latestVersion ?: listing.version)?.takeIf { it.isNotBlank() }?.let { add(Lang.t("Version") to it) }
+        runCatching { LocalDate.parse(listing.updatedAt.orEmpty().take(10)) }.getOrNull()?.let { add(Lang.t("Updated") to DateText.day(it)) }
     }
+    if (facts.isEmpty()) return
     Column {
         Box(Modifier.fillMaxWidth().height(0.5.dp).background(StorePalette.Outline))
         Row(
@@ -526,13 +538,13 @@ private fun StoreInfoStrip(listing: ExtensionListing) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text(
-                        text = fact.first.uppercase(),
-                        color = ZiroTextSecondary,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.6.sp,
+                    // A long word gets a little smaller and keeps its end.
+                    BasicText(
+                        fact.first.uppercase(),
+                        style = LocalTextStyle.current.merge(color = ZiroTextSecondary, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp),
                         maxLines = 1,
+                        autoSize = shrinkingFrom(10.sp, 7.sp),
+                        modifier = Modifier.padding(horizontal = 4.dp),
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(

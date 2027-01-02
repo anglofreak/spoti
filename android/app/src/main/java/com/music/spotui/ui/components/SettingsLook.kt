@@ -14,7 +14,7 @@ package com.music.spotui.ui.components
 import android.view.View
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.music.spotui.stream.Lang
 import com.music.spotui.stream.SettingsGlyphs
 import com.music.spotui.stream.SettingsKit
 
@@ -266,6 +267,8 @@ val LocalSettingsRowSize = androidx.compose.runtime.staticCompositionLocalOf { S
 fun SettingsPressRow(
     onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    onHold: (() -> Unit)? = null,
+    holdLabel: String = "",
     content: @Composable RowScope.() -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -279,7 +282,14 @@ fun SettingsPressRow(
             .background(if (pressed) SettingsLook.Pressed else Color.Transparent)
             .then(
                 if (onClick != null) {
-                    Modifier.clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+                    Modifier.combinedClickable(
+                        interactionSource = interaction,
+                        indication = null,
+                        role = Role.Button,
+                        onLongClickLabel = if (onHold == null) null else Lang.t(holdLabel),
+                        onLongClick = onHold,
+                        onClick = onClick,
+                    )
                 } else {
                     Modifier
                 },
@@ -297,6 +307,7 @@ fun SettingsSwitchRow(
     onChange: (Boolean) -> Unit,
     icon: String? = null,
     subtitle: String = "",
+    leading: (@Composable () -> Unit)? = null,
 ) {
     SettingsRow(
         title = title,
@@ -305,6 +316,7 @@ fun SettingsSwitchRow(
         icon = icon,
         subtitle = subtitle,
         chevron = false,
+        leading = leading,
         trailing = {
             Switch(
                 checked = checked,

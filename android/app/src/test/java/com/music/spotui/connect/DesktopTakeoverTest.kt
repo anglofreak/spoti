@@ -88,6 +88,24 @@ class DesktopTakeoverTest {
         assertTrue("the newer state stays", rig.remote.last()!!.player.playing)
     }
 
+    /** The computer starts the song over Spotify, which would hand it back to a phone that is still active. */
+    @Test
+    fun aHandOverToALinkedComputerGivesTheActiveSlotUpAtOnce() {
+        rig.start()
+        rig.clock = 3_000L
+        rig.snapshot(rig.playing())
+        assertTrue(rig.await { rig.puts.any { it.active } })
+        val before = rig.puts.size
+        rig.clock = 5_000L
+        rig.coordinator.onHandedOver()
+        rig.snapshot(rig.paused())
+        assertTrue(rig.await { rig.puts.size > before })
+        Thread.sleep(300)
+        rig.drain()
+        assertFalse("the phone let go: ${rig.puts.drop(before)}", rig.puts.drop(before).any { it.active })
+        assertEquals("it stops by the hand-over itself, not by a command", 0, pauses())
+    }
+
     @Test
     fun aRestoredPausedSongDoesNotMakeThePhoneTheActiveDevice() {
         rig.start()

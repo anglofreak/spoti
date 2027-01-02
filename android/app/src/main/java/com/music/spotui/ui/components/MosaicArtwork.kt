@@ -27,13 +27,13 @@ import com.bumptech.glide.load.model.ModelLoader
 import com.bumptech.glide.load.model.ModelLoaderFactory
 import com.bumptech.glide.load.model.MultiModelLoaderFactory
 import com.bumptech.glide.signature.ObjectKey
+import com.music.spotui.net.SharedHttp
 import com.music.spotui.playlistedit.PlaylistEditLogic
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
-import java.net.HttpURLConnection
-import java.net.URL
+import okhttp3.Request
 
 /**
  * Draws the four-picture playlist covers the app makes itself
@@ -51,9 +51,6 @@ object MosaicArtwork {
 
     /** Side of one quarter of a drawn cover, in pixels; the cover is twice as wide. */
     private const val TILE = 320
-
-    /** Connect and read timeout for a quarter's download, in milliseconds. */
-    private const val TIMEOUT_MS = 8_000
 
     @Volatile
     private var installed = false
@@ -115,14 +112,9 @@ object MosaicArtwork {
         /** The bytes of the picture at [url]: from the image library's disk cache, else downloaded. */
         private fun read(url: String): ByteArray {
             com.music.spotui.stream.PlaybackArtwork.cachedSource(app, url)?.let { return it }
-            val connection = URL(url).openConnection() as HttpURLConnection
-            try {
-                connection.connectTimeout = TIMEOUT_MS
-                connection.readTimeout = TIMEOUT_MS
-                if (connection.responseCode !in 200..299) throw IOException("picture answered ${connection.responseCode}")
-                return connection.inputStream.use { it.readBytes() }
-            } finally {
-                connection.disconnect()
+            return SharedHttp.base.newCall(Request.Builder().url(url).build()).execute().use { answer ->
+                if (!answer.isSuccessful) throw IOException("picture answered ${answer.code}")
+                answer.body.bytes()
             }
         }
 

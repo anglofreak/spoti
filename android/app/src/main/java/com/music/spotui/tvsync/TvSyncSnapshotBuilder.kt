@@ -20,6 +20,7 @@ import com.music.spotui.data.preferences.getDownloadedEntries
 import com.music.spotui.di.PlaybackTransitionGuard
 import com.music.spotui.modes.AppModes
 import com.music.spotui.orpheon.OrpheonRuntime
+import com.music.spotui.smart.SmartFromPhone
 import com.music.spotui.stream.DownloadFolder
 import com.music.spotui.stream.Looks
 import com.music.spotui.stream.ThemeStore
@@ -59,6 +60,7 @@ object TvSyncSnapshotBuilder {
         val extraBoolPrefs = if (options.syncThemeAndPrefs) collectExtraBoolPrefs(app) else emptyMap()
         val providerOrder = if (options.syncExtensions) ExtensionSetup.order(app) else emptyMap()
         val extensions = if (options.syncExtensions) ExtensionSetup.installed(app) else null
+        val smart = if (options.syncThemeAndPrefs) SmartFromPhone.collect(app) else null
         val downloads = if (options.streamDownloadsToTv) collectDownloads(app) else emptyList()
 
         return TvSyncSnapshot(
@@ -78,13 +80,14 @@ object TvSyncSnapshotBuilder {
             providerOrder = providerOrder,
             extensions = extensions,
             downloads = downloads,
+            smart = smart,
         )
     }
 
-    /** Returns the current phone download manifest for `/v1/downloads/index`. */
-    fun collectDownloads(context: Context): List<RemoteDownloadEntry> {
+    /** Returns the current phone download manifest for `/v1/downloads/index`, with the songs that are [wanted]. */
+    fun collectDownloads(context: Context, wanted: (SongsModel) -> Boolean = { true }): List<RemoteDownloadEntry> {
         val app = context.applicationContext
-        val entries = runCatching { getDownloadedEntries(app) }.getOrDefault(emptyList())
+        val entries = runCatching { getDownloadedEntries(app) }.getOrDefault(emptyList()).filter { wanted(it.first) }
         val history by lazy { com.music.spotui.data.preferences.getListeningHistory(app) }
         return entries.mapNotNull { (song, path) ->
             val inFolder = if (DownloadFolder.isDocument(path)) DownloadFolder.find(app, path) else null
@@ -126,10 +129,11 @@ object TvSyncSnapshotBuilder {
         output: OutputStream,
         range: String?,
         headOnly: Boolean,
+        wanted: (SongsModel) -> Boolean = { true },
         about: (RemoteDownloadEntry) -> Map<String, String>,
     ): RemoteDownloadEntry? {
         val app = context.applicationContext
-        val (song, path) = findDownload(app, spotifyId, url, title, artist) ?: return null
+        val (song, path) = findDownload(app, spotifyId, url, title, artist, wanted) ?: return null
         if (!DownloadFolder.isDocument(path)) {
             val file = File(path)
             val entry = entryOf(song, file.name, file.length())
@@ -146,9 +150,21 @@ object TvSyncSnapshotBuilder {
         return entry
     }
 
+    /** What [serveDownload] would answer with, or null when there is no such song. */
+    internal fun download(
+        context: Context, spotifyId: String, url: String, title: String, artist: String, wanted: (SongsModel) -> Boolean = { true },
+    ): RemoteDownloadEntry? {
+        val app = context.applicationContext
+        val (song, path) = findDownload(app, spotifyId, url, title, artist, wanted) ?: return null
+        if (DownloadFolder.isDocument(path)) return DownloadFolder.find(app, path)?.let { entryOf(song, it.name, it.bytes) }
+        return File(path).let { entryOf(song, it.name, it.length()) }
+    }
+
     /** The downloaded song that matches the id, else the address, else the title and artist, with its path. */
-    private fun findDownload(app: Context, spotifyId: String, url: String, title: String, artist: String): Pair<SongsModel, String>? {
-        val entries = runCatching { getDownloadedEntries(app) }.getOrDefault(emptyList())
+    private fun findDownload(
+        app: Context, spotifyId: String, url: String, title: String, artist: String, wanted: (SongsModel) -> Boolean,
+    ): Pair<SongsModel, String>? {
+        val entries = runCatching { getDownloadedEntries(app) }.getOrDefault(emptyList()).filter { wanted(it.first) }
         val wantId = spotifyId.trim()
         val wantUrl = url.trim()
         val wantKey = if (title.isNotBlank()) PhoneDownloadCatalog.titleArtistKey(title, artist) else ""

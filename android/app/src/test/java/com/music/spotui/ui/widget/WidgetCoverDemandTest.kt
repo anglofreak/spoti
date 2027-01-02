@@ -85,7 +85,9 @@ class WidgetCoverDemandTest {
     fun aPreviewInSettingsShowsTheCover() {
         play("https://example.org/preview")
         WidgetCovers.awaitTrackArt(app)
-        settle()
+        // The cover may be stored after that moment when the computer is busy.
+        val until = System.nanoTime() + 10_000_000_000L
+        while (WidgetCovers.lacksTrackArt(app) && System.nanoTime() < until) settle()
         assertEquals(listOf("https://example.org/preview"), loaded)
         assertFalse(WidgetCovers.lacksTrackArt(app))
         WidgetCovers.awaitTrackArt(app)

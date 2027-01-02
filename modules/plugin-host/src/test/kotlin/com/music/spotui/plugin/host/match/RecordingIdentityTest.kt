@@ -123,4 +123,53 @@ class RecordingIdentityTest {
         assertNull(missing(both, "All Too Well (Taylor's Version)", "Taylor Swift", oneName = true))
         assertNotNull(missing(both, "All Too Well", "Taylor Swift", oneName = true))
     }
+
+    @Test
+    fun explicitStateMustAgreeUnlessIsrcOrFallbackAllowsIt() {
+        val humbleExplicit = Recording("HUMBLE.", listOf("Kendrick Lamar"), isrc = "USUM71703085", explicit = true)
+        val humbleClean = Recording("HUMBLE.", listOf("Kendrick Lamar"), isrc = "USUM71703150", explicit = false)
+        assertNotNull(RecordingIdentity.mismatch(humbleExplicit, humbleClean))
+        assertNull(RecordingIdentity.mismatch(humbleExplicit, humbleClean, allowExplicitMismatch = true))
+
+        // Equal ISRC proves the same recording even when the catalogue flags differ.
+        val sameIsrcWrongFlag = Recording("HUMBLE.", listOf("Kendrick Lamar"), isrc = "USUM71703085", explicit = false)
+        assertNull(RecordingIdentity.mismatch(humbleExplicit, sameIsrcWrongFlag))
+
+        // Unknown explicit state is kept rather than treated as clean.
+        val unknownFlag = Recording("HUMBLE.", listOf("Kendrick Lamar"), explicit = null)
+        assertNull(RecordingIdentity.mismatch(humbleExplicit, unknownFlag))
+
+        // Clean track refuses an explicit candidate unless fallback allows it.
+        assertNotNull(RecordingIdentity.mismatch(humbleClean, humbleExplicit))
+        assertNull(RecordingIdentity.mismatch(humbleClean, humbleExplicit, allowExplicitMismatch = true))
+    }
+
+    @Test
+    fun cleanTitleSuffixesCountAsCleanWhileExplicitInTitleIsNeutral() {
+        val explicitTrack = Recording("SICKO MODE", listOf("Travis Scott"), explicit = true)
+        val cleanTrack = Recording("SICKO MODE", listOf("Travis Scott"), explicit = false)
+
+        for (cleanTitle in listOf("SICKO MODE (Clean)", "SICKO MODE (Edited)", "SICKO MODE [Clean Version]")) {
+            val found = Recording(cleanTitle, listOf("Travis Scott"), explicit = null)
+            assertNotNull(cleanTitle, RecordingIdentity.mismatch(explicitTrack, found))
+            assertNull("$cleanTitle fallback", RecordingIdentity.mismatch(explicitTrack, found, allowExplicitMismatch = true))
+            assertNull("$cleanTitle for clean track", RecordingIdentity.mismatch(cleanTrack, found))
+        }
+
+        // Explicit in the title is not another version.
+        assertNull(RecordingIdentity.mismatch(explicitTrack, Recording("SICKO MODE (Explicit)", listOf("Travis Scott"), explicit = true)))
+        assertNull(RecordingIdentity.mismatch(explicitTrack, Recording("SICKO MODE (Radio Edit)", listOf("Travis Scott"), explicit = null)))
+    }
+
+    @Test
+    fun aSongNamedCleanIsNoCleanVersion() {
+        val clean = Recording("Clean", listOf("Taylor Swift"), explicit = true)
+        assertNull(RecordingIdentity.mismatch(clean, Recording("Taylor Swift - Clean", listOf("Taylor Swift"))))
+        assertNull(RecordingIdentity.mismatch(clean, Recording("Clean", listOf("Taylor Swift"))))
+        assertNotNull(RecordingIdentity.mismatch(clean, Recording("Clean (Clean)", listOf("Taylor Swift"))))
+        assertNotNull(RecordingIdentity.mismatch(clean, Recording("Clean - Clean Version", listOf("Taylor Swift"))))
+        for (title in listOf("Come Clean", "Mr. Clean", "Clean Up Woman", "Explicit")) {
+            assertNull(title, RecordingIdentity.mismatch(Recording(title, listOf("A"), explicit = true), Recording("A - $title", listOf("A"))))
+        }
+    }
 }

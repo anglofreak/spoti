@@ -22,6 +22,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -35,21 +36,23 @@ import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.navArgument
 import com.music.spotui.audiobook.BookRef
 import com.music.spotui.data.api.SpotifySession
 import com.music.spotui.data.entity.AccountModel
+import com.music.spotui.diag.DebugLogScreen
 import com.music.spotui.home.HomeModules
 import com.music.spotui.library.ServersScreen
 import com.music.spotui.local.LocalGroup
 import com.music.spotui.modes.AppModes
 import com.music.spotui.playcount.CatchupScreen
 import com.music.spotui.plugins.SpotishitPlugins
+import com.music.spotui.podcast.SavedEpisodes
 import com.music.spotui.preview.PlaylistPreviews
 import com.music.spotui.preview.PreviewScreen
 import com.music.spotui.radio.RadioScreen
+import com.music.spotui.recognize.Recognition
 import com.music.spotui.releases.NEW_RELEASES_ROUTE
 import com.music.spotui.releases.NewReleasesScreen
 import com.music.spotui.replay.ReplayRoute
@@ -57,8 +60,13 @@ import com.music.spotui.stream.Controls
 import com.music.spotui.stream.LookUi
 import com.music.spotui.stream.PlaybackArtists
 import com.music.spotui.tvsync.ui.TvCompanionScreen
+import com.music.spotui.ui.artist.ArtistAboutScreen
+import com.music.spotui.ui.artist.ArtistEventsScreen
+import com.music.spotui.ui.artist.ArtistScreen
+import com.music.spotui.ui.artist.DiscographyScreen
 import com.music.spotui.ui.bedtime.BedtimeScreen
 import com.music.spotui.ui.bedtime.BedtimeSetup
+import com.music.spotui.ui.desk.ComputerScreen
 import com.music.spotui.ui.drive.DrivePage
 import com.music.spotui.ui.drive.DriveScreen
 import com.music.spotui.ui.drive.DriveSongsScreen
@@ -78,9 +86,18 @@ import com.music.spotui.ui.plugins.DangerousModeStateHolder
 import com.music.spotui.ui.plugins.PluginApprovalScreen
 import com.music.spotui.ui.plugins.PluginApprovalStateHolder
 import com.music.spotui.ui.plugins.dangerousModeControl
+import com.music.spotui.ui.podcast.BrowseScreen
+import com.music.spotui.ui.podcast.ChaptersScreen
+import com.music.spotui.ui.podcast.ChoosePodcastsScreen
+import com.music.spotui.ui.podcast.EpisodeReel
+import com.music.spotui.ui.podcast.EpisodeReelScreen
+import com.music.spotui.ui.podcast.NewEpisodesScreen
+import com.music.spotui.ui.podcast.PodcastChartsScreen
+import com.music.spotui.ui.podcast.ShowSettingsScreen
+import com.music.spotui.ui.podcast.TranscriptScreen
+import com.music.spotui.ui.podcast.YourEpisodesScreen
+import com.music.spotui.ui.podcast.YourEpisodesSettingsScreen
 import com.music.spotui.ui.screens.AlbumScreen
-import com.music.spotui.ui.screens.ArtistReleasesScreen
-import com.music.spotui.ui.screens.ArtistScreen
 import com.music.spotui.ui.screens.AudiobookScreen
 import com.music.spotui.ui.screens.CachedSongsScreen
 import com.music.spotui.ui.screens.CanvasPreload
@@ -100,6 +117,7 @@ import com.music.spotui.ui.screens.SearchScreen
 import com.music.spotui.ui.screens.SettingsScreen
 import com.music.spotui.ui.screens.ShowScreen
 import com.music.spotui.ui.screens.SpotifyLoginScreen
+import com.music.spotui.ui.smart.SmartPlaylistScreen
 import com.music.spotui.ui.viewmodel.PlayerViewModel
 import com.music.spotui.vibes.CustomizeMode
 
@@ -136,15 +154,7 @@ internal fun MyNavHost(
     }
 
     val context = LocalContext.current
-    val modes = AppModes.ensure(context)
-    val startDestination = remember {
-        when {
-            !modes.chosen -> Routes.Onboarding.route
-            modes.spotify && SpotifySession.spDc(context).isBlank() -> Routes.Login.route
-            OnboardingState.needsSetup(context) -> afterSignIn(context)
-            else -> Controls.start(Routes.Home.route)
-        }
-    }
+    val startDestination = remember { firstStartPage(context) ?: Controls.start(Routes.Home.route) }
 
     // Restore the last session: put the track and its queue back into the mini
     // player (paused) and arm the player to resume from the saved position on
@@ -162,13 +172,14 @@ internal fun MyNavHost(
         modifier = Modifier.recordedForPageBehind().then(LookUi.backdrop()),
         enterTransition = { EnterTransition.None },
         exitTransition = { ExitTransition.None },
-        popEnterTransition = { EnterTransition.None },
+        // The page that the previews of a list, an artist or a podcast were opened from fades in when they close.
+        popEnterTransition = { if (initialState.destination.route in setOf(PlaylistPreviews.ROUTE, EpisodeReel.ROUTE)) fadeIn(tween(150)) else EnterTransition.None },
         popExitTransition = { ExitTransition.None },
     ) {
         firstStart(navHostController, bars, context)
         tabs(navHostController, bars, onOpenProfilePanel)
         // The bars stay as the page below has them: Now Playing covers them while it is in its place.
-        composable(Routes.Player.route, popExitTransition = { PlayerPull.exit() }) {
+        composable(Routes.Player.route, overAll = true, popExitTransition = { PlayerPull.exit() }) {
             // In a window with room for it, Now Playing is a pane beside the pages (NowPlayingPane).
             // The Customize editor keeps the page, which shows all of what it edits.
             if (NowPlayingPane.fits && !CustomizeMode.open) {
@@ -194,6 +205,20 @@ internal fun MyNavHost(
     ) { player?.leave() }
 }
 
+/**
+ * The page of the first start that the app opens with, or null when all of that is done. Those pages have
+ * the whole screen, which the bars have to know before the first of them is there.
+ */
+internal fun firstStartPage(context: Context): String? {
+    val modes = AppModes.ensure(context)
+    return when {
+        !modes.chosen -> Routes.Onboarding.route
+        modes.spotify && SpotifySession.spDc(context).isBlank() -> Routes.Login.route
+        OnboardingState.needsSetup(context) -> afterSignIn(context)
+        else -> null
+    }
+}
+
 /** The tab bar and the mini player, which each page leaves in sight or puts away when it opens. */
 private class BarsOverPages(
     private val tabBar: MutableState<Boolean>,
@@ -204,6 +229,8 @@ private class BarsOverPages(
     @Composable
     fun Show(tabs: Boolean = true, player: Boolean = true) {
         val title = songTitle.value
+        val place = LocalPagePlace.current
+        SideEffect { place?.alone = !tabs }
         LaunchedEffect(title, tabs, player) {
             tabBar.value = tabs
             miniPlayer.value = player && title != ""
@@ -213,6 +240,8 @@ private class BarsOverPages(
     /** The page has the whole screen. */
     @Composable
     fun Hide() {
+        val place = LocalPagePlace.current
+        SideEffect { place?.alone = true }
         LaunchedEffect(Unit) {
             tabBar.value = false
             miniPlayer.value = false
@@ -314,6 +343,10 @@ private fun NavGraphBuilder.ownLists(nav: NavHostController, bars: BarsOverPages
             entry.arguments?.getString("folderId").orEmpty(),
         )
     }
+    composable("${Routes.Smart.route}/{id}") { entry ->
+        bars.Show()
+        SmartPlaylistScreen(nav, entry.arguments?.getString("id").orEmpty())
+    }
     composable(Routes.Downloads.route) {
         bars.Show()
         DownloadsScreen(nav)
@@ -342,6 +375,10 @@ private fun NavGraphBuilder.ownLists(nav: NavHostController, bars: BarsOverPages
     composable(Routes.History.route) {
         bars.Show()
         HistoryScreen(nav)
+    }
+    composable(Routes.DebugLog.route) {
+        bars.Show()
+        DebugLogScreen(onBack = { nav.navigateUp() })
     }
 }
 
@@ -380,7 +417,30 @@ private fun NavGraphBuilder.catalog(nav: NavHostController, bars: BarsOverPages)
         bars.Show()
         val pId = navBackStackEntry.arguments?.getString("pId")
         val name = navBackStackEntry.arguments?.getString("name").orEmpty()
-        pId?.let { PlaylistScreen(nav, playlistId = it, playlistName = name) }
+        if (SavedEpisodes.isList(pId)) YourEpisodesScreen(nav) else pId?.let { PlaylistScreen(nav, playlistId = it, playlistName = name) }
+    }
+    composable(Routes.NewEpisodes.route) {
+        bars.Show()
+        NewEpisodesScreen(nav)
+    }
+    composable(Routes.ChoosePodcasts.route) {
+        bars.Hide()
+        ChoosePodcastsScreen(nav)
+    }
+    composable(
+        "${Routes.Browse.route}/{uri}?title={title}",
+        arguments = listOf(navArgument("title") { defaultValue = "" }),
+    ) { entry ->
+        bars.Show()
+        entry.arguments?.getString("uri")?.let { BrowseScreen(nav, it, entry.arguments?.getString("title").orEmpty()) }
+    }
+    composable("${Routes.PodcastCharts.route}/{uri}") { entry ->
+        bars.Show()
+        entry.arguments?.getString("uri")?.let { PodcastChartsScreen(nav, it) }
+    }
+    composable(Routes.EpisodesSettings.route) {
+        bars.Show()
+        YourEpisodesSettingsScreen(nav)
     }
     composable(
         "${Routes.Show.route}/{sId}?name={name}",
@@ -391,6 +451,10 @@ private fun NavGraphBuilder.catalog(nav: NavHostController, bars: BarsOverPages)
         val name = navBackStackEntry.arguments?.getString("name").orEmpty()
         sId?.let { ShowScreen(nav, showId = it, showName = name) }
     }
+    composable("${Routes.ShowSettings.route}/{sId}") { navBackStackEntry ->
+        bars.Show()
+        navBackStackEntry.arguments?.getString("sId")?.let { ShowSettingsScreen(nav, navBackStackEntry, showId = it) }
+    }
     composable(
         "${Routes.Episode.route}/{eId}?name={name}&start={start}",
         arguments = listOf(navArgument("name") { defaultValue = "" }, navArgument("start") { defaultValue = 0L }),
@@ -400,6 +464,14 @@ private fun NavGraphBuilder.catalog(nav: NavHostController, bars: BarsOverPages)
         val name = navBackStackEntry.arguments?.getString("name").orEmpty()
         val start = navBackStackEntry.arguments?.getLong("start") ?: 0L
         eId?.let { EpisodeScreen(nav, episodeId = it, title = name, startMs = start) }
+    }
+    composable("${Routes.EpisodeChapters.route}/{eId}") { entry ->
+        bars.Show()
+        entry.arguments?.getString("eId")?.let { ChaptersScreen(nav, entry, it) }
+    }
+    composable("${Routes.EpisodeTranscript.route}/{eId}") { entry ->
+        bars.Show()
+        entry.arguments?.getString("eId")?.let { TranscriptScreen(nav, entry, it) }
     }
     composable(
         "${Routes.Audiobook.route}/{bId}?name={name}&author={author}&cover={cover}",
@@ -425,13 +497,29 @@ private fun NavGraphBuilder.catalog(nav: NavHostController, bars: BarsOverPages)
         }
     }
     composable(
-        "${Routes.ArtistReleases.route}/{aString}?id={artistId}",
-        arguments = listOf(navArgument("artistId") { defaultValue = "" }),
+        "${Routes.ArtistReleases.route}/{aString}?id={artistId}&songs={songs}",
+        arguments = listOf(navArgument("artistId") { defaultValue = "" }, navArgument("songs") { defaultValue = false; type = NavType.BoolType }),
     ) { navBackStackEntry ->
         bars.Show()
         val aId = navBackStackEntry.arguments?.getString("aString")
         val artistId = navBackStackEntry.arguments?.getString("artistId").orEmpty()
-        aId?.let { ArtistReleasesScreen(nav, it, artistId) }
+        aId?.let { DiscographyScreen(nav, it, artistId, startWithSongs = navBackStackEntry.arguments?.getBoolean("songs") == true) }
+    }
+    composable(
+        "${Routes.ArtistAbout.route}/{aString}?id={artistId}",
+        arguments = listOf(navArgument("artistId") { defaultValue = "" }),
+    ) { navBackStackEntry ->
+        bars.Show()
+        val name = navBackStackEntry.arguments?.getString("aString").orEmpty()
+        ArtistAboutScreen(nav, name, navBackStackEntry.arguments?.getString("artistId").orEmpty())
+    }
+    composable(
+        "${Routes.ArtistEvents.route}/{aString}?id={artistId}",
+        arguments = listOf(navArgument("artistId") { defaultValue = "" }),
+    ) { navBackStackEntry ->
+        bars.Show()
+        val name = navBackStackEntry.arguments?.getString("aString").orEmpty()
+        ArtistEventsScreen(nav, name, navBackStackEntry.arguments?.getString("artistId").orEmpty())
     }
     composable(
         "${Routes.Artist.route}/{aString}?id={artistId}",
@@ -450,6 +538,10 @@ private fun NavGraphBuilder.catalog(nav: NavHostController, bars: BarsOverPages)
 
 /** Pages with something to play or to look at that belong to no list. */
 private fun NavGraphBuilder.others(nav: NavHostController, bars: BarsOverPages) {
+    composable(Recognition.ROUTE) {
+        bars.Show()
+        Recognition.Page(nav)
+    }
     composable(Routes.Radio.route) {
         bars.Show()
         RadioScreen(nav)
@@ -463,6 +555,11 @@ private fun NavGraphBuilder.others(nav: NavHostController, bars: BarsOverPages) 
         // A playlist's previews fill the screen in the same way.
         bars.Hide()
         PreviewScreen(nav, playlist = true)
+    }
+    composable(EpisodeReel.ROUTE, arguments = listOf(navArgument("name") { defaultValue = "" })) { entry ->
+        bars.Hide()
+        val names = entry.arguments
+        EpisodeReelScreen(nav, names?.getString("kind").orEmpty(), names?.getString("id").orEmpty(), names?.getString("name").orEmpty())
     }
     composable(
         "${Routes.Replay.route}?year={year}",
@@ -502,6 +599,10 @@ private fun NavGraphBuilder.settings(nav: NavHostController, bars: BarsOverPages
         bars.Hide()
         DriveScreen(nav)
     }
+    composable(Routes.Computer.route) {
+        bars.Hide()
+        ComputerScreen(onBack = { nav.popBackStack() }, onTvCode = { nav.navigate(tvCompanionRoute(it.toUriString())) })
+    }
     composable(
         "${Routes.TvCompanion.route}?pairUri={pairUri}",
         arguments = listOf(navArgument("pairUri") { defaultValue = "" }),
@@ -511,12 +612,14 @@ private fun NavGraphBuilder.settings(nav: NavHostController, bars: BarsOverPages
         TvCompanionScreen(
             onBack = { nav.popBackStack() },
             initialPairUri = pairUri.takeIf { it.isNotBlank() },
+            onComputerCode = nav::openComputerCode,
         )
     }
     composable(Routes.TvCompanion.route) {
         bars.Show()
         TvCompanionScreen(
             onBack = { nav.popBackStack() },
+            onComputerCode = nav::openComputerCode,
         )
     }
 }

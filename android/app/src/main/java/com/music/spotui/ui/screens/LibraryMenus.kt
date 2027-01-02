@@ -45,7 +45,7 @@ internal fun LibraryRowMenus(
     accountName: String,
     viewModel: LibraryViewModel,
     navController: NavController,
-    onReorder: () -> Unit,
+    onReorder: (() -> Unit)?,
 ) {
     val actionScope = rememberCoroutineScope()
     menus.choosingFor?.let { (songs, fromId) ->

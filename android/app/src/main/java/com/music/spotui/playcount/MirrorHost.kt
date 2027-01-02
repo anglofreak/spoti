@@ -113,4 +113,7 @@ internal interface PageBorrower {
     fun onPageCommand(dealerText: String)
     fun onPageRefused()
     fun onPageGone()
+
+    /** The page plays the song that Spotishit plays, so Spotify serves this account and phone now. */
+    fun onSongPlayed()
 }

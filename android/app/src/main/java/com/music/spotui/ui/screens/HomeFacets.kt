@@ -23,9 +23,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,6 +49,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -59,12 +63,23 @@ import com.music.spotui.data.api.HomeCache
 import com.music.spotui.data.api.SpotifyTokenProvider
 import com.music.spotui.data.cache.FeedSnapshotCache
 import com.music.spotui.data.entity.SongsModel
-import com.music.spotui.di.SongPlayer
 import com.music.spotui.podcast.EpisodeInfo
 import com.music.spotui.podcast.EpisodePages
 import com.music.spotui.podcast.Podcasts
+import com.music.spotui.podcast.ROW_PICTURE
+import com.music.spotui.podcast.WIDE_PICTURE
+import com.music.spotui.podcast.pictureOf
 import com.music.spotui.stream.Lang
-import com.music.spotui.ui.DateText
+import com.music.spotui.ui.components.CardText
+import com.music.spotui.ui.components.tallestText
+import com.music.spotui.ui.podcast.FeedEpisode
+import com.music.spotui.ui.podcast.FeedHeading
+import com.music.spotui.ui.podcast.episodeMeta
+import com.music.spotui.ui.podcast.facts
+import com.music.spotui.ui.podcast.playEpisode
+import com.music.spotui.ui.podcast.podcastCards
+import com.music.spotui.ui.podcast.rememberEpisodeMenu
+import com.music.spotui.ui.podcast.rememberFeedStage
 import com.music.spotui.vibes.PageStyles
 import com.music.spotui.vibes.outline
 import com.music.spotui.ui.navigation.albumRoute
@@ -75,10 +90,9 @@ import com.music.spotui.ui.navigation.showRoute
 import com.music.spotui.ui.theme.ZiroTextPrimary
 import com.music.spotui.ui.theme.ZiroTextSecondary
 import com.music.spotui.ui.viewmodel.PlayerViewModel
+import com.music.spotui.home.following.FollowingFeed
 import com.music.spotui.home.homeCard
 import com.music.spotui.ui.window.columnsOnPage
-import com.music.spotui.update.AppNotice
-import com.music.spotui.update.AppNoticeKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -101,8 +115,11 @@ enum class HomeFacet(val label: String) {
     WRAPPED("Wrapped"),
 }
 
-/** One titled row of a filtered home feed. */
-data class FacetSection(val title: String, val items: List<FacetItem>) {
+/**
+ * One titled row of a filtered home feed. With [card] it holds one episode, which stands on a card of its
+ * own below the title, as the service lists it.
+ */
+data class FacetSection(val title: String, val items: List<FacetItem>, val card: Boolean = false) {
     /** Whether the row holds episodes alone, which are listed one below the other. */
     val episodesOnly: Boolean get() = items.all { it is FacetItem.Episode }
 }
@@ -119,6 +136,8 @@ sealed class FacetItem {
         val publisher: String,
         override val image: String,
         val audiobook: Boolean,
+        /** What the show is about, which some rows say above its name. */
+        val topics: String = "",
     ) : FacetItem()
 
     /** A podcast episode with the queue entry that plays it. */
@@ -131,6 +150,13 @@ sealed class FacetItem {
         val releaseDate: String,
         val playable: Boolean,
         val song: SongsModel,
+        val description: String = "",
+        val showId: String = "",
+        val showImage: String = "",
+        /** Whether it can be watched, and its picture in the shape of a video. */
+        val video: Boolean = false,
+        val wide: String = "",
+        val thumb: String = "",
     ) : FacetItem()
 
     data class Playlist(val id: String, override val name: String, val subtitle: String, override val image: String) : FacetItem()
@@ -166,8 +192,8 @@ object HomeFacets {
 
     private fun partName(kind: HomeFacet) = "home-facet-" + kind.name.lowercase()
 
-    @Volatile
-    private var chips: List<SpotifyHomeChip> = emptyList()
+    /** Home follows this: "Following" appears with the answer that names it. */
+    private var chips by mutableStateOf<List<SpotifyHomeChip>>(emptyList())
     private val cache = ConcurrentHashMap<HomeFacet, Pair<Long, List<FacetSection>>>()
 
     /**
@@ -187,6 +213,7 @@ object HomeFacets {
     internal fun clear() {
         chips = emptyList()
         cache.clear()
+        FollowingFeed.clear()
         com.music.spotui.wrapped.WrappedPlaylists.clear()
     }
 
@@ -267,8 +294,14 @@ object HomeFacets {
         val words = keywords[kind] ?: return null
         return chips.firstOrNull { chip ->
             val label = chip.label.lowercase()
-            words.any { label.contains(it) }
+            chip.parent.isEmpty() && words.any { label.contains(it) }
         }
+    }
+
+    /** Whether the account's home feed has a "Following" chip beside its own chip for [kind]. */
+    fun hasFollowing(kind: HomeFacet): Boolean {
+        val parent = chipFor(kind)?.id ?: return false
+        return chips.any { it.parent == parent && it.id.contains("follow", ignoreCase = true) }
     }
 
     /**
@@ -328,22 +361,30 @@ object HomeFacets {
         val feed = Spotify.home(sectionItemsLimit = 16, facet = chip.id)
             .onFailure { Log.w(TAG, "Filtered home feed failed for ${chip.label}", it) }
             .getOrNull() ?: return emptyList()
-        return joined(feed.sections.map { section -> FacetSection(section.title.orEmpty(), section.items.mapNotNull { it.toFacetItem() }) })
+        return joined(
+            feed.sections.map { section ->
+                val items = section.items.mapNotNull { it.toFacetItem() }
+                FacetSection(section.title.orEmpty(), items, card = section.typename == ONE_ITEM && items.singleOrNull() is FacetItem.Episode)
+            },
+        )
     }
 
     /**
      * [sections] without empty ones and repeated items. Lists of episodes with the same heading are
      * one, at the place of the first: the feed sends some headings, such as "Episodes to try", once
-     * for each of their episodes.
+     * for each of their episodes. Episodes with a card of their own stay apart.
      */
     internal fun joined(sections: List<FacetSection>): List<FacetSection> {
         val parts = sections.filter { it.items.isNotEmpty() }
-        return parts.groupBy { if (it.title.isNotBlank() && it.episodesOnly) it.title else it }.values.map { same ->
-            FacetSection(same.first().title, same.flatMap { it.items }.distinctBy { it.name + "|" + it.image })
+        return parts.groupBy { if (it.title.isNotBlank() && it.episodesOnly && !it.card) it.title else it }.values.map { same ->
+            FacetSection(same.first().title, same.flatMap { it.items }.distinctBy { it.name + "|" + it.image }, same.first().card)
         }
     }
 
-    private fun SpotifyHomeFeedItem.toFacetItem(): FacetItem? = when (this) {
+    /** The kind of a section that the service lists with one item. */
+    private const val ONE_ITEM = "HomeFeedBaselineSectionData"
+
+    internal fun SpotifyHomeFeedItem.toFacetItem(): FacetItem? = when (this) {
         is SpotifyHomeFeedItem.Show -> FacetItem.Show(id, name, publisher, imageUrl.orEmpty(), audiobook)
         is SpotifyHomeFeedItem.Episode -> {
             val song = Podcasts.songOf(details)
@@ -356,6 +397,12 @@ object HomeFacets {
                 releaseDate = details.releaseDate,
                 playable = details.playable,
                 song = song,
+                description = details.description,
+                showId = details.showId,
+                showImage = pictureOf(details.showImages, ROW_PICTURE),
+                video = details.video,
+                wide = pictureOf(details.wideImages, WIDE_PICTURE),
+                thumb = pictureOf(details.wideImages, ROW_PICTURE),
             )
         }
         is SpotifyHomeFeedItem.Playlist -> FacetItem.Playlist(id, name, about, imageUrl.orEmpty())
@@ -387,7 +434,10 @@ object HomeFacets {
             out += FacetSection(
                 Lang.t("New episodes"),
                 episodes.map {
-                    FacetItem.Episode(it.id, it.title, it.showName, it.cover, it.durationMs, it.releaseDate, it.playable, it.song)
+                    FacetItem.Episode(
+                        it.id, it.title, it.showName, it.cover, it.durationMs, it.releaseDate, it.playable, it.song,
+                        it.description, it.showId, it.showCover, it.video, it.wide, it.thumb,
+                    )
                 },
             )
         }
@@ -420,13 +470,15 @@ object HomeFacets {
     }
 }
 
+/** The rows of a page in Home's list. */
+private typealias ListRows = LazyListScope.() -> Unit
+
 /**
- * The home feed for one filter chip: a loading indicator, the sections, or a short message when
- * nothing could be loaded. [onUnavailable] is called when the filter falls back to the regular
- * feed (Music without its own chip).
+ * The rows of Home's [list] for one filter chip: a loading indicator, the sections, or a short message when nothing
+ * could be loaded. [onUnavailable] is called when the filter falls back to the regular feed (Music without its own chip).
  */
 @Composable
-fun HomeFacetFeed(navController: NavController, kind: HomeFacet, onUnavailable: () -> Unit) {
+internal fun facetRows(navController: NavController, kind: HomeFacet, list: LazyListState, onUnavailable: () -> Unit): ListRows {
     val context = LocalContext.current
     // Under Audiobooks the stored free rows show at once while the rest loads.
     var sections by remember(kind) {
@@ -459,43 +511,81 @@ fun HomeFacetFeed(navController: NavController, kind: HomeFacet, onUnavailable: 
             loaded.isNotEmpty() || sections.isNullOrEmpty() -> sections = loaded
         }
     }
-    val shown = sections
-    Column(Modifier.fillMaxWidth()) {
-        if (kind == HomeFacet.AUDIOBOOKS) ContinueListening(navController)
-        when {
-            !shown.isNullOrEmpty() -> shown.forEach { section -> FacetSectionView(navController, section) }
-            loading -> Box(Modifier.fillMaxWidth().height(260.dp), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = ZiroTextPrimary, strokeWidth = 2.5.dp, modifier = Modifier.size(30.dp))
+    val rows = remember(sections) { feedRows(sections.orEmpty()) }
+    val cards = remember(rows) { rows.flatMap { it.cards } }
+    val stage = rememberFeedStage(cards, list, FILTERS_KEY)
+    val menu = rememberEpisodeMenu(navController)
+    val columns = columnsOnPage(1, atMost = 2)
+    val queue = remember(cards) { cards.map { it.episode } }
+    return {
+        if (kind == HomeFacet.AUDIOBOOKS) item(key = "facet-continue", contentType = "facet-continue") { ContinueListening(navController) }
+        rows.forEachIndexed { index, row ->
+            if (row.section == null) {
+                podcastCards(row.cards, columns, stage, navController, queue, menu)
+            } else {
+                item(key = "facet-$index-${row.section.title}", contentType = "facet-row") {
+                    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) { FacetSectionView(navController, row.section) }
+                }
             }
-            else -> Text(
-                text = Lang.t(
-                    if (kind == HomeFacet.AUDIOBOOKS) "No audiobooks to show right now"
-                    else "No podcasts to show right now",
-                ),
-                color = ZiroTextSecondary,
-                fontSize = 15.sp,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(24.dp, 80.dp),
-            )
+        }
+        if (rows.isEmpty()) {
+            item(key = "facet-none", contentType = "facet-none") {
+                if (loading) {
+                    Box(Modifier.fillMaxWidth().height(260.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = ZiroTextPrimary, strokeWidth = 2.5.dp, modifier = Modifier.size(30.dp))
+                    }
+                } else {
+                    Text(
+                        text = Lang.t(if (kind == HomeFacet.AUDIOBOOKS) "No audiobooks to show right now" else "No podcasts to show right now"),
+                        color = ZiroTextSecondary,
+                        fontSize = 15.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(24.dp, 80.dp),
+                    )
+                }
+            }
         }
     }
+}
+
+/** The key of Home's row of chips. */
+internal const val FILTERS_KEY = "home-filters"
+
+/** A part of the feed: one [section] with its own row, or [cards] that follow each other. */
+internal class FeedRow(val section: FacetSection?, val cards: List<FeedEpisode>)
+
+/** The parts of the feed in their order. An episode that is listed twice has its card at the first place. */
+internal fun feedRows(sections: List<FacetSection>): List<FeedRow> {
+    val rows = ArrayList<FeedRow>()
+    val seen = HashSet<String>()
+    val waiting = ArrayList<FeedEpisode>()
+    fun put() {
+        if (waiting.isNotEmpty()) rows += FeedRow(null, waiting.toList())
+        waiting.clear()
+    }
+    for (section in sections) {
+        val episode = section.items.singleOrNull() as? FacetItem.Episode
+        if (section.card && episode != null) {
+            if (seen.add(episode.id)) waiting += FeedEpisode(section.title, episode.info())
+        } else {
+            put()
+            rows += FeedRow(section, emptyList())
+        }
+    }
+    put()
+    return rows
 }
 
 @Composable
 private fun FacetSectionView(navController: NavController, section: FacetSection) {
     if (section.title.isNotBlank()) {
-        Text(
-            text = section.title,
-            color = ZiroTextPrimary,
-            fontSize = 21.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(16.dp, 20.dp, 16.dp, 4.dp),
-        )
+        FeedHeading(section.title, Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp))
     }
     if (section.episodesOnly) {
         EpisodeList(navController, section.items.filterIsInstance<FacetItem.Episode>())
         return
     }
+    val textHeight = facetTextHeight(section.items)
     LazyRow(contentPadding = PaddingValues(10.dp, 0.dp)) {
         items(
             count = section.items.size,
@@ -513,7 +603,7 @@ private fun FacetSectionView(navController: NavController, section: FacetSection
             contentType = { i -> if (section.items[i] is FacetItem.Artist) "artist" else "card" },
         ) { i ->
             val item = section.items[i]
-            FacetCard(item) {
+            FacetCard(item, textHeight = textHeight) {
                 openFacetItem(navController, item)
             }
         }
@@ -521,7 +611,7 @@ private fun FacetSectionView(navController: NavController, section: FacetSection
 }
 
 /** Opens the page of [item]. */
-private fun openFacetItem(navController: NavController, item: FacetItem) {
+internal fun openFacetItem(navController: NavController, item: FacetItem) {
     when (item) {
         is FacetItem.Show -> navController.navigate(
             if (item.audiobook) audiobookRoute(item.id, item.name, item.publisher, item.image) else showRoute(item.id, item.name),
@@ -552,38 +642,52 @@ private fun ContinueListening(navController: NavController) {
         fontWeight = FontWeight.Bold,
         modifier = Modifier.padding(16.dp, 20.dp, 16.dp, 4.dp),
     )
+    val cards = remember(shelf) { shelf.map { FacetItem.Show(it.ref.id, it.ref.title, it.ref.author, it.ref.cover, audiobook = true) } }
+    val textHeight = facetTextHeight(cards)
     LazyRow(contentPadding = PaddingValues(10.dp, 0.dp)) {
         items(
             count = shelf.size,
             key = { i -> "continue-${shelf[i].ref.id}" },
             contentType = { "card" },
         ) { i ->
-            val entry = shelf[i]
-            val ref = entry.ref
+            val ref = shelf[i].ref
             FacetCard(
-                FacetItem.Show(ref.id, ref.title, ref.author, ref.cover, audiobook = true),
+                cards[i],
                 progress = progress[ref.id] ?: 0f,
+                textHeight = textHeight,
             ) { navController.navigate(audiobookRoute(ref.id, ref.title, ref.author, ref.cover)) }
         }
     }
 }
 
+private fun FacetItem.subtitle(): String = when (this) {
+    is FacetItem.Show -> publisher.ifBlank { Lang.t(if (audiobook) "Audiobook" else "Podcast") }
+    is FacetItem.Playlist -> subtitle
+    is FacetItem.Album -> artists.ifBlank { Lang.t("Album") }
+    is FacetItem.Artist -> Lang.t("Artist")
+    is FacetItem.Episode -> showName
+}
+
+/** What every [FacetCard] of a shelf with [items] keeps free for its texts. */
 @Composable
-private fun FacetCard(item: FacetItem, progress: Float? = null, onClick: () -> Unit) {
+internal fun facetTextHeight(items: List<FacetItem>): Dp = tallestText(items, homeCard().width - 12.dp) { item ->
+    listOfNotNull(
+        (item as? FacetItem.Show)?.topics?.takeIf { it.isNotEmpty() }?.let { CardText(Lang.name(it), 11f, 16f, atMost = 1) },
+        CardText(Lang.name(item.name), 13f, 18f, weight = FontWeight.SemiBold),
+        CardText(item.subtitle(), 11f, 16f),
+    )
+}
+
+@Composable
+internal fun FacetCard(item: FacetItem, progress: Float? = null, textHeight: Dp = 0.dp, onClick: () -> Unit) {
     val context = LocalContext.current
     val free = item is FacetItem.Show && item.audiobook && progress == null &&
         remember(item) { FreeAudiobooks.isKnownFree(context, item.id) }
     val round = item is FacetItem.Artist
     val card = homeCard()
-    val subtitle = when (item) {
-        is FacetItem.Show -> item.publisher.ifBlank { Lang.t(if (item.audiobook) "Audiobook" else "Podcast") }
-        is FacetItem.Playlist -> item.subtitle
-        is FacetItem.Album -> item.artists.ifBlank { Lang.t("Album") }
-        is FacetItem.Artist -> Lang.t("Artist")
-        is FacetItem.Episode -> item.showName
-    }
+    val side = if (round) Alignment.CenterHorizontally else Alignment.Start
     Column(
-        horizontalAlignment = if (round) Alignment.CenterHorizontally else Alignment.Start,
+        horizontalAlignment = side,
         modifier = Modifier
             .width(card.width)
             .padding(6.dp)
@@ -614,46 +718,36 @@ private fun FacetCard(item: FacetItem, progress: Float? = null, onClick: () -> U
             }
         }
         Spacer(Modifier.height(6.dp))
-        Text(
-            text = Lang.name(item.name),
-            color = ZiroTextPrimary,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = if (round) TextAlign.Center else TextAlign.Start,
-        )
-        Text(
-            text = subtitle,
-            color = ZiroTextSecondary,
-            fontSize = 11.sp,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = if (round) TextAlign.Center else TextAlign.Start,
-        )
+        Column(Modifier.heightIn(min = textHeight), horizontalAlignment = side) {
+            if (item is FacetItem.Show && item.topics.isNotEmpty()) {
+                Text(Lang.name(item.topics), color = ZiroTextSecondary, fontSize = 11.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text(
+                text = Lang.name(item.name),
+                color = ZiroTextPrimary,
+                fontSize = 13.sp,
+                // The page's own 24 sp would set the two lines of a long text far apart.
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = if (round) TextAlign.Center else TextAlign.Start,
+            )
+            Text(
+                text = item.subtitle(),
+                color = ZiroTextSecondary,
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = if (round) TextAlign.Center else TextAlign.Start,
+            )
+        }
     }
-}
-
-/** Plays the episode at [index] with those after it, or pauses and resumes it while it is the current one. */
-private fun playEpisodes(episodes: List<FacetItem.Episode>, index: Int, vm: PlayerViewModel, context: Context) {
-    val episode = episodes.getOrNull(index) ?: return
-    if (!episode.playable) {
-        AppNotice.show(Lang.t("This episode isn't available"), AppNoticeKind.WARNING)
-        return
-    }
-    if (episode.song.id == vm.currentSongId.value) {
-        SongPlayer.togglePlayback()
-        return
-    }
-    vm.updateQueue(episodes.drop(index).filter { it.playable }.map { it.song })
-    val song = episode.song
-    vm.updateSongState(song.coverUri, song.title, song.singer, true, song.id, 0, song.album)
-    SongPlayer.playSong(song.url, context)
 }
 
 @Composable
 private fun EpisodeList(navController: NavController, episodes: List<FacetItem.Episode>) {
-    val context = LocalContext.current
     val vm: PlayerViewModel = hiltViewModel()
     val columns = columnsOnPage(1, atMost = 2)
     Column(Modifier.fillMaxWidth()) {
@@ -665,10 +759,10 @@ private fun EpisodeList(navController: NavController, episodes: List<FacetItem.E
                         navController,
                         vm,
                         episode.info(),
-                        subtitle = listOf(episode.showName, episodeMeta(episode)).filter { it.isNotBlank() }.joinToString(" · "),
+                        subtitle = facts(Lang.name(episode.showName), episodeMeta(episode.info(), entry = null)),
                         modifier = Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 8.dp),
                         onOpen = { openEpisode(navController, episodes, index) },
-                    ) { playEpisodes(episodes, index, vm, context) }
+                    ) { playEpisode(episodes.map { it.info() }, episode.info(), vm, navController) }
                 }
                 repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
             }
@@ -682,33 +776,23 @@ private fun openEpisode(navController: NavController, episodes: List<FacetItem.E
     EpisodePages.open(navController, episodes[index].info(), queue)
 }
 
-private fun FacetItem.Episode.info() = EpisodeInfo(
+internal fun FacetItem.Episode.info() = EpisodeInfo(
     id = id,
     title = name,
-    description = "",
+    description = description,
     durationMs = durationMs,
     releaseDate = releaseDate,
     cover = image,
-    showId = "",
+    showId = showId,
     showName = showName,
     explicit = song.explicit,
     playable = playable,
     song = song,
+    video = video,
+    wide = wide,
+    thumb = thumb,
+    showCover = showImage,
 )
-
-/** The release day and length of [episode], for example "Dec 9 · 48 min", with the year when it is another one. */
-internal fun episodeMeta(episode: FacetItem.Episode): String {
-    val day = runCatching {
-        DateText.day(java.time.OffsetDateTime.parse(episode.releaseDate).toLocalDate())
-    }.getOrNull().orEmpty()
-    val minutes = (episode.durationMs / 60_000L).toInt()
-    val length = when {
-        minutes <= 0 -> ""
-        minutes < 60 -> "$minutes min"
-        else -> "${minutes / 60} hr ${minutes % 60} min"
-    }
-    return listOf(day, length).filter { it.isNotBlank() }.joinToString(" · ")
-}
 
 /**
  * The stored form of the sections of a Home chip and of the account's chips, as JSON. Episodes
@@ -722,7 +806,7 @@ internal object FacetJson {
         for (section in sections) {
             val items = JSONArray()
             section.items.forEach { items.put(item(it)) }
-            rows.put(JSONObject().put("title", section.title).put("items", items))
+            rows.put(JSONObject().put("title", section.title).put("items", items).apply { if (section.card) put("card", true) })
         }
         return JSONObject().put("version", VERSION).put("savedAt", savedAt).put("sections", rows)
     }
@@ -735,14 +819,14 @@ internal object FacetJson {
             val row = rows.optJSONObject(index) ?: return@mapNotNull null
             val list = row.optJSONArray("items") ?: return@mapNotNull null
             val items = (0 until list.length()).mapNotNull { at -> list.optJSONObject(at)?.let { runCatching { item(it) }.getOrNull() } }
-            if (items.isEmpty()) null else FacetSection(row.optString("title"), items)
+            if (items.isEmpty()) null else FacetSection(row.optString("title"), items, row.optBoolean("card"))
         }
         return if (sections.isEmpty()) null else json.optLong("savedAt") to sections
     }
 
     fun encodeChips(chips: List<SpotifyHomeChip>): JSONObject {
         val list = JSONArray()
-        chips.forEach { list.put(JSONObject().put("id", it.id).put("label", it.label)) }
+        chips.forEach { list.put(JSONObject().put("id", it.id).put("label", it.label).apply { if (it.parent.isNotEmpty()) put("parent", it.parent) }) }
         return JSONObject().put("version", VERSION).put("chips", list)
     }
 
@@ -752,7 +836,7 @@ internal object FacetJson {
         return (0 until list.length()).mapNotNull { index ->
             val chip = list.optJSONObject(index) ?: return@mapNotNull null
             val id = chip.optString("id")
-            if (id.isBlank()) null else SpotifyHomeChip(id, chip.optString("label"))
+            if (id.isBlank()) null else SpotifyHomeChip(id, chip.optString("label"), chip.optString("parent"))
         }
     }
 
@@ -762,7 +846,9 @@ internal object FacetJson {
         is FacetItem.Episode -> JSONObject().put("type", "episode").put("id", item.id).put("name", item.name)
             .put("showName", item.showName).put("image", item.image).put("durationMs", item.durationMs)
             .put("releaseDate", item.releaseDate).put("playable", item.playable)
-            .put("song", FeedSnapshotCache.songJson(item.song))
+            .put("song", FeedSnapshotCache.songJson(item.song)).put("description", item.description)
+            .put("showId", item.showId).put("showImage", item.showImage).put("video", item.video)
+            .put("wide", item.wide).put("thumb", item.thumb)
         is FacetItem.Playlist -> JSONObject().put("type", "playlist").put("id", item.id).put("name", item.name)
             .put("subtitle", item.subtitle).put("image", item.image)
         is FacetItem.Album -> JSONObject().put("type", "album").put("name", item.name)
@@ -776,7 +862,8 @@ internal object FacetJson {
             json.optString("image"), json.optBoolean("audiobook"))
         "episode" -> FacetItem.Episode(json.getString("id"), json.optString("name"), json.optString("showName"),
             json.optString("image"), json.optLong("durationMs"), json.optString("releaseDate"), json.optBoolean("playable"),
-            FeedSnapshotCache.songFromJson(json.getJSONObject("song")))
+            FeedSnapshotCache.songFromJson(json.getJSONObject("song")), json.optString("description"), json.optString("showId"),
+            json.optString("showImage"), json.optBoolean("video"), json.optString("wide"), json.optString("thumb"))
         "playlist" -> FacetItem.Playlist(json.getString("id"), json.optString("name"), json.optString("subtitle"), json.optString("image"))
         "album" -> FacetItem.Album(json.optString("name"), json.optString("artists"), json.optString("image"), json.optString("id"))
         "artist" -> FacetItem.Artist(json.getString("id"), json.optString("name"), json.optString("image"))

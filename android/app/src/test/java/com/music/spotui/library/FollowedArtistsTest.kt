@@ -19,11 +19,15 @@ import com.metrolist.spotify.models.SpotifyInternalToken
 import com.music.spotui.data.api.HomeCache
 import com.music.spotui.data.api.SpotifySession
 import com.music.spotui.data.api.SpotifyTokenProvider
+import com.music.spotui.data.entity.ArtistsModel
 import com.music.spotui.data.preferences.followedArtistIds
 import java.io.IOException
 import java.time.Duration
 import java.util.Collections
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -155,6 +159,26 @@ class FollowedArtistsTest {
     }
 
     @Test
+    fun anAnswerThatArrivesWhileATapIsSentDoesNotUndoIt() {
+        val accepted = CompletableDeferred<Result<Unit>>()
+        FollowedArtists.sender = { uri, _ -> sent += uri; accepted.await() }
+        FollowedArtists.set(context, "new", "New Artist", true)
+        until("the request") { sent.isNotEmpty() }
+        ShadowSystemClock.advanceBy(Duration.ofMillis(50))
+        // The account does not know of the tap yet and answers that the artist is not followed.
+        FollowedArtists.look(context, listOf("new", "ariana"))
+        until("the answer") { FollowedArtists.follows("ariana") }
+        assertTrue(FollowedArtists.follows("new"))
+        // The next test needs this request to be over, so its end is waited for.
+        var over = false
+        val listening = CoroutineScope(Dispatchers.Unconfined).launch { FollowedArtists.changes.collect { over = true } }
+        accepted.complete(Result.success(Unit))
+        until("the end of the request") { over }
+        listening.cancel()
+        assertTrue(FollowedArtists.follows("new"))
+    }
+
+    @Test
     fun anotherAccountStartsWithoutTheFollowsOfTheLast() {
         FollowedArtists.look(context, listOf("ariana"))
         until("answer") { FollowedArtists.follows("ariana") }
@@ -175,5 +199,48 @@ class FollowedArtistsTest {
         until("the stored choice") { FollowedArtists.follows("new") }
         assertEquals(emptyList<String>(), sent.toList())
         assertEquals(emptyList<List<String>>(), questions.toList())
+    }
+
+    @Test
+    fun somebodyIsFollowedFromTheFirstFollowToTheLastUnfollow() {
+        val seen = Collections.synchronizedList(ArrayList<Boolean>())
+        val listening = CoroutineScope(Dispatchers.Unconfined).launch { FollowedArtists.anybody.collect { seen += it } }
+        FollowedArtists.set(context, "one", "One", true)
+        FollowedArtists.set(context, "two", "Two", true)
+        until("both requests") { sent.size == 2 }
+        FollowedArtists.set(context, "one", "One", false)
+        until("the third request") { sent.size == 3 }
+        assertTrue(FollowedArtists.followsAnybody())
+        FollowedArtists.set(context, "two", "Two", false)
+        until("the last request") { sent.size == 4 }
+        assertEquals(listOf(false, true, false), seen.toList())
+        listening.cancel()
+    }
+
+    @Test
+    fun theStoredFollowsAreKnownWithoutAQuestion() {
+        SpotifySession.changeSession(context, "", "")
+        HomeCache.clear(context)
+        shadowOf(Looper.getMainLooper()).idle()
+        FollowedArtists.set(context, "new", "New Artist", true)
+        until("the record") { followedArtistIds(context) == setOf("new") }
+        FollowedArtists.forget()
+        assertFalse(FollowedArtists.followsAnybody())
+        FollowedArtists.know(context)
+        until("the stored follow") { FollowedArtists.followsAnybody() }
+        assertEquals(emptyList<List<String>>(), questions.toList())
+    }
+
+    @Test
+    fun anUnfollowedArtistIsNotFollowedAgainAfterARestart() {
+        val key = HomeCache.scope(context).key
+        val catalog = HomeCache.persistent(context)
+        catalog.saveFollowedArtists(key, listOf("one", "two").map { ArtistsModel(name = it, coverUri = "", id = it) })
+        FollowedArtists.set(context, "one", "One", false)
+        until("the stored list") { catalog.followedArtists(key)?.map { it.id } == listOf("two") }
+        FollowedArtists.forget()
+        FollowedArtists.know(context)
+        until("the stored follow") { FollowedArtists.follows("two") }
+        assertFalse(FollowedArtists.follows("one"))
     }
 }

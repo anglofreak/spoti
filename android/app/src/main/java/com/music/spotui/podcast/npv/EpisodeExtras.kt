@@ -11,6 +11,7 @@
 package com.music.spotui.podcast.npv
 
 import com.metrolist.spotify.HtmlEntities
+import com.music.spotui.stream.Lang
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
@@ -121,8 +122,8 @@ data class Transcript(
     }
 }
 
-/** One chapter of an episode, from [startMs] until [endMs]. */
-data class Chapter(val title: String, val startMs: Long, val endMs: Long)
+/** One chapter of an episode, from [startMs] until [endMs], with the address of its picture when it has one. */
+data class Chapter(val title: String, val startMs: Long, val endMs: Long, val image: String = "")
 
 /** The author of a comment or reply: a listener or the show itself. */
 data class CommentAuthor(val name: String, val image: String, val isShow: Boolean, val uri: String)
@@ -149,6 +150,8 @@ data class EpisodeComment(
     val replies: List<CommentReply>,
     val replyCount: Int,
     val sensitive: Boolean,
+    /** The commonest reactions, the most frequent one first. */
+    val topReactions: List<String> = emptyList(),
 )
 
 /**
@@ -269,25 +272,60 @@ object EpisodeParsers {
         return Transcript(lines, timing, root.language?.contentOrNull.orEmpty())
     }
 
+    /** The words of a moment (`timeSyncedText`: `word`, `startTimeMs`, `segmentId`) as a transcript with one line for each segment. */
+    fun words(body: String?): Transcript? {
+        val words = parse(body)?.list("timeSyncedText").orEmpty().filter { !it.str("word").isNullOrBlank() }
+        val lines = words.groupBy { it.long("segmentId") }.values.map { segment ->
+            TranscriptLine(
+                segment.first().long("startTimeMs") ?: 0L,
+                segment.joinToString(" ") { it.str("word").orEmpty() },
+                // The space after a word belongs to it.
+                marks = segment.map { WordMark(it.long("startTimeMs") ?: 0L, it.str("word").orEmpty().length + 1) },
+            )
+        }
+        return if (lines.isEmpty()) null else Transcript(lines.sortedBy { it.startMs }, TranscriptTiming.WORDS)
+    }
+
     /**
      * Chapters from the context resolver's JSON for an episode's chapter list. Each entry carries
      * `chapter.start_position_in_milliseconds` and `chapter.end_position_in_milliseconds` in its
-     * `metadata` (the web player reads the same keys as list attributes) and a title.
+     * `metadata` (the web player reads the same keys as list attributes) and its address. The
+     * name is usually not in the list; [names] has it by address, and [pictures] the picture.
      */
-    fun chaptersFromList(body: String?, durationMs: Long): List<Chapter> {
+    fun chaptersFromList(
+        body: String?,
+        durationMs: Long,
+        names: Map<String, String> = emptyMap(),
+        pictures: Map<String, String> = emptyMap(),
+    ): List<Chapter> = close(
+        listed(body).map { Found(it.startMs, it.endMs, it.title.ifEmpty { names[it.uri].orEmpty() }, pictures[it.uri].orEmpty()) },
+        durationMs,
+    )
+
+    /** The addresses of the chapters in [body] that the list has no name for. */
+    fun unnamedChapters(body: String?): List<String> = listed(body).filter { it.title.isEmpty() && it.uri.isNotEmpty() }.map { it.uri }
+
+    /** The addresses of all chapters in [body]. */
+    fun chapterAddresses(body: String?): List<String> = listed(body).map { it.uri }.filter { it.isNotEmpty() }
+
+    private class ListedChapter(val uri: String, val startMs: Long, val endMs: Long?, val title: String)
+
+    /** A chapter as a list or a description names it; the end may be missing there. */
+    private class Found(val startMs: Long, val endMs: Long?, val title: String, val image: String = "")
+
+    private fun listed(body: String?): List<ListedChapter> {
         val root = parse(body) ?: return emptyList()
         // Context pages list their entries as `tracks`; other list responses use `items`.
         val items = root.list("pages").flatMap { it.list("tracks") + it.list("items") }
             .ifEmpty { root.list("tracks") + root.list("items") }
-        val found = items.mapNotNull { item ->
+        return items.mapNotNull { item ->
             val attrs = item.at("metadata").obj() ?: item.at("formatListAttributes").obj() ?: item.at("attributes").obj() ?: item
             val start = attrs.literalLong("chapter.start_position_in_milliseconds") ?: return@mapNotNull null
             val end = attrs.literalLong("chapter.end_position_in_milliseconds")
             val title = attrs.literalStr("title") ?: attrs.literalStr("chapter.title") ?: attrs.literalStr("name")
                 ?: item.literalStr("title") ?: item.literalStr("name")
-            Triple(start, end, title?.trim().orEmpty())
-        }.sortedBy { it.first }
-        return close(found, durationMs)
+            ListedChapter(item.literalStr("uri").orEmpty(), start, end, title?.trim().orEmpty())
+        }.sortedBy { it.startMs }
     }
 
     private val stamp = Regex("""\(?\b((?:\d{1,2}:)?\d{1,2}:\d{2})\b\)?""")
@@ -302,7 +340,7 @@ object EpisodeParsers {
         val text = HtmlEntities.decode(
             description.replace(Regex("(?i)<br\\s*/?>|</p>"), "\n").replace(Regex("<[^>]+>"), ""),
         )
-        val found = mutableListOf<Triple<Long, Long?, String>>()
+        val found = mutableListOf<Found>()
         for (raw in text.lines()) {
             val line = raw.trim()
             if (line.isEmpty()) continue
@@ -314,11 +352,11 @@ object EpisodeParsers {
             val title = (if (atStart) line.substring(match.range.last + 1) else line.substring(0, match.range.first))
                 .trim().trim('-', '–', '—', '|', ':', '.', ')', '(', '•', ' ').trim()
             if (title.isEmpty()) continue
-            found += Triple(ms, null, title)
+            found += Found(ms, null, title)
         }
         if (found.size < 3) return emptyList()
-        if (found.zipWithNext().any { (a, b) -> b.first <= a.first }) return emptyList()
-        if (durationMs > 0 && found.last().first >= durationMs) return emptyList()
+        if (found.zipWithNext().any { (a, b) -> b.startMs <= a.startMs }) return emptyList()
+        if (durationMs > 0 && found.last().startMs >= durationMs) return emptyList()
         return close(found, durationMs)
     }
 
@@ -330,11 +368,11 @@ object EpisodeParsers {
         return seconds * 1000
     }
 
-    private fun close(found: List<Triple<Long, Long?, String>>, durationMs: Long): List<Chapter> =
-        found.mapIndexed { i, (start, end, title) ->
-            val next = found.getOrNull(i + 1)?.first
-            val stop = end?.takeIf { it > start } ?: next ?: durationMs.takeIf { it > start } ?: start
-            Chapter(title.ifEmpty { "Chapter ${i + 1}" }, start, stop)
+    private fun close(found: List<Found>, durationMs: Long): List<Chapter> =
+        found.mapIndexed { i, chapter ->
+            val start = chapter.startMs
+            val stop = chapter.endMs?.takeIf { it > start } ?: found.getOrNull(i + 1)?.startMs ?: durationMs.takeIf { it > start } ?: start
+            Chapter(chapter.title.ifEmpty { Lang.format("Chapter {}", i + 1) }, start, stop, chapter.image)
         }
 
     private fun author(node: JsonObject?): CommentAuthor {
@@ -383,6 +421,7 @@ object EpisodeParsers {
                 replies = item.list("replies").mapNotNull(::reply),
                 replyCount = (item.long("numberOfRepliesWithThreads") ?: item.list("replies").size.toLong()).toInt(),
                 sensitive = item.bool("isSensitive"),
+                topReactions = item.at("reactionsMetadata.topReactionUnicode").arr()?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.ifEmpty { null } }.orEmpty(),
             )
             // The comment list keys its rows by uri, so a comment named twice (for example
             // pinned and also listed) is kept once.

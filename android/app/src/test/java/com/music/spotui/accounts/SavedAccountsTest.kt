@@ -102,6 +102,26 @@ class SavedAccountsTest {
         assertEquals("", field("mainUserId").get(SpotifyAccountPool))
     }
 
+    /** One tap makes an added account the main one, and the same tap brings the other back. */
+    @Test
+    fun theMainAccountAndAnAddedOneTradePlaces() {
+        com.music.spotui.data.api.SpotifySession.setSession(app, "main-cookie", "")
+        store("a", "b")
+        SpotifyAccountPool.install(app)
+        assertEquals(true, SpotifyAccountPool.makeMain(app, "a"))
+        val session = com.music.spotui.data.api.SpotifySession
+        val first = session.spDc(app)
+        assertEquals("the other account stays and the old main one is beside it", 2, savedIds().size)
+        assertEquals("b", savedIds()[1])
+        val old = savedIds()[0]
+        assertEquals(true, SpotifyAccountPool.makeMain(app, old))
+        assertEquals("main-cookie", session.spDc(app))
+        assertEquals(2, savedIds().size)
+        org.junit.Assert.assertNotEquals("main-cookie", first)
+        assertEquals("an account that is not there changes nothing", false, SpotifyAccountPool.makeMain(app, "x"))
+        session.setSession(app, "", "")
+    }
+
     private fun store(vararg ids: String) {
         val array = JSONArray()
         for (id in ids) {

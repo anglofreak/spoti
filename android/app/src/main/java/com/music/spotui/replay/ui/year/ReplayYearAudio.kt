@@ -27,6 +27,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import com.music.spotui.replay.compat.Song
+import com.music.spotui.stream.LimitedVolume
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -69,6 +70,7 @@ class YearClipPlayer(private val context: Context, private val scope: CoroutineS
     private class Deck(val player: ExoPlayer) {
         var key: String? = null
         var fade: Job? = null
+        val sound = LimitedVolume { player.volume = it }
     }
 
     private val decks = Array(2) { Deck(newPlayer()) }
@@ -147,7 +149,7 @@ class YearClipPlayer(private val context: Context, private val scope: CoroutineS
         val next = decks[1 - live]
         if (next.key != clip.key) load(next, clip)
         live = 1 - live
-        next.player.volume = 0f
+        next.sound.level = 0f
         if (!held) next.player.play()
         fade(next, if (muted) 0f else 1f, FADE_IN_MS)
     }
@@ -180,7 +182,7 @@ class YearClipPlayer(private val context: Context, private val scope: CoroutineS
             }
             after.launch {
                 try {
-                    ramp(player, 0f, FADE_OUT_MS)
+                    ramp(deck.sound, 0f, FADE_OUT_MS)
                 } finally {
                     player.release()
                 }
@@ -190,7 +192,7 @@ class YearClipPlayer(private val context: Context, private val scope: CoroutineS
 
     private fun load(deck: Deck, clip: Clip) {
         deck.fade?.cancel()
-        deck.player.volume = 0f
+        deck.sound.level = 0f
         deck.player.setMediaSource(clip.source(), clip.startMs)
         deck.player.playWhenReady = false
         deck.player.prepare()
@@ -201,7 +203,7 @@ class YearClipPlayer(private val context: Context, private val scope: CoroutineS
         if (deck.key == null) return
         deck.fade?.cancel()
         deck.fade = scope.launch {
-            ramp(deck.player, 0f, millis)
+            ramp(deck.sound, 0f, millis)
             deck.player.pause()
             deck.player.stop()
             deck.key = null
@@ -210,12 +212,12 @@ class YearClipPlayer(private val context: Context, private val scope: CoroutineS
 
     private fun fade(deck: Deck, to: Float, millis: Long) {
         deck.fade?.cancel()
-        deck.fade = scope.launch { ramp(deck.player, to, millis) }
+        deck.fade = scope.launch { ramp(deck.sound, to, millis) }
     }
 
     /** Volume from wherever it is to [to], in small steps, a frame or so apart. */
-    private suspend fun ramp(player: ExoPlayer, to: Float, millis: Long) {
-        val from = player.volume
+    private suspend fun ramp(sound: LimitedVolume, to: Float, millis: Long) {
+        val from = sound.level
         val steps = (millis / STEP_MS).coerceAtLeast(1)
         for (i in 1..steps) {
             delay(STEP_MS)
@@ -223,9 +225,9 @@ class YearClipPlayer(private val context: Context, private val scope: CoroutineS
             // Rising fast and falling late: a straight line in both directions
             // sounds like a dip in the middle of the crossfade.
             val eased = if (to > from) kotlin.math.sqrt(t) else t * t
-            player.volume = from + (to - from) * eased
+            sound.level = from + (to - from) * eased
         }
-        player.volume = to
+        sound.level = to
     }
 
     private companion object {

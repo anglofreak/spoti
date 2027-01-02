@@ -324,7 +324,8 @@ internal class CatchupRecorder(private val host: CatchupHost, private val sender
             s.update { it.copy(introduced = true) }
             host.noticeSaved()
         }
-        host.publish()
+        // The page then says at once what this play waits for.
+        sender.evaluateNow()
     }
 
     private companion object {
@@ -352,6 +353,7 @@ internal class CatchupRecorder(private val host: CatchupHost, private val sender
         fun reasonLabel(reason: String): String = when {
             reason == PlayCountRules.REASON_OFFLINE -> "Listened offline"
             reason == PlayCountRules.REASON_DATA_SAVER -> "Data Saver was on"
+            reason == PlayCountRules.REASON_SIGNED_OUT -> "Spotify had signed you out"
             reason.startsWith(PlayCountRules.REASON_SPEED_PREFIX) -> "Played at another speed"
             else -> REASON_WEAK
         }

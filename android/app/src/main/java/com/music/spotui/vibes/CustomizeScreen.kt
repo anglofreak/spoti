@@ -38,6 +38,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -47,11 +49,15 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -76,6 +82,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -83,6 +90,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -100,7 +108,7 @@ private const val PULSE_MS = 850
 
 /** Parts small enough that the app is shown enlarged around them while they are edited. */
 private val CLOSE_UP = setOf(
-    Part.CHIPS, Part.MINI, Part.TABS, Part.LIBRARY_TOP, Part.TITLE, Part.LIKE, Part.SEEK, Part.BUTTONS,
+    Part.CHIPS, Part.MINI, Part.TABS, Part.LIBRARY_TOP, Part.TITLE, Part.LYRICS, Part.LIKE, Part.SEEK, Part.BUTTONS,
 )
 
 /** The parts behind everything else on their page. */
@@ -140,15 +148,26 @@ internal fun CustomizeScreen(ui: EditorUi, stage: CustomizeStage, animate: Boole
         val typing = !wide && WindowInsets.ime.getBottom(density) > 0
         val top = WindowInsets.statusBars.getTop(density) + with(density) { BAR.toPx() }
         val bottom = WindowInsets.navigationBars.getBottom(density).toFloat()
+        // What a cutout and system bars take at the sides. The panel lies at the end, the left in Arabic.
+        val direction = LocalLayoutDirection.current
+        val sides = windowSides()
+        val left = sides.getLeft(density, direction).toFloat()
+        val right = sides.getRight(density, direction).toFloat()
+        val mirrored = direction == LayoutDirection.Rtl
+        val panelRoom = with(density) { panelWidth.toPx() } + if (mirrored) left else right
         val area = with(density) {
-            if (wide) Rect(12.dp.toPx(), top + 4.dp.toPx(), width - panelWidth.toPx() - 12.dp.toPx(), height - bottom - 12.dp.toPx())
-            else Rect(12.dp.toPx(), top + 4.dp.toPx(), width - 12.dp.toPx(), height - panelHeight.toPx() - bottom - 14.dp.toPx())
+            if (wide) Rect(
+                (if (mirrored) panelRoom else left) + 12.dp.toPx(),
+                top + 4.dp.toPx(),
+                width - (if (mirrored) right else panelRoom) - 12.dp.toPx(),
+                height - bottom - 12.dp.toPx(),
+            ) else Rect(12.dp.toPx(), top + 4.dp.toPx(), width - 12.dp.toPx(), height - panelHeight.toPx() - bottom - 14.dp.toPx())
         }
         val part = ui.part
         val region = part?.let { CustomizeMode.regions[it] }
         val target = with(density) {
             if (region != null && part in CLOSE_UP) {
-                StageFrame.close(area, region, width, height, 26.dp.toPx(), 56.dp.toPx())
+                StageFrame.close(area, region, width, height, 26.dp.toPx(), 56.dp.toPx(), cutSides = wide)
             } else {
                 StageFrame.whole(area, width, height, 26.dp.toPx())
             }
@@ -173,7 +192,7 @@ internal fun CustomizeScreen(ui: EditorUi, stage: CustomizeStage, animate: Boole
         Column(Modifier.fillMaxWidth().offset { IntOffset(0, (-(1f - shown.value) * top * 1.2f).roundToInt()) }) {
             TopBar(editor)
         }
-        StageButtons(editor, area)
+        StageButtons(editor, area, width)
         Messages(ui, area)
         Panel(
             editor,
@@ -181,17 +200,21 @@ internal fun CustomizeScreen(ui: EditorUi, stage: CustomizeStage, animate: Boole
                 .align(if (wide) Alignment.CenterEnd else Alignment.BottomCenter)
                 .offset {
                     val hidden = 1f - shown.value
-                    if (wide) IntOffset((hidden * panelWidth.toPx()).roundToInt(), 0)
+                    if (wide) IntOffset((hidden * panelRoom).roundToInt(), 0)
                     else IntOffset(0, (hidden * (panelHeight.toPx() + bottom)).roundToInt())
                 }
                 .then(if (wide) Modifier.fillMaxHeight().padding(top = with(density) { top.toDp() }) else Modifier.fillMaxWidth())
-                .width(panelWidth),
+                .width(if (wide) with(density) { panelRoom.toDp() } else panelWidth),
             if (wide) null else if (typing) panelHeight.coerceAtMost(TYPING_PANEL) else panelHeight,
         )
         if (ui.searching) SearchResults(editor, Modifier.fillMaxSize().padding(top = with(density) { top.toDp() }))
     }
     if (ui.confirmDiscard) DiscardDialog(editor)
 }
+
+/** What system bars and a cutout take at the sides of the window, as on a phone that lies on its side. */
+@Composable
+internal fun windowSides(): WindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal)
 
 private val BAR = 52.dp
 private val TYPING_PANEL = 250.dp
@@ -262,7 +285,7 @@ private fun scrolls(ui: EditorUi, point: Offset, across: Boolean): Boolean {
 @Composable
 private fun TopBar(editor: Editor) {
     val ui = editor.ui
-    Box(Modifier.fillMaxWidth().statusBarsPadding().height(BAR)) {
+    Box(Modifier.fillMaxWidth().windowInsetsPadding(windowSides()).statusBarsPadding().height(BAR)) {
         AnimatedContent(
             ui.searching,
             transitionSpec = {
@@ -328,11 +351,15 @@ internal fun IconButton(label: String, onClick: () -> Unit, modifier: Modifier =
 
 /** Undo and Redo on the right of the app, once there is something to step through. */
 @Composable
-private fun StageButtons(editor: Editor, area: Rect) {
+private fun StageButtons(editor: Editor, area: Rect, width: Float) {
     val ui = editor.ui
+    val mirrored = LocalLayoutDirection.current == LayoutDirection.Rtl
     Column(
         Modifier
-            .offset { IntOffset((area.right - 46.dp.toPx()).roundToInt(), area.top.roundToInt()) }
+            .offset {
+                val end = if (mirrored) width - area.left else area.right
+                IntOffset((end - 46.dp.toPx()).roundToInt(), area.top.roundToInt())
+            }
             .padding(top = 4.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
@@ -434,6 +461,7 @@ private fun Panel(editor: Editor, modifier: Modifier, height: Dp?) {
         modifier
             .clip(RoundedCornerShape(topStart = 22.dp, topEnd = if (height == null) 0.dp else 22.dp))
             .background(Kit.Group)
+            .then(if (height == null) Modifier.windowInsetsPadding(windowSides().only(WindowInsetsSides.End)) else Modifier)
             .navigationBarsPadding()
             .imePadding()
             .then(if (height == null) Modifier.fillMaxHeight() else Modifier.height(height)),

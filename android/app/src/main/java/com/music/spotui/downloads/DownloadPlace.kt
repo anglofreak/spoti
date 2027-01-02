@@ -65,6 +65,9 @@ internal interface DownloadPlace {
      */
     fun saveFrom(context: Context, song: SongsModel, providerId: String?, done: (Boolean) -> Unit)
 
+    /** Gets the recording [match], which the listener picked for [song], there as its file. */
+    fun saveMatch(context: Context, song: SongsModel, match: SongsModel, done: (Boolean) -> Unit)
+
     /** The first source that brings lossless audio there, by name, or null without one or at another quality. */
     fun losslessSource(context: Context): String? = PluginRoutes.losslessDownloadSource(context, ::takes)
 
@@ -115,6 +118,9 @@ internal object PhonePlace : DownloadPlace {
 
     override fun saveFrom(context: Context, song: SongsModel, providerId: String?, done: (Boolean) -> Unit) =
         SongSources.downloadFrom(context, song, providerId, done = done)
+
+    override fun saveMatch(context: Context, song: SongsModel, match: SongsModel, done: (Boolean) -> Unit) =
+        SongSources.downloadMatch(context, song, match, done)
 
     /** A song that no source is on record for is judged by its file. */
     override fun compressed(context: Context, songs: List<SongsModel>): Set<String> {

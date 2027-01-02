@@ -16,6 +16,7 @@ import static com.music.spotui.play.SearchStyle.WRAP;
 
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.graphics.drawable.Drawable;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.ImageView;
@@ -23,22 +24,32 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import com.music.spotui.R;
 import com.music.spotui.stream.Lang;
+import com.music.spotui.ui.artist.FollowButton;
+import com.music.spotui.ui.artist.VerifiedDrawable;
 import com.music.spotui.ui.components.Haptics;
+import com.music.spotui.ui.components.QueueSwipeView;
 import com.music.spotui.ui.components.SaveMarkDrawable;
 
 /**
  * The view of a song, artist, album, playlist or podcast in an opened search: the picture, two
- * lines of text, and the buttons that the row has.
+ * lines of text, and the buttons that the row has. A swipe to the right adds a song or episode to
+ * the queue, as in every other list of songs.
  */
 final class SearchEntryRow extends SearchRowAdapter.RowView {
     private static final float PICTURE = 48;
 
     private final SearchPage page;
     private final SearchStyle style;
+    private final QueueSwipeView swipe;
+
+    /** What the swipe moves: everything the row shows. */
+    private final LinearLayout line;
+
     private final ImageView picture;
     private final TextView title;
     private final TextView explicitMark;
     private final TextView detail;
+    private final FollowButton followButton;
     private final ImageView menuButton;
 
     /** Saves a song, or plays an episode. */
@@ -47,17 +58,23 @@ final class SearchEntryRow extends SearchRowAdapter.RowView {
     private final SaveMarkDrawable savedMark;
     private final ImageView removeButton;
 
+    /** The badge behind the name of a verified artist, made when a row first needs it. */
+    private Drawable badge;
+
     /** The row that the view shows now. */
     private SearchRow row;
 
     SearchEntryRow(Context context, SearchPage page, SearchStyle style) {
-        super(style.row());
+        super(new QueueSwipeView(context, style.row()));
         this.page = page;
         this.style = style;
+        swipe = (QueueSwipeView) view;
+        line = (LinearLayout) swipe.getRow();
         picture = style.picture(SearchApi.SQUARE, PICTURE);
         title = style.label(16, style.text, style.regular);
         explicitMark = createExplicitMark();
         detail = style.label(14, style.subtext, style.regular);
+        followButton = new FollowButton(context);
         menuButton = style.button(SearchIcons.MORE, style.subtext, 24, 0);
         Lang.describe(menuButton, "More options");
         savedMark =
@@ -95,16 +112,19 @@ final class SearchEntryRow extends SearchRowAdapter.RowView {
 
         LinearLayout words = style.column();
         words.setGravity(Gravity.CENTER_VERTICAL);
-        words.addView(title);
+        // As wide as its text, so that the badge follows the last letter.
+        words.addView(title, new LinearLayout.LayoutParams(WRAP, WRAP));
         LinearLayout.LayoutParams detailParams = new LinearLayout.LayoutParams(MATCH, WRAP);
         detailParams.topMargin = style.dp(2);
         words.addView(detailLine, detailParams);
 
-        LinearLayout line = (LinearLayout) view;
         line.setMinimumHeight(style.dp(64));
         line.setBackground(SearchStyle.rowRipple());
         line.addView(picture, style.size(PICTURE, PICTURE));
         line.addView(words, style.remainingWidth(12));
+        LinearLayout.LayoutParams followParams = new LinearLayout.LayoutParams(WRAP, style.dp(48));
+        followParams.setMarginStart(style.dp(12));
+        line.addView(followButton, followParams);
         line.addView(menuButton, style.size(48, 48));
         line.addView(mainButton, style.size(48, 48));
         line.addView(removeButton, style.size(48, 48));
@@ -112,8 +132,8 @@ final class SearchEntryRow extends SearchRowAdapter.RowView {
 
     private void listen() {
         SearchActions actions = page.actions();
-        view.setOnClickListener(v -> actions.open(row));
-        view.setOnLongClickListener(
+        line.setOnClickListener(v -> actions.open(row));
+        line.setOnLongClickListener(
                 v -> {
                     Haptics.follow(v);
                     page.openMenu(row);
@@ -133,24 +153,46 @@ final class SearchEntryRow extends SearchRowAdapter.RowView {
 
     @Override
     void show(SearchRow row) {
+        if (this.row != null && this.row.songId != row.songId) {
+            // The same song can be shown again while it is swiped; another one starts in its place.
+            swipe.reset();
+        }
         this.row = row;
+        swipe.onAddToQueue(row.hasMenu() ? () -> page.actions().addToQueue(row) : null);
         boolean playing = row.songId != 0 && row.songId == page.playingId();
         title.setText(row.title);
         title.setTextColor(playing ? style.brand : style.text);
+        showBadge(row.verified);
         Lang.setText(detail, row.detail);
+        // Without a second line the name stands in the middle of the picture.
+        show((View) detail.getParent(), !row.detail.isEmpty() || row.explicit);
         show(explicitMark, row.explicit);
+        show(followButton, !row.followId.isEmpty());
+        if (!row.followId.isEmpty()) {
+            followButton.show(row.followId, row.title);
+        }
         show(menuButton, row.menuButton);
         show(mainButton, row.saveButton || row.playButton);
         show(removeButton, row.removeButton);
-        view.setPaddingRelative(
+        line.setPaddingRelative(
                 style.dp(16), style.dp(8), row.hasButtons() ? 0 : style.dp(16), style.dp(8));
-        view.setLongClickable(row.hasMenu());
+        line.setLongClickable(row.hasMenu());
         if (row.playButton) {
             showPlay();
         } else {
             showSaved(row);
         }
         showPicture(row);
+    }
+
+    private void showBadge(boolean verified) {
+        if (verified && badge == null) {
+            badge = new VerifiedDrawable(style.dp(12.2f));
+            title.setCompoundDrawablePadding(style.dp(4.2f));
+        }
+        title.setCompoundDrawablesRelative(null, null, verified ? badge : null, null);
+        title.setContentDescription(
+                verified ? title.getText() + ", " + Lang.t("Verified by Spotify") : null);
     }
 
     private static void show(View part, boolean shown) {
@@ -169,7 +211,7 @@ final class SearchEntryRow extends SearchRowAdapter.RowView {
             mainButton.setImageDrawable(savedMark);
         }
         if (row.saveButton) {
-            boolean saved = page.actions().isLiked(row.songId);
+            boolean saved = page.actions().isAdded(row);
             savedMark.show(row.songId, saved);
             Lang.describe(mainButton, saved ? "Saved" : "Add to Liked Songs");
         }

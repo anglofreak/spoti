@@ -28,6 +28,7 @@ import android.view.View;
 import android.widget.EditText;
 import android.widget.TextView;
 import android.widget.Toast;
+import com.music.spotui.device.PlayOnOpen;
 import com.music.spotui.threads.Workers;
 import com.music.spotui.update.AppNotice;
 import java.io.File;
@@ -484,7 +485,7 @@ public final class Lang {
             Intent launch = app.getPackageManager().getLaunchIntentForPackage(app.getPackageName());
             if (launch != null) {
                 launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-                app.startActivity(launch);
+                app.startActivity(PlayOnOpen.startsAgain(launch));
             }
         } catch (Throwable ignored) {
             // The process still ends, and the next start uses the new language.

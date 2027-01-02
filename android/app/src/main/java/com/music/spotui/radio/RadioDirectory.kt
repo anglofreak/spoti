@@ -209,6 +209,7 @@ object RadioDirectory {
     }
 
     private fun remember(context: Context, pluginId: String, station: RadioStation) {
+        if (com.music.spotui.play.PrivateSession.active(context)) return
         val before = recent(context)
         val next = listOf(Remembered(pluginId, station.copy(streamUrl = ""))) +
             before.filterNot { it.pluginId == pluginId && it.station.id == station.id }

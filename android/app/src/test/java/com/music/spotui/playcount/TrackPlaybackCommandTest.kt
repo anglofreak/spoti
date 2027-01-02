@@ -252,4 +252,60 @@ class TrackPlaybackCommandTest {
         assertFalse(line, "someone" in line)
         assertTrue(line, a in line && "collection" in line)
     }
+
+    /**
+     * Advertisement states are not always given a `spotify:ad:` URI: Spotify also marks them via
+     * `content_type`, `track_provider`, `is_advertisement` or `ad_id`. None of them is followed as
+     * a remote song or listed among the tracks that follow a playlist pick.
+     */
+    @Test
+    fun advertisementsWithoutAnAdUriAreNotFollowedOrListedAsSongs() {
+        val list = "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M"
+        val cases = listOf(
+            JsonCodec.obj("content_type" to "AD", "metadata" to JsonCodec.obj("uri" to b, "context_uri" to list)) to "context",
+            JsonCodec.obj("content_type" to "TRACK", "metadata" to JsonCodec.obj("uri" to b, "context_uri" to list)) to "ad",
+            JsonCodec.obj("metadata" to JsonCodec.obj("uri" to b, "context_uri" to list, "is_advertisement" to "true")) to "context",
+            JsonCodec.obj("metadata" to JsonCodec.obj("uri" to b, "context_uri" to list, "ad_id" to "ad-42")) to "context",
+            JsonCodec.obj("content_type" to "TRACK", "metadata" to JsonCodec.obj("uri" to "spotify:interruption:2", "context_uri" to list)) to "context",
+        )
+        for ((trackObj, provider) in cases) {
+            val raw = message(
+                JsonCodec.obj(
+                    "type" to "replace_state",
+                    "state_machine" to JsonCodec.obj(
+                        "tracks" to JsonCodec.arr(trackObj),
+                        "states" to JsonCodec.arr(JsonCodec.obj("state_id" to "ad0", "track" to 0, "track_provider" to provider)),
+                    ),
+                    "state_ref" to JsonCodec.obj("state_index" to 0, "paused" to false),
+                ),
+            )
+            val parsed = TrackPlaybackCommand.parse(raw)!!
+            assertTrue(raw, parsed.ad)
+            assertTrue(raw, parsed.following.isEmpty())
+            assertEquals(Follow.None, follow(parsed))
+        }
+
+        val withInlineAd = TrackPlaybackCommand.parse(
+            message(
+                JsonCodec.obj(
+                    "type" to "replace_state",
+                    "state_machine" to JsonCodec.obj(
+                        "tracks" to JsonCodec.arr(
+                            JsonCodec.obj("metadata" to JsonCodec.obj("uri" to b, "context_uri" to list)),
+                            JsonCodec.obj("content_type" to "AD", "metadata" to JsonCodec.obj("uri" to "spotify:track:0VjIjW4GlUZAMYd2vXMi3b", "context_uri" to list)),
+                            JsonCodec.obj("metadata" to JsonCodec.obj("uri" to c, "context_uri" to list)),
+                        ),
+                        "states" to JsonCodec.arr(
+                            JsonCodec.obj("state_id" to "s0", "track" to 0, "transitions" to JsonCodec.obj("advance" to JsonCodec.obj("state_index" to 1))),
+                            JsonCodec.obj("state_id" to "s1", "track" to 1, "track_provider" to "ad", "transitions" to JsonCodec.obj("advance" to JsonCodec.obj("state_index" to 2))),
+                            JsonCodec.obj("state_id" to "s2", "track" to 2),
+                        ),
+                    ),
+                    "state_ref" to JsonCodec.obj("state_index" to 0, "paused" to false),
+                ),
+            ),
+        )!!
+        assertFalse(withInlineAd.ad)
+        assertEquals(listOf(b, c), withInlineAd.following)
+    }
 }

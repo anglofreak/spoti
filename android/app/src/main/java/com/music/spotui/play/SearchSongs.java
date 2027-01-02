@@ -107,11 +107,23 @@ final class SearchSongs {
                 song.getUrl(),
                 trackId,
                 song.getExplicit(),
-                song.getDurationMs());
+                song.getDurationMs(),
+                false);
     }
 
-    /** The recent search for an artist, album, playlist or podcast, which [type] names. */
+    /** The recent search for the artist of [hit]. */
+    static RecentItem recentArtist(SearchApi.Hit hit) {
+        String key = hit.id.isEmpty() ? hit.title : hit.id;
+        return recent("artist", key, hit.title, "", hit.image, hit.verified);
+    }
+
+    /** The recent search for an album, playlist or podcast, which [type] names. */
     static RecentItem recent(String type, String key, String name, String detail, String image) {
+        return recent(type, key, name, detail, image, false);
+    }
+
+    private static RecentItem recent(
+            String type, String key, String name, String detail, String image, boolean verified) {
         return new RecentItem(
                 type,
                 orEmpty(key),
@@ -123,7 +135,8 @@ final class SearchSongs {
                 "",
                 "",
                 false,
-                0);
+                0,
+                verified);
     }
 
     static boolean isBlank(String value) {

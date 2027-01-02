@@ -14,6 +14,7 @@ import android.app.Activity
 import android.content.Context
 import android.os.Looper
 import android.view.View
+import com.music.spotui.tags.SongTags
 import com.music.spotui.ui.theme.AppFonts
 import com.music.spotui.ui.theme.FontChoice
 import com.music.spotui.vibes.Decor
@@ -23,6 +24,7 @@ import com.music.spotui.vibes.Vibes
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -68,6 +70,30 @@ class BackupTest {
         // Never touched when the backup was made, so it is back at its default.
         assertFalse(settings.contains("auto_download_after_play_enabled"))
         assertFalse(cache.getBoolean("smart_prefetch", true))
+    }
+
+    @Test
+    fun ownTagsComeBackWithTheSettingsAndNotWithTheLook() {
+        val without = SettingsBackup.fingerprint(context, false)
+        assertFalse(JSONObject(Backup.export(context)).has("tags"))
+        SongTags.set(context, "a", "Gym", on = true)
+        try {
+            assertNotEquals("a new tag is worth a backup", without, SettingsBackup.fingerprint(context, false))
+            val saved = SettingsBackup.export(context, false)
+            val look = SettingsBackup.export(context, true)
+            assertFalse(JSONObject(look).has("tags"))
+            SongTags.set(context, "a", "Gym", on = false)
+            assertEquals("without tags the digest is the one of earlier versions", without, SettingsBackup.fingerprint(context, false))
+            SettingsBackup.restore(context, saved, true)
+            assertFalse(SongTags.exist(context))
+            SettingsBackup.restore(context, saved, false)
+            assertEquals(setOf("a"), SongTags.songsWith(context, "Gym"))
+            // A backup from before the tags leaves those of the phone alone.
+            Backup.restore(context, JSONObject(saved).apply { remove("tags") }.toString())
+            assertEquals(setOf("a"), SongTags.songsWith(context, "Gym"))
+        } finally {
+            SongTags.set(context, "a", "Gym", on = false)
+        }
     }
 
     @Test

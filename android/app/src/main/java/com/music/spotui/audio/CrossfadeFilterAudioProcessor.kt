@@ -24,16 +24,17 @@ import kotlin.math.roundToInt
 
 /**
  * Media3 [AudioProcessor] that shapes a song's sound during a transition: a Biquad low-pass or
- * high-pass filter, an echo, and a tape stop.
+ * high-pass filter, an echo, a tape stop and a spin back.
  *
  * - [enabled], [cutoffFrequencyHz] and [filterType] control the filter at runtime.
  * - [setEcho] starts an echo with the given delay; [echoSend] and [echoDry] set how much of the
  *   song enters the echo and how much is heard directly, so the song can stop while its echo
  *   carries on.
  * - [rate] slows the song down for a tape stop: below 1 the output is read from the recent
- *   past more slowly than it arrives, so it falls in speed and pitch. The output always has as
- *   many frames as the input, so the player's position stays correct.
- * - [clearEffects] ends the echo and the tape stop.
+ *   past more slowly than it arrives, so it falls in speed and pitch. Below 0 the recent past is
+ *   played backwards, for a spin back; [remembers] keeps that past before it is needed. The
+ *   output always has as many frames as the input, so the player's position stays correct.
+ * - [clearEffects] ends the echo, the tape stop and the spin back.
  * - With everything off the audio passes through unchanged. Supports PCM 16-bit mono and stereo.
  */
 @UnstableApi
@@ -81,9 +82,13 @@ class CrossfadeFilterAudioProcessor(
     @Volatile
     var echoDry: Float = 1f
 
-    /** Playback rate for the tape stop: 1 is normal speed, 0 stopped. */
+    /** Playback rate for the tape stop and the spin back: 1 is normal speed, 0 stopped, below 0 backwards. */
     @Volatile
     var rate: Float = 1f
+
+    /** Whether the last seconds are kept while the song plays at its own speed, so it can be pulled back. */
+    @Volatile
+    var remembers: Boolean = false
 
     @Volatile
     private var echoOn = false
@@ -126,12 +131,13 @@ class CrossfadeFilterAudioProcessor(
         echoOn = true
     }
 
-    /** Ends the echo and the tape stop and restores the direct sound. */
+    /** Ends the echo, the tape stop and the spin back and restores the direct sound. */
     fun clearEffects() {
         echoOn = false
         echoSend = 0f
         echoDry = 1f
         rate = 1f
+        remembers = false
     }
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
@@ -163,7 +169,7 @@ class CrossfadeFilterAudioProcessor(
 
         val filtering = enabled
         val echo = echoOn
-        val braking = rate < 0.999f || historyLag > 0.0
+        val braking = rate < 0.999f || historyLag > 0.0 || remembers
         if ((!filtering && !echo && !braking) || sampleRate == 0 || channelCount !in 1..2) {
             val output = replaceOutputBuffer(remaining)
             if (inputBuffer !== output) output.put(inputBuffer) else copyBuffer(inputBuffer, output, remaining)
@@ -190,7 +196,7 @@ class CrossfadeFilterAudioProcessor(
         val dry = echoDry
         val feedback = echoFeedback
         val delayFrames = (echoDelayMs * sampleRate / 1000.0).roundToInt().coerceIn(1, if (echoLines.isEmpty()) 1 else echoLines[0].size - 1)
-        val speed = rate.coerceIn(0f, 1f).toDouble()
+        val speed = rate.coerceIn(-MAX_REWIND, 1f).toDouble()
         val scale = 1f / Short.MAX_VALUE
 
         while (inputBuffer.remaining() >= frameBytes) {
@@ -218,7 +224,7 @@ class CrossfadeFilterAudioProcessor(
                 echoIndex = (echoIndex + 1) % size
             }
             if (braking && history.isNotEmpty()) brake(channels, speed)
-            for (c in 0 until channels) output.putShort((frame[c].coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort())
+            for (c in 0 until channels) output.putShort(Math.round(frame[c].coerceIn(-1f, 1f) * Short.MAX_VALUE).toShort())
         }
 
         output.flip()
@@ -233,7 +239,7 @@ class CrossfadeFilterAudioProcessor(
         val size = history[0].size
         for (c in 0 until channels) history[c][historyWrite] = frame[c]
         if (speed >= 0.999) {
-            // The tape stop has ended (a cancelled blend): play the current audio again.
+            // At its own speed, before a spin back or after a cancelled blend: play the current audio.
             historyLag = 0.0
         } else {
             historyLag = (historyLag + (1.0 - speed)).coerceAtMost(size - 2.0)
@@ -313,7 +319,9 @@ class CrossfadeFilterAudioProcessor(
         /** Corner of the low-pass in the echo's feedback path. */
         const val ECHO_TONE_HZ = 3_200.0
         const val MAX_ECHO_SECONDS = 1.0
-        /** Longest lag the tape stop can build up. */
-        const val MAX_BRAKE_SECONDS = 2.5
+        /** Longest lag the tape stop and the spin back can build up. */
+        const val MAX_BRAKE_SECONDS = 3.5
+        /** The fastest the audio is played backwards. */
+        const val MAX_REWIND = 4f
     }
 }

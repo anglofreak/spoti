@@ -31,6 +31,9 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import org.json.JSONObject;
 
@@ -55,12 +58,40 @@ public final class LyricsImport {
 
     private LyricsImport() {}
 
-    private static boolean valid(String id) {
-        return id != null && id.matches("[A-Za-z0-9]{22}");
+    /** Whether the song called {@code name} is one of the catalog, whose id is its name. */
+    private static boolean inCatalog(String name) {
+        return name != null && name.matches("[A-Za-z0-9]{22}");
     }
 
-    public static File file(Context context, String id) {
-        return valid(id) ? new File(new File(context.getFilesDir(), "lyrics-import"), id + ".ttml") : null;
+    /**
+     * What the lyrics file of a song is kept under: the catalog id in {@code track}, or the title and
+     * artist of a song without one, such as a file of the listener or an upload. Empty when neither is known.
+     */
+    static String name(String track, String title, String artist) {
+        return inCatalog(track) ? track : LyricsTrackOffsets.song("", title, artist);
+    }
+
+    private static String name(SpicyLyrics view) {
+        return name(view.track(), view.title(), view.artist());
+    }
+
+    /** The lyrics file of the song called {@code name} (see {@link #name}), or null when nothing is known about the song. */
+    public static File file(Context context, String name) {
+        if (name == null || name.isEmpty()) return null;
+        File folder = new File(context.getFilesDir(), "lyrics-import");
+        return new File(folder, (inCatalog(name) ? name : "song-" + hash(name)) + ".ttml");
+    }
+
+    private static String hash(String name) {
+        try {
+            StringBuilder text = new StringBuilder();
+            for (byte value : MessageDigest.getInstance("SHA-256").digest(name.getBytes(StandardCharsets.UTF_8))) {
+                text.append(String.format(Locale.ROOT, "%02x", value));
+            }
+            return text.toString();
+        } catch (NoSuchAlgorithmException error) {
+            throw new IllegalStateException(error);
+        }
     }
 
     public static String raw(Context context, String id) {
@@ -82,7 +113,7 @@ public final class LyricsImport {
         }
         try {
             JSONObject data = TtmlLyrics.parse(raw(context, id)).data;
-            data.put("trackId", id).put("imported", true);
+            data.put("trackId", inCatalog(id) ? id : "").put("imported", true);
             cache(key, data);
             return copy(data);
         } catch (Throwable error) {
@@ -137,15 +168,16 @@ public final class LyricsImport {
     public static String status(Object bridge) {
         try {
             SpicyLyrics view = view(bridge);
-            String id = view.track();
+            String id = name(view);
             String title = view.title();
             String name = Lang.name(title);
             Context context = view.getContext();
-            boolean available = valid(id);
+            boolean available = !id.isEmpty();
             boolean imported = available && file(context, id).isFile();
             String text = id.equals(messageTrack) && !message.isEmpty() ? message
-                    : !available ? "Play a Spotify track to import its TTML."
-                    : imported ? "Using your TTML for " + name + ". It's also saved inside downloads of this track."
+                    : !available ? "Choose a track to see its lyrics"
+                    : imported ? "Using your TTML for " + name
+                            + (inCatalog(id) ? ". It's also saved inside downloads of this track." : "")
                     : "Import a .ttml file for " + name + ". It has to match this exact track.";
             return new JSONObject()
                     .put("track", id)
@@ -169,11 +201,8 @@ public final class LyricsImport {
         String id = "";
         try {
             SpicyLyrics view = view(bridge);
-            id = view.track();
-            if (!valid(id)) {
-                status(id, "Play a Spotify track first, then import its TTML.");
-                return;
-            }
+            id = name(view);
+            if (id.isEmpty()) return;
             long duration = PlayingTrack.displayedDuration(view.title(), view.artist());
             Song song = new Song(id, view.title(), duration);
             Activity activity = activity(view.getContext());
@@ -220,7 +249,7 @@ public final class LyricsImport {
 
     private static void received(Context context, Object bridge, Song song, Uri file) {
         if (file == null) {
-            status(song.id, "Import cancelled.");
+            status(song.id, "Import canceled.");
             return;
         }
         busy = true;
@@ -229,7 +258,7 @@ public final class LyricsImport {
             try {
                 keep(context, song, file);
                 MAIN.post(() -> reload(bridge));
-                LyricsEmbed.refresh(context, song.id);
+                if (inCatalog(song.id)) LyricsEmbed.refresh(context, song.id);
             } catch (IOException error) {
                 String reason = error.getMessage();
                 status(song.id, reason == null ? "Couldn't import that file." : reason);
@@ -245,7 +274,7 @@ public final class LyricsImport {
     /** Checks the file against the song and keeps a copy. The message of an exception is shown to the listener. */
     private static void keep(Context context, Song song, Uri file) throws IOException {
         String xml = LyricsText.decode(read(context, file));
-        TtmlLyrics.Parsed parsed = TtmlLyrics.verify(song.id, song.duration, xml);
+        TtmlLyrics.Parsed parsed = TtmlLyrics.verify(inCatalog(song.id) ? song.id : "", song.duration, xml);
         write(file(context, song.id), xml);
         cache("", null);
         String mode = parsed.data.optString("mode");
@@ -297,7 +326,7 @@ public final class LyricsImport {
         MAIN.post(() -> {
             try {
                 SpicyLyrics view = view(bridge);
-                String id = view.track();
+                String id = name(view);
                 Context context = view.getContext().getApplicationContext();
                 File file = file(context, id);
                 if (file == null || !file.isFile()) {
@@ -308,7 +337,7 @@ public final class LyricsImport {
                 cache("", null);
                 status(id, "Removed your TTML. Spoti is using its normal lyric sources again.");
                 reload(bridge);
-                LyricsEmbed.refresh(context, id);
+                if (inCatalog(id)) LyricsEmbed.refresh(context, id);
             } catch (Throwable error) {
                 Log.w(TAG, "remove failed " + error.getClass().getSimpleName());
             }

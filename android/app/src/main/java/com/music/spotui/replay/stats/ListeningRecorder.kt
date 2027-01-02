@@ -14,6 +14,7 @@
 package com.music.spotui.replay.stats
 
 import android.content.Context
+import com.music.spotui.play.PrivateSession
 import com.music.spotui.replay.PlaybackObserver
 import com.music.spotui.replay.compat.Song
 import com.music.spotui.replay.compat.durationMillis
@@ -64,6 +65,10 @@ object ListeningRecorder {
      */
     @Synchronized
     fun onSample(song: Song, positionMs: Long, durationMs: Long) {
+        if (PrivateSession.active()) {
+            needsAnchor = true
+            return
+        }
         val now = System.currentTimeMillis()
         if (song.videoId != currentId) {
             // A new track anchors the clock and contributes nothing yet; see the class note on

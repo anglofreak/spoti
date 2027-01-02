@@ -14,6 +14,7 @@ package com.music.spotui.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -64,6 +65,11 @@ import com.music.spotui.ui.components.shrinkingFrom
 import com.music.spotui.ui.components.visibleDelay
 import com.music.spotui.ui.theme.AppPalette
 
+/** Counts what the menu of a song changed about the timer, for a button that shows the timer and has not opened it. */
+internal object SleepTimerChanges {
+    var count by mutableIntStateOf(0)
+}
+
 /** Sleep timer choices, opened from the queue's Timer tile. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -92,7 +98,7 @@ internal fun SleepTimerSheet(onDismiss: () -> Unit) {
             Text(
                 when (mode) {
                     SleepTimer.MINUTES -> "Music stops in ${SleepTimer.clock(left)}"
-                    SleepTimer.END_OF_SONG -> "Music stops when this song ends"
+                    SleepTimer.END_OF_SONG -> SleepTimer.titleAhead()?.let { Lang.format("Music stops after {}", Lang.name(it)) } ?: "Music stops when this song ends"
                     else -> "Off"
                 },
                 color = if (mode == SleepTimer.OFF) QueueMuted else accent,
@@ -115,7 +121,8 @@ internal fun SleepTimerSheet(onDismiss: () -> Unit) {
                     repeat(4 - line.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
-            SheetTile("End of this song", mode == SleepTimer.END_OF_SONG, accent, Modifier.fillMaxWidth().choice(mode == SleepTimer.END_OF_SONG)) {
+            val endOfThis = mode == SleepTimer.END_OF_SONG && SleepTimer.titleAhead() == null
+            SheetTile("End of this song", endOfThis, accent, Modifier.fillMaxWidth().choice(endOfThis)) {
                 SleepTimer.endOfSong(context); refresh()
             }
             // A duration of your own, from 5 minutes to 3 hours.
@@ -163,6 +170,8 @@ internal fun SheetTile(
     accent: Color,
     modifier: Modifier = Modifier,
     icon: Painter? = null,
+    /** A value of a few characters that stands in the icon's place, such as a speed. */
+    value: String? = null,
     onClick: () -> Unit,
 ) {
     val tint = if (active) accent else Color.White
@@ -176,7 +185,11 @@ internal fun SheetTile(
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp),
     ) {
-        if (icon != null) Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(TileIcon))
+        if (value != null) {
+            Box(Modifier.height(TileIcon), contentAlignment = Alignment.Center) { Text(value, color = tint, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+        } else if (icon != null) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(TileIcon))
+        }
         // A long word, such as Shuffle in German, is written smaller rather than cut.
         BasicText(
             Lang.t(label),

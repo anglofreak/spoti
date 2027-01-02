@@ -19,8 +19,9 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import com.music.spotui.lockscreen.LockGlow
 import com.music.spotui.lockscreen.LockGlowActivity
+import com.music.spotui.lockscreen.LockPlayer
 
-/** Settings > Appearance > Lock screen: turns lock screen glow on or off and manages its picture. */
+/** Settings > Appearance > Lock screen: the lock screen player, and lock screen glow with its picture. */
 object LockScreenPage {
     const val TITLE = "Lock screen"
     private const val MARKER = "lock-screen-page"
@@ -41,7 +42,7 @@ object LockScreenPage {
         slider(context, content, LockGlow.Setting.MARGIN, SoundIcons.CARDS, "Space at the sides", 2) { "$it dp" }
 
         SettingsRows.group(context, content, "Alignment")
-        val names = arrayOf("Left", "Centre", "Right")
+        val names = arrayOf("Left", "Center", "Right")
         lateinit var row: LinearLayout
         fun pick(index: Int) {
             LockGlow.set(context, LockGlow.Setting.ALIGN, index)
@@ -94,6 +95,20 @@ object LockScreenPage {
         )
     }
 
+    /** The switch of the lock screen player, with the permission it needs while that is missing. */
+    private fun playerSection(context: Context, host: SoundSettings.Host, content: LinearLayout) {
+        val card = PlaybackSettingsUi.card(context)
+        PlaybackSettingsUi.toggle(context, card, "Lock screen player", "While music plays", LockPlayer.wanted(context)) { _, checked ->
+            LockPlayer.set(context, checked)
+            if (checked && !LockPlayer.allowed(context)) LockPlayer.askPermission(context)
+            page(context, host)
+        }
+        if (LockPlayer.wanted(context) && !LockPlayer.allowed(context)) {
+            SettingsKit.action(card, null, "Allow display over other apps", SettingsKit.ACCENT) { LockPlayer.askPermission(context) }
+        }
+        PlaybackSettingsUi.add(context, content, card)
+    }
+
     // Clears [LockGlow.onChanged] if it is still [callback]. A rebuilt page has already set its
     // own callback, which is kept.
     private fun clearOnChanged(callback: Runnable) {
@@ -122,6 +137,23 @@ object LockScreenPage {
                 override fun onViewDetachedFromWindow(view: View) = clearOnChanged(callback)
             })
             content.addView(marker, LinearLayout.LayoutParams(0, 0))
+            // Coming back from the system's permission page shows the page in its new state.
+            val allowed = LockPlayer.allowed(context)
+            // Android can report the old answer for a moment after the change, so it is asked twice.
+            val check = Runnable {
+                if (marker.isAttachedToWindow && LockPlayer.allowed(context) != allowed) page(context, host)
+            }
+            val focus = android.view.ViewTreeObserver.OnWindowFocusChangeListener { focused ->
+                if (focused) {
+                    marker.post(check)
+                    marker.postDelayed(check, 1_000L)
+                }
+            }
+            marker.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(view: View) = view.viewTreeObserver.addOnWindowFocusChangeListener(focus)
+                override fun onViewDetachedFromWindow(view: View) = view.viewTreeObserver.removeOnWindowFocusChangeListener(focus)
+            })
+            playerSection(context, host, content)
             val enabled = LockGlow.enabled(context)
             val active = LockGlow.activeOnLockScreen(context)
 
@@ -191,13 +223,15 @@ object LockScreenPage {
             note.textAlignment = View.TEXT_ALIGNMENT_CENTER
             note.setPadding(0, SettingsRows.dp(context, 12f), 0, SettingsRows.dp(context, 4f))
             pictureCard.addView(note, LinearLayout.LayoutParams(-1, -2))
-            SettingsKit.action(pictureCard, null, "Choose a picture", SettingsKit.ACCENT) {
-                LockGlowActivity.start(context, LockGlowActivity.ACTION_PICK)
-            }
-            if (!active) {
-                SettingsKit.action(pictureCard, null, "Use my current wallpaper", SettingsKit.ACCENT) {
-                    LockGlowActivity.start(context, LockGlowActivity.ACTION_CAPTURE)
+            val own = LockGlow.ownPicture(context)
+            // While Spotishit is the wallpaper, the one before it cannot be read, only kept.
+            if (!active || (picture != null && !own)) {
+                SettingsKit.choice(pictureCard, null, "Use my current wallpaper", null, picture != null && !own, true) {
+                    if (!active) LockGlowActivity.start(context, LockGlowActivity.ACTION_CAPTURE)
                 }
+            }
+            SettingsKit.choice(pictureCard, null, "Choose a picture", null, picture != null && own, true) {
+                LockGlowActivity.start(context, LockGlowActivity.ACTION_PICK)
             }
             PlaybackSettingsUi.add(context, content, pictureCard)
         }

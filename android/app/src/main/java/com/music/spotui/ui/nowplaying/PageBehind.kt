@@ -14,7 +14,10 @@ package com.music.spotui.ui.nowplaying
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.Rect
 import android.os.Build
 import android.util.Log
 import androidx.compose.animation.core.LinearEasing
@@ -81,6 +84,12 @@ internal object PageBehind {
 
     /** What the navigation graph drew last. */
     var drawn: GraphicsLayer? = null
+
+    /**
+     * What small surfaces below the window show, such as the video on a card, each with its place on the
+     * page. The recorded page has a hole there, which these pictures fill. Used on the main thread.
+     */
+    val surfaces = ArrayList<() -> Pair<Bitmap, Rect>?>()
     private var taken: Taken? = null
     private var packing: Job? = null
     private var unpacking: Job? = null
@@ -102,6 +111,7 @@ internal object PageBehind {
         // A search lies over the pages in a view of its own, which the picture would not show.
         if (SearchOverlay.isOpen()) return
         val background = AppBackground.toArgb()
+        val holes = surfaces.mapNotNull { it() }
         // The page is drawn into the picture before this returns, because its next frame is Now Playing's.
         packing = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val page = runCatching { layer.toImageBitmap().asAndroidBitmap() }
@@ -109,7 +119,7 @@ internal object PageBehind {
                 .getOrNull() ?: return@launch
             val shown = page.asImageBitmap()
             if (!CustomizeMode.open) picture = shown
-            taken = Taken(entry, withContext(Dispatchers.Default) { packed(page, background) })
+            taken = Taken(entry, withContext(Dispatchers.Default) { packed(page, holes, background) })
             scope.freeAfterUse(page) { picture === shown || parting === shown }
         }
     }
@@ -153,9 +163,12 @@ internal object PageBehind {
         picture = null
     }
 
-    private fun packed(page: Bitmap, background: Int): ByteArray {
+    private fun packed(page: Bitmap, holes: List<Pair<Bitmap, Rect>>, background: Int): ByteArray {
         val whole = page.copy(Bitmap.Config.ARGB_8888, true)
-        Canvas(whole).drawColor(background, PorterDuff.Mode.DST_OVER)
+        val canvas = Canvas(whole)
+        val below = Paint(Paint.FILTER_BITMAP_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OVER) }
+        for ((shown, place) in holes) canvas.drawBitmap(shown, null, place, below)
+        canvas.drawColor(background, PorterDuff.Mode.DST_OVER)
         return ByteArrayOutputStream().also {
             whole.compress(Bitmap.CompressFormat.JPEG, QUALITY, it)
             whole.recycle()

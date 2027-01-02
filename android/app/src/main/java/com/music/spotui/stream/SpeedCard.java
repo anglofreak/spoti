@@ -336,7 +336,7 @@ public final class SpeedCard {
                 return picked == SONG ? SONG : ALL_MUSIC;
             }
             int preferred = prefs().getInt(PREFERRED_SCOPE, SONG);
-            if (preferred == ALL_MUSIC) return ALL_MUSIC;
+            if (preferred == ALL_MUSIC && saved == ALL_MUSIC) return ALL_MUSIC;
             if (picked > 0) return playable(picked);
             return scopeFor(saved, preferred, context != null, track != null);
         }
@@ -405,7 +405,12 @@ public final class SpeedCard {
         private void pickScope(int wanted) {
             picked = wanted;
             // The scope for music is not changed while an episode is on screen.
-            if (!podcast) prefs().edit().putInt(PREFERRED_SCOPE, wanted).apply();
+            if (!podcast) {
+                prefs().edit()
+                        .putInt(PREFERRED_SCOPE, wanted)
+                        .remove(SpeedsAndEffects.OWN_FIRST)
+                        .apply();
+            }
             SoundFx.poke();
             bind();
         }

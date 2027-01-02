@@ -13,6 +13,8 @@ package com.music.spotui.tvsync
 
 import android.content.Context
 import android.util.Log
+import com.music.spotui.desk.DeskLink
+import com.music.spotui.desk.DeskStore
 import com.music.spotui.stream.Lang
 import com.music.spotui.update.ShownError
 import kotlinx.coroutines.Dispatchers
@@ -101,11 +103,11 @@ object PhoneCompanionServer {
         return boundPort
     }
 
-    /** Starts the companion server automatically on Mobile startup if paired TVs exist. */
+    /** Starts the companion server automatically on Mobile startup if paired TVs or linked computers exist. */
     fun startIfPaired(context: Context) {
         if (TvMode.isTv(context)) return
-        val tvs = TvSyncStore.pairedTvs(context)
-        if (tvs.isNotEmpty()) {
+        val desks = DeskStore.all(context)
+        if (desks.isNotEmpty() || TvSyncStore.pairedTvs(context).isNotEmpty()) {
             ensureStarted(context)
         }
     }
@@ -367,6 +369,7 @@ object PhoneCompanionServer {
                 val output = BufferedOutputStream(sock.getOutputStream())
                 val req = TvLanHttp.readRequest(input) ?: return
                 val app = appContext ?: return
+                if (DeskLink.takes(req)) return DeskLink.serve(app, sock, req, input, output)
                 val auth = verifyRequest(app, req)
                 if (auth == null) {
                     TvLanHttp.writeResponse(output, 403, contentType = "text/plain", body = "Unauthorized".toByteArray())

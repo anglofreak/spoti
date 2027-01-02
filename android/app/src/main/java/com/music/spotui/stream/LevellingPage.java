@@ -21,9 +21,9 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.widget.LinearLayout;
 
-/** The page "Volume levelling": how songs of different loudness are brought together. */
+/** The page "Volume leveling": how songs of different loudness are brought together. */
 final class LevellingPage {
-    private static final String TITLE = "Volume levelling";
+    private static final String TITLE = "Volume leveling";
 
     private LevellingPage() {}
 
@@ -37,7 +37,7 @@ final class LevellingPage {
                 open(context, host);
             };
             switchRow(
-                    context, content, SoundIcons.LEVEL, "Volume levelling",
+                    context, content, SoundIcons.LEVEL, "Volume leveling",
                     level == 0 ? "Off" : "On", level != 0,
                     (button, on) -> {
                         prefs.edit().putInt("level", on ? lastLevel(prefs) : 0).apply();

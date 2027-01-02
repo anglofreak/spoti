@@ -10,10 +10,7 @@
  */
 package com.music.spotui.ui.extensions
 
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -23,7 +20,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -31,14 +27,10 @@ import androidx.lifecycle.ViewModel
 import com.music.spotui.extensions.ExtensionListing
 import com.music.spotui.extensions.ExtensionStore
 import com.music.spotui.extensions.ExtensionsState
-import com.music.spotui.orpheon.OrpheonRuntime
 import com.music.spotui.stream.Lang
-import com.music.spotui.update.AppNotice
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * ViewModel providing [ExtensionStore] to the Extensions navigation destinations.
@@ -80,7 +72,6 @@ fun ExtensionsScreen(
 internal class StoreDialogs {
     var removeTarget by mutableStateOf<ExtensionListing?>(null)
     var confirmDeveloperMode by mutableStateOf(false)
-    var orpheonAddress by mutableStateOf(false)
     var hostAccountInstall by mutableStateOf<ExtensionListing?>(null)
 }
 
@@ -108,53 +99,6 @@ internal fun StoreDialogHost(
         )
     }
 
-    if (dialogs.orpheonAddress) {
-        var draft by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { dialogs.orpheonAddress = false },
-            containerColor = StorePalette.Surface,
-            titleContentColor = StorePalette.TextPrimary,
-            textContentColor = StorePalette.TextSecondary,
-            title = { Text(Lang.t("Install Orpheon extension")) },
-            text = {
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    placeholder = { Text("gitlab.com/user/repo or https://…/extension.zip") },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = StorePalette.TextPrimary,
-                        unfocusedTextColor = StorePalette.TextPrimary,
-                        focusedBorderColor = StorePalette.Accent,
-                        unfocusedBorderColor = StorePalette.Outline,
-                        cursorColor = StorePalette.Accent,
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val address = draft.trim()
-                        dialogs.orpheonAddress = false
-                        if (address.isNotBlank()) {
-                            scope.launch {
-                                val result = withContext(Dispatchers.IO) { OrpheonRuntime.installFromAddress(context, address) }
-                                result.fold(
-                                    onSuccess = { AppNotice.success("${it.manifest.name} installed") },
-                                    onFailure = { AppNotice.error(it.message ?: "Couldn't install it") },
-                                )
-                            }
-                        }
-                    },
-                ) { Text(Lang.t("Install"), color = StorePalette.Accent, fontWeight = FontWeight.Bold) }
-            },
-            dismissButton = {
-                TextButton(onClick = { dialogs.orpheonAddress = false }) { Text(Lang.t("Cancel"), color = StorePalette.TextPrimary) }
-            },
-        )
-    }
-
     if (dialogs.confirmDeveloperMode) {
         StoreAlert(
             title = Lang.t("Turn on Developer mode?"),
@@ -175,7 +119,7 @@ internal fun StoreDialogHost(
         StoreAlert(
             title = Lang.t("Allow Spotify account access?"),
             text = Lang.format(
-                "Installing {} will automatically turn on \"Allow extensions account credentials\" in Extensions > Installed, giving extensions that declare it read-only access to your active Spotify session without another login.",
+                "Installing {} will automatically turn on \"Allow extensions account credentials\" in Extensions > Settings, giving extensions that declare it read-only access to your active Spotify session without another login.",
                 target.name,
             ),
             confirm = Lang.t("Install"),

@@ -21,9 +21,10 @@ import androidx.media3.exoplayer.ExoPlayer;
 import com.music.spotui.audio.PlayerVolume;
 import com.music.spotui.di.CurrentSongState;
 import com.music.spotui.di.SongPlayer;
+import com.music.spotui.stream.LimitedVolume;
 import java.io.File;
 
-final class DjVoice {
+public final class DjVoice {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final long LONGEST_MS = 45_000L;
     /** Ends a line that takes too long. */
@@ -52,6 +53,13 @@ final class DjVoice {
     private static boolean ducked;
     private static int rampToken;
     private static Object enhancer;
+
+    /** How much louder the voice is made, in hundredths of a decibel. */
+    private static final int BOOST = 650;
+
+    /** The volume of [speaking]; held as long as that speaks. */
+    private static LimitedVolume volume;
+
     private DjVoice() {
     }
 
@@ -243,6 +251,15 @@ final class DjVoice {
         return true;
     }
 
+    /** Whether the DJ is heard now. Main thread. */
+    public static boolean isHeard() {
+        try {
+            return speaking != null && speaking.isPlaying();
+        } catch (IllegalStateException ended) {
+            return false;
+        }
+    }
+
     /** Whether the DJ's line waits because the music is paused. */
     static boolean waits() {
         return held || waitingBreak != null;
@@ -297,7 +314,6 @@ final class DjVoice {
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
             mp.setDataSource(file.getPath());
             mp.prepare();
-            mp.setVolume(1f, 1f);
         } catch (Exception error) {
             // A file that cannot be prepared would otherwise leave the player's native decoder open.
             mp.release();
@@ -305,12 +321,24 @@ final class DjVoice {
         }
         try {
             android.media.audiofx.LoudnessEnhancer boost = new android.media.audiofx.LoudnessEnhancer(mp.getAudioSessionId());
-            boost.setTargetGain(650);
+            boost.setTargetGain(BOOST);
             boost.setEnabled(true);
             enhancer = boost;
         } catch (Throwable ignored) {
             enhancer = null;
         }
+        // Android makes the voice louder after its volume. With a limit it stays below that all the same.
+        float room = enhancer == null ? 1f : (float) Math.pow(10, -BOOST / 2000.0);
+        volume = new LimitedVolume(given -> {
+            float level = given < 1f ? given * room : 1f;
+            try {
+                mp.setVolume(level, level);
+            } catch (IllegalStateException ignored) {
+                // Its player has ended.
+            }
+            return kotlin.Unit.INSTANCE;
+        });
+        volume.setLevel(1f);
         return mp;
     }
 
@@ -395,6 +423,7 @@ final class DjVoice {
         }
         Object boost = enhancer;
         enhancer = null;
+        volume = null;
         if (boost instanceof android.media.audiofx.AudioEffect) {
             try {
                 ((android.media.audiofx.AudioEffect) boost).release();

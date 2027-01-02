@@ -19,23 +19,23 @@ import org.junit.Test
 class CrossfadeTimingTest {
     @Test
     fun prepareWindowCoversResolutionAndFade() {
-        assertEquals(30_000L, CrossfadeTiming.prepareWindow(0))
-        assertEquals(30_000L, CrossfadeTiming.prepareWindow(1_000))
-        assertEquals(30_000L, CrossfadeTiming.prepareWindow(5_000))
-        assertEquals(45_000L, CrossfadeTiming.prepareWindow(20_000))
+        assertEquals(60_000L, CrossfadeTiming.prepareWindow(0))
+        assertEquals(60_000L, CrossfadeTiming.prepareWindow(1_000))
+        assertEquals(60_000L, CrossfadeTiming.prepareWindow(5_000))
+        assertEquals(75_000L, CrossfadeTiming.prepareWindow(20_000))
         assertEquals(CrossfadeTiming.MIN_PREPARE_WINDOW_MS, CrossfadeTiming.prepareWindow(-1_000))
     }
 
     @Test
     fun prepareStartsInsideTheWindowOnly() {
-        assertFalse(CrossfadeTiming.shouldPrepare(0, 30_001, true))
-        assertTrue(CrossfadeTiming.shouldPrepare(0, 30_000, true))
+        assertFalse(CrossfadeTiming.shouldPrepare(0, 60_001, true))
+        assertTrue(CrossfadeTiming.shouldPrepare(0, 60_000, true))
         assertTrue(CrossfadeTiming.shouldPrepare(0, 1, true))
         assertFalse(CrossfadeTiming.shouldPrepare(0, 0, true))
         assertFalse(CrossfadeTiming.shouldPrepare(0, -1, true))
         assertFalse(CrossfadeTiming.shouldPrepare(0, 10_000, false))
-        assertTrue(CrossfadeTiming.shouldPrepare(5_000, 30_000, true))
-        assertFalse(CrossfadeTiming.shouldPrepare(5_000, 30_001, true))
+        assertTrue(CrossfadeTiming.shouldPrepare(5_000, 60_000, true))
+        assertFalse(CrossfadeTiming.shouldPrepare(5_000, 60_001, true))
     }
 
     @Test

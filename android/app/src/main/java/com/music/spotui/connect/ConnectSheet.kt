@@ -33,6 +33,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -50,11 +51,11 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.progressBarRangeInfo
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
@@ -62,15 +63,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.music.spotui.cast.CastDiscovery
 import com.music.spotui.cast.SpeakerCast
+import com.music.spotui.data.api.SpotifyTokenProvider
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.play.SearchOverlay
 import com.music.spotui.stream.Lang
 import com.music.spotui.stream.LookUi
+import com.music.spotui.ui.SpotifyAgain
 import com.music.spotui.ui.components.AppModalBottomSheet
 import com.music.spotui.ui.components.BeatReactivePlayingBars
 import com.music.spotui.ui.components.CustomSlider
@@ -192,13 +195,51 @@ internal fun ColumnScope.ConnectSheetContent(picker: ConnectPicker) {
     CurrentOutput(picker.current())
     Column(Modifier.weight(1f, fill = false).animateContentSize().verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 8.dp)) {
         for (choice in choices) OutputRow(choice, picker.answer?.takeIf { it.key == choice.key })
-        if (choices.isEmpty() && !searching && picker.searched) {
+        // Without a login Spotify names none of the account's other devices.
+        val signedOut by SpotifyTokenProvider.sessionRefused.collectAsState()
+        if (signedOut) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 16.dp, end = 4.dp)) {
+            Text(Lang.t(SpotifyAgain.SIGNED_OUT), color = ZiroTextSecondary, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            TextButton(onClick = {
+                ConnectSheet.closed()
+                SpotifyAgain.logIn()
+            }) { Text(Lang.t("Log in"), color = ZiroRed) }
+        }
+        if (!signedOut && choices.isEmpty() && !searching && picker.searched) {
             Text(
                 Lang.t("No other devices found"),
                 color = ZiroTextSecondary,
                 fontSize = 14.sp,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             )
+        }
+        val roomContext = LocalContext.current
+        val roomStatus = com.music.spotui.room.rememberRoomBarStatus()
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .clickable(role = Role.Button) {
+                    ConnectSheet.closed()
+                    com.music.spotui.room.RoomUi.show(roomContext)
+                }
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        ) {
+            Icon(
+                MenuGlyphs.Jam,
+                contentDescription = null,
+                tint = if (roomStatus != null) ZiroRed else ZiroTextPrimary,
+                modifier = Modifier.size(24.dp),
+            )
+            Column(Modifier.weight(1f).padding(horizontal = 20.dp)) {
+                Text(
+                    roomStatus ?: Lang.t("Listen together"),
+                    color = if (roomStatus != null) ZiroRed else ZiroTextPrimary,
+                    fontSize = 16.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

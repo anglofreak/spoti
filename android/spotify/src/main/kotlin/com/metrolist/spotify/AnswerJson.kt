@@ -14,6 +14,7 @@ package com.metrolist.spotify
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -56,6 +57,10 @@ internal fun JsonObject.bool(key: String): Boolean? =
  * entry that Spotify could not fill in does not cost the whole answer.
  */
 internal fun JsonObject.objects(key: String): List<JsonObject> = arr(key).orEmpty().filterIsInstance<JsonObject>()
+
+/** The texts in the list [key]. */
+internal fun JsonObject.strings(key: String): List<String> =
+    arr(key).orEmpty().mapNotNull { element -> (element as? JsonPrimitive)?.takeIf { it.isString }?.content }
 
 internal fun JsonObject.arr(key: String): JsonArray? =
     try {

@@ -814,10 +814,87 @@ class ProviderChainTest {
         }
     }
 
+    /** Plays one song with the order "first, second, ..." followed exactly; returns who played it and after how many ms. */
+    private fun playedInOrder(sources: List<BuiltInProvider>, parallel: Int = 0): Pair<String?, Long> = runBlocking {
+        val harness = Harness(
+            plugins = emptyList(),
+            fixtures = emptyMap(),
+            builtIns = sources,
+            ordering = ProviderOrderingStore(InMemoryProviderOrderingStorage()).apply {
+                setProviderOrder(ProviderCapability.STREAM, sources.map { it.providerId })
+            },
+            timeoutConfig = HostTimeoutConfig(extensionHedgeDelayMs = 200L),
+        )
+        try {
+            harness.dispatcher.strictOrder = { true }
+            harness.dispatcher.maxParallelLookups = parallel
+            val started = System.nanoTime()
+            val resolved = harness.dispatcher.resolvePlayback(
+                TrackDescriptor("t1", title = "One", preferredQuality = PluginContract.Quality.LOSSLESS),
+                interactiveTap = true,
+            ).getOrNull()
+            resolved?.providerId to (System.nanoTime() - started) / 1_000_000L
+        } finally {
+            harness.close()
+        }
+    }
+
+    /** As [inAppLosslessSource], and it does not have the song. */
+    private fun inAppSourceWithout(id: String, delayMs: Long, asked: MutableList<String>): BuiltInProvider {
+        val source = inAppLosslessSource(id, delayMs, asked)
+        return object : BuiltInProvider by source {
+            override suspend fun resolveStream(track: TrackDescriptor, previousMatch: MatchResult?): PluginHostResult<StreamResult> {
+                source.resolveStream(track, previousMatch)
+                return PluginHostResult.Failure(
+                    PluginHostError.PluginReported(id, PluginError(code = PluginContract.ErrorCode.ERROR_NOT_FOUND, message = "not here")),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun anExactOrderPlaysTheEarlierSourceAlsoWhenALaterOneAnswersFirst() {
+        val asked = mutableListOf<String>()
+        val (played, _) = playedInOrder(
+            listOf(inAppLosslessSource("orpheon.slow", 900L, asked), inAppLosslessSource("orpheon.quick", 0L, asked)),
+        )
+        assertEquals("orpheon.slow", played)
+        assertEquals("the next one was asked in advance", listOf("orpheon.slow", "orpheon.quick"), asked)
+    }
+
+    @Test
+    fun anExactOrderDoesNotWaitForItsSourcesOneByOne() {
+        val asked = mutableListOf<String>()
+        val without = (1..5).map { inAppSourceWithout("orpheon.without$it", 1_000L, asked) }
+        val (played, took) = playedInOrder(without + inAppLosslessSource("orpheon.has", 1_000L, asked))
+        assertEquals("orpheon.has", played)
+        assertEquals("no source is asked twice", asked.distinct(), asked)
+        assertTrue("took $took ms, one after another it would be 6000", took < 4_000L)
+    }
+
+    @Test
+    fun anExactOrderAsksNoMoreThanItsLimitAtOnce() {
+        val asked = mutableListOf<String>()
+        val running = java.util.concurrent.atomic.AtomicInteger()
+        val most = java.util.concurrent.atomic.AtomicInteger()
+        val sources = (1..4).map { n ->
+            val source = inAppSourceWithout("orpheon.s$n", 700L, asked)
+            object : BuiltInProvider by source {
+                override suspend fun resolveStream(track: TrackDescriptor, previousMatch: MatchResult?): PluginHostResult<StreamResult> {
+                    most.accumulateAndGet(running.incrementAndGet(), ::maxOf)
+                    return source.resolveStream(track, previousMatch).also { running.decrementAndGet() }
+                }
+            }
+        }
+        assertEquals(null, playedInOrder(sources, parallel = 2).first)
+        assertEquals(2, most.get())
+        assertEquals(4, asked.size)
+    }
+
     @Test
     fun aLosslessTapThatFollowsTheOrderExactlyWaitsForTheFirstSource() = runBlocking {
         val asked = mutableListOf<String>()
-        val first = inAppLosslessSource("orpheon.audio.lossless.flac", 1_300L, asked)
+        val first = inAppLosslessSource("orpheon.audio.lossless.flac", 300L, asked)
         val second = inAppLosslessSource("orpheon.community.spotiflacbridge", 0L, asked)
         val harness = Harness(
             plugins = emptyList(),

@@ -28,8 +28,9 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 
 /**
- * Lets a window of its own reach behind the status and the navigation bar, which stay transparent. A
- * window whose theme does not draw them, such as Android's translucent one, would show both in black.
+ * Lets a window of its own reach behind the status and the navigation bar, which stay transparent, and
+ * behind a cutout. A window whose theme does not draw the bars, such as Android's translucent one, would
+ * show both in black; beside a cutout Android otherwise leaves a strip free on a phone that lies on its side.
  */
 fun Window.drawBehindSystemBars() {
     WindowCompat.setDecorFitsSystemWindows(this, false)
@@ -41,6 +42,13 @@ fun Window.drawBehindSystemBars() {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         isStatusBarContrastEnforced = false
         isNavigationBarContrastEnforced = false
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        attributes = attributes.apply {
+            layoutInDisplayCutoutMode =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
     }
 }
 
@@ -66,6 +74,13 @@ fun Window.barSignsOver(@ColorInt background: Int) {
 internal fun DialogNavigationButtonsOver(background: androidx.compose.ui.graphics.Color) {
     val dialog = LocalView.current.parent as? DialogWindowProvider ?: return
     SideEffect { dialog.window.navigationButtonsOver(background.toArgb()) }
+}
+
+/** [barSignsOver] for the window of the page that this is drawn in, which has the colour [background] up to its top. */
+@Composable
+internal fun DialogBarSignsOver(background: androidx.compose.ui.graphics.Color) {
+    val dialog = LocalView.current.parent as? DialogWindowProvider ?: return
+    SideEffect { dialog.window.barSignsOver(background.toArgb()) }
 }
 
 /**

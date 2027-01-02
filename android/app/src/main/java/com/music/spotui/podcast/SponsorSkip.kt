@@ -189,12 +189,15 @@ object SponsorSkip {
         if (episodeId.isBlank() || com.music.spotui.connect.RemoteFollow.active) return IDLE_MS
         val duration = SongPlayer.getDuration()
         InsertedAds.observe(episodeId, duration, SongPlayer.getCurrentPosition())
+        // A guest of a Jam hears what the others hear, and a skip would move all of them.
+        if (com.music.spotui.room.RoomGate.isGuest) return IDLE_MS
         var segments: List<SponsorSegments.Segment>? = null
         if (enabled(context)) {
             segments = memory[episodeId] ?: stored(context, episodeId)?.also { memory[episodeId] = it }
             if (segments == null) lookUp(context, episodeId)
         }
-        val inserted = InsertedAds.segments(context, episodeId)
+        // The sound of the episode's video has nothing added to it, whatever was found in the publisher's file.
+        val inserted = if (InsertedAds.playsFile()) InsertedAds.segments(context, episodeId) else emptyList()
         if (segments == null && inserted.isEmpty()) return IDLE_MS
         val categories = categories(context)
         val fromFeed = if (SongPlayer.currentSource == "Downloaded") {
@@ -202,7 +205,7 @@ object SponsorSkip {
         } else {
             Podcasts.audioFromFeed(episodeId)
         }
-        val key = "$episodeId|$duration|${categories.sorted()}|$fromFeed|${segments?.size}|${InsertedAds.version}"
+        val key = "$episodeId|$duration|${categories.sorted()}|$fromFeed|${inserted.size}|${segments?.size}|${InsertedAds.version}"
         if (key != trackerKey) {
             val usable = segments?.let { SponsorSegments.usable(it, duration, categories, requireLength = fromFeed) }.orEmpty()
             // Within one episode, parts already skipped or played after Undo stay handled when the

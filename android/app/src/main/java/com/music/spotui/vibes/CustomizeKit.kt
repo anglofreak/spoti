@@ -485,8 +485,8 @@ internal fun ChoiceTile(
 private fun labelSize(label: String, width: Float): TextUnit {
     val longest = label.split(' ', '-').maxOf { it.length }
     val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-    // A semi-bold letter of the editor's font is about 0.63 times as wide as the text is high.
-    return ((width / (longest * 0.63f).coerceAtLeast(1f)).coerceIn(9f, 11.5f * scale) / scale).sp
+    // A semi-bold letter of the editor's font is about 0.67 times as wide as the text is high.
+    return ((width / (longest * 0.67f).coerceAtLeast(1f)).coerceIn(9f, 11.5f * scale) / scale).sp
 }
 
 /** A small green circle with a check mark, next to the name of a chosen tile. */

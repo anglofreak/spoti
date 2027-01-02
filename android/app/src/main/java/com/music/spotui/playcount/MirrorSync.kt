@@ -115,6 +115,9 @@ class OwnStarts {
         var reply: Boolean? = null
         var repliedAt = 0L
 
+        /** Last time an advertisement item held the page before this song played, or 0. */
+        var adHeldAt = 0L
+
         /** When the page first played the song, or 0. */
         var landedAt = 0L
 
@@ -124,7 +127,7 @@ class OwnStarts {
         fun isOver(now: Long): Boolean = when {
             reply != true -> now - at > LATE_MS
             landedAt > 0L -> now - maxOf(landedAt, repliedAt) > LANDED_ANSWER_MS
-            else -> now - repliedAt > ANSWER_MS
+            else -> now - maxOf(repliedAt, adHeldAt) > ANSWER_MS
         }
 
         /** Whether [state] can be the answer: the start's song, at its position. */
@@ -163,6 +166,11 @@ class OwnStarts {
     fun leadElsewhere(uri: String, now: Long): Boolean =
         open.any { it.uri != uri && it.reply != false && now - it.at < ANSWER_MS }
 
+    /** An advertisement item holds the page at [now]: open starts stay alive for the song after it. */
+    fun holdForAd(now: Long) {
+        open.forEach { if (it.landedAt == 0L) it.adHeldAt = maxOf(it.adHeldAt, now) }
+    }
+
     /** Nothing is mirrored any more. A start without a reply is kept, since its answer can still come. */
     fun clear() {
         open.removeAll { it.reply == true }
@@ -172,7 +180,7 @@ class OwnStarts {
     fun match(state: TrackPlaybackCommand, now: Long): Match {
         open.removeAll { it.isOver(now) }
         // An advertisement item before the song is not the answer yet: the song follows it.
-        if (state.uri == null || state.paused || state.uri.startsWith(AD_PREFIX)) return Match.NONE
+        if (state.uri == null || state.paused || state.ad || state.uri.startsWith(AD_PREFIX)) return Match.NONE
         // Of several tries for a song the one from that position counts as answered, and of equal ones
         // the newest: an older one without a reply can still be answered for longer.
         val answered = open.filter { it.leadsTo(state) }

@@ -13,6 +13,7 @@ package com.music.spotui.podcast
 import android.app.Application
 import android.content.Context
 import com.music.spotui.di.SongPlayer
+import org.junit.Before
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -37,8 +38,14 @@ class PodcastProgressTest {
     private val listed = 55 * MINUTE
     private val file = 60 * MINUTE
 
+    @Before
+    fun setUp() {
+        context.getSharedPreferences("spotishit_podcast_progress", Context.MODE_PRIVATE).edit().clear().commit()
+    }
+
     @After
     fun tearDown() {
+        context.getSharedPreferences("spotishit_podcast_progress", Context.MODE_PRIVATE).edit().clear().commit()
         SongPlayer.currentRequest = ""
         SongPlayer.currentSource = ""
         found().clear()
@@ -116,6 +123,27 @@ class PodcastProgressTest {
         // The service's copy has no added parts.
         SongPlayer.currentSource = "Direct"
         assertEquals(40 * MINUTE, InsertedAds.catalogPlace(id, 40 * MINUTE))
+    }
+
+    @Test
+    fun begunListsOnlyUnfinishedCatalogEpisodesNewestFirstWithSeededLast() {
+        val older = "1111111111111111111111"
+        val newer = "2222222222222222222222"
+        val seeded = "3333333333333333333333"
+        val played = "4444444444444444444444"
+        val unstarted = "5555555555555555555555"
+        val prefs = context.getSharedPreferences("spotishit_podcast_progress", Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString(older, "60000,600000,0,1000,60000")
+            .putString(newer, "90000,600000,0,2000,90000")
+            .putString(played, "600000,600000,1,3000,600000")
+            .putString(unstarted, "0,600000,0,4000,0")
+            .putString("librivox:123/0", "30000,600000,0,5000,30000")
+            .putString("short", "30000,600000,0,6000,30000")
+            .commit()
+        PodcastProgress.seed(context, seeded, 45_000L, 600_000L, played = false)
+
+        assertEquals(listOf(newer, older, seeded), PodcastProgress.begun(context))
     }
 
     @Suppress("UNCHECKED_CAST")

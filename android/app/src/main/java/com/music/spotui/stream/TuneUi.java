@@ -18,6 +18,8 @@ import android.view.View;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import com.music.spotui.library.BlockedArtists;
+import com.music.spotui.play.ShuffleRules;
 import com.music.spotui.replay.stats.ArtistFacts;
 import com.music.spotui.replay.stats.ListeningStats;
 import com.music.spotui.ui.components.Haptics;
@@ -46,7 +48,7 @@ public final class TuneUi {
     static final String BACKUP = "Backup and restore";
     static final String REPLAY = "Replay";
     private static final String NEVER = "Never play list";
-    private static final String SKIPPED = "Skipped automatically";
+    static final String SKIPPED = "Skipped automatically";
     private static final String CHOOSE = "Choose an action";
 
     /** What the settings of single songs are stored under, before the song's id. */
@@ -372,11 +374,14 @@ public final class TuneUi {
 
     static String rulesSummary(Context context) {
         int blocked = Tune.blocked(context).size();
-        if (blocked > 0) return blocked + " blocked";
+        if (blocked > 0) return Lang.format("{} blocked", blocked);
         SharedPreferences prefs = Tune.prefs(context);
         boolean rules = Tune.autoSkip(context)
                 || prefs.getInt("artist_gap", 0) > 0
-                || prefs.getInt("recent_days", 0) > 0;
+                || prefs.getInt("recent_days", 0) > 0
+                || prefs.getBoolean(ShuffleRules.KEY_ONCE, false)
+                || prefs.getBoolean(ShuffleRules.KEY_FORGOTTEN, false)
+                || prefs.getInt(ShuffleRules.KEY_RECENT, 0) > 0;
         return rules ? "On" : "Off";
     }
 
@@ -390,6 +395,7 @@ public final class TuneUi {
         Runnable apply = () -> {
             if (artist) {
                 Tune.blockArtist(context, target, !blocked);
+                if (!blocked) BlockedArtists.learnId(context, PlayingSong.now().track, target);
             } else {
                 Tune.blockTrack(context, track, target, !blocked);
             }
@@ -474,6 +480,20 @@ public final class TuneUi {
 
     private static void addShuffleRules(Context context, LinearLayout content, Runnable redraw) {
         SharedPreferences prefs = Tune.prefs(context);
+        SettingsRows.group(context, content, "Shuffle");
+        SettingsRows.switchRow(
+                context, content, SoundIcons.PLAYLIST, "Play each track once",
+                "Even when a list holds it twice", prefs.getBoolean(ShuffleRules.KEY_ONCE, false),
+                (button, on) -> prefs.edit().putBoolean(ShuffleRules.KEY_ONCE, on).apply());
+        SettingsRows.switchRow(
+                context, content, SoundIcons.SPARK, "Forgotten songs first",
+                "Songs not heard for a while play first", prefs.getBoolean(ShuffleRules.KEY_FORGOTTEN, false),
+                (button, on) -> prefs.edit().putBoolean(ShuffleRules.KEY_FORGOTTEN, on).apply());
+        SettingsRows.group(context, content, "Recently played songs last");
+        numberChips(
+                context, content, ShuffleRules.KEY_RECENT, ShuffleRules.RECENT_CHOICES,
+                prefs.getInt(ShuffleRules.KEY_RECENT, 0), 0,
+                songs -> songs == 0 ? "Off" : songs + " songs", redraw);
         SettingsRows.group(context, content, "Same artist again after");
         numberChips(
                 context, content, "artist_gap", Tune.GAPS, prefs.getInt("artist_gap", 0), 0,
@@ -486,7 +506,7 @@ public final class TuneUi {
                     return days == 1 ? "Last day" : "Last " + days + " days";
                 },
                 redraw);
-        SettingsRows.hint(context, content, "These two apply while shuffle is on.");
+        SettingsRows.hint(context, content, "These apply while shuffle is on.");
     }
 
     /**
@@ -581,7 +601,7 @@ public final class TuneUi {
     }
 
     /** The songs that are skipped because the listener kept skipping them. */
-    private static void skipped(Context context, SoundSettings.Host host) {
+    static void skipped(Context context, SoundSettings.Host host) {
         host.open(SKIPPED, RULES, () -> {
             LinearLayout content = host.content();
             List<String[]> songs = Tune.skipped(context);
@@ -607,7 +627,7 @@ public final class TuneUi {
 
     // ---- Rows that can be moved ----
 
-    private static View iconButton(
+    static View iconButton(
             Context context, int kind, String description, boolean enabled, Runnable action) {
         ImageView view = SettingsRows.icon(context, kind, SettingsKit.TEXT, 20);
         view.setScaleType(ImageView.ScaleType.CENTER);

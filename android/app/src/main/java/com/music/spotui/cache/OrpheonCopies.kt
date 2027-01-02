@@ -27,7 +27,7 @@ internal class OrpheonCopies(
     /** Copies the first [wantedBytes] of the song of [job], or [WHOLE_SONG], unless the cache holds them. */
     fun copy(context: Context, job: PrefetchJob, route: PrefetchRoute.Orpheon, wantedBytes: Long) {
         fun keyOf(asset: String) =
-            PlaybackCache.extensionKey(route.providerId, route.tier, "spotify:track:${job.trackId}", asset)
+            PlaybackCache.extensionKey(route.providerId, route.tier, "spotify:track:${job.trackId}", asset, explicit = job.song.explicit)
 
         if (writes.isCached(context, keyOf(route.provider.assetKey(route.track)), wantedBytes)) return
         if (listener.startsAnother(job)) return

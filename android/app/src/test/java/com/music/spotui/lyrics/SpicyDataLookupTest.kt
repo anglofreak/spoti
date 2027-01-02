@@ -68,8 +68,12 @@ class SpicyDataLookupTest {
         }
     }
 
-    /** Sources that answer from the fields below. The extension leaves itself out unless it may start or is running. */
-    private open class Fake : LyricsSources() {
+    /**
+     * Sources that answer from the fields below. The extension leaves itself out unless it may start or is running.
+     * With [track], [extensionStarts] holds the questions for that track only: a lookup that an earlier test left
+     * running asks these sources too.
+     */
+    private open class Fake(private val track: String = "") : LyricsSources() {
         @Volatile var inFront = false
         @Volatile var extensionRunning = false
         @Volatile var extensionLyrics: JSONObject? = null
@@ -87,7 +91,7 @@ class SpicyDataLookupTest {
         override fun providers(spotifyId: String, title: String, artist: String, album: String, duration: Long): JSONObject? = providerLyrics
         override fun hasExtensions() = true
         override fun extensions(spotifyId: String, title: String, artist: String, album: String, duration: Long, start: Boolean, omitted: MutableList<String>): JSONObject? {
-            extensionStarts += start
+            if (track.isEmpty() || spotifyId == track) extensionStarts += start
             if (!start && !extensionRunning) { omitted += "lyrics.extension"; return null }
             return extensionLyrics
         }
@@ -210,7 +214,7 @@ class SpicyDataLookupTest {
         val track = "5555555555555555555555"
         val omittedStep = CountDownLatch(1)
         val release = CountDownLatch(1)
-        val fake = object : Fake() {
+        val fake = object : Fake(track) {
             override fun extensions(spotifyId: String, title: String, artist: String, album: String, duration: Long, start: Boolean, omitted: MutableList<String>): JSONObject? =
                 super.extensions(spotifyId, title, artist, album, duration, start, omitted).also { omittedStep.countDown() }
             override fun spotify(context: Context, spotifyId: String): JSONObject? { if (!extensionStarts.contains(true)) release.await(5, TimeUnit.SECONDS); return null }
@@ -251,7 +255,7 @@ class SpicyDataLookupTest {
             .put("pluginPending", true).toString())
         val omittedStep = CountDownLatch(1)
         val release = CountDownLatch(1)
-        val fake = object : Fake() {
+        val fake = object : Fake(track) {
             override fun extensions(spotifyId: String, title: String, artist: String, album: String, duration: Long, start: Boolean, omitted: MutableList<String>): JSONObject? =
                 super.extensions(spotifyId, title, artist, album, duration, start, omitted).also { omittedStep.countDown() }
             override fun lrclib(title: String, artist: String, album: String, duration: Long): JSONObject? { if (!extensionStarts.contains(true)) release.await(5, TimeUnit.SECONDS); return null }
@@ -292,7 +296,7 @@ class SpicyDataLookupTest {
             .put("lookupAt", old).put("lookupAfter", old + 60_000L).put("savedAt", old)
             .put("pluginPending", true)
         File(directory, "$track.json").writeText(stored.toString())
-        val fake = Fake()
+        val fake = Fake(track)
         fake.extensionLyrics = wordTimed()
         SpicyData.sources = fake
 
@@ -491,7 +495,7 @@ class SpicyDataLookupTest {
         val track = "4444444444444444444444"
         val omittedStep = CountDownLatch(1)
         val release = CountDownLatch(1)
-        val fake = object : Fake() {
+        val fake = object : Fake(track) {
             override fun extensions(spotifyId: String, title: String, artist: String, album: String, duration: Long, start: Boolean, omitted: MutableList<String>): JSONObject? =
                 super.extensions(spotifyId, title, artist, album, duration, start, omitted).also { omittedStep.countDown() }
             override fun spotify(context: Context, spotifyId: String): JSONObject? { release.await(5, TimeUnit.SECONDS); return null }
@@ -524,7 +528,7 @@ class SpicyDataLookupTest {
         val track = "3333333333333333333333"
         val inStep = CountDownLatch(1)
         val release = CountDownLatch(1)
-        val fake = object : Fake() {
+        val fake = object : Fake(track) {
             override fun extensions(spotifyId: String, title: String, artist: String, album: String, duration: Long, start: Boolean, omitted: MutableList<String>): JSONObject? {
                 if (!start) { inStep.countDown(); release.await(5, TimeUnit.SECONDS) }
                 return super.extensions(spotifyId, title, artist, album, duration, start, omitted)
@@ -562,7 +566,7 @@ class SpicyDataLookupTest {
             .put("providerVersion", SpicyCatalog.LOOKUP_VERSION)
             .put("lookupAt", now).put("lookupAfter", now + 3_600_000L).put("savedAt", now)
             .put("pluginPending", true).toString())
-        val fake = Fake()
+        val fake = Fake(track)
         fake.extensionLyrics = wordTimed()
         SpicyData.sources = fake
 
@@ -588,7 +592,7 @@ class SpicyDataLookupTest {
             .put("schema", 2).put("key", track).put("trackId", track)
             .put("providerVersion", SpicyCatalog.LOOKUP_VERSION)
             .put("lookupAt", now).put("lookupAfter", now + 3_600_000L).put("savedAt", now).toString())
-        val fake = Fake()
+        val fake = Fake(track)
         SpicyData.sources = fake
 
         val started = System.nanoTime()
@@ -622,7 +626,7 @@ class SpicyDataLookupTest {
             .put("pluginPending", true).toString())
         val inStep = CountDownLatch(1)
         val release = CountDownLatch(1)
-        val fake = object : Fake() {
+        val fake = object : Fake(track) {
             override fun extensions(spotifyId: String, title: String, artist: String, album: String, duration: Long, start: Boolean, omitted: MutableList<String>): JSONObject? {
                 if (!start) { inStep.countDown(); release.await(5, TimeUnit.SECONDS) }
                 return super.extensions(spotifyId, title, artist, album, duration, start, omitted)
@@ -692,7 +696,7 @@ class SpicyDataLookupTest {
     @Test
     fun importedLyricsAreReadOnTheLookupWorker() {
         val track = "1212121212121212121212"
-        val fake = Fake()
+        val fake = Fake(track)
         fake.importedLyrics = wordTimed("Your TTML")
         fake.providerLyrics = lineTimed()
         SpicyData.sources = fake

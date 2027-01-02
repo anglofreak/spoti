@@ -11,11 +11,14 @@
 
 package com.music.spotui.data.entity
 
+import kotlinx.serialization.Serializable
+
 /**
  * Rich artist page data: header art, monthly listeners, biography, popular tracks with
  * play counts, discography and related artists. Filled from the connected account's
  * artist overview query.
  */
+@Serializable
 data class ArtistOverviewModel(
     val id: String = "",
     val name: String = "",
@@ -33,9 +36,48 @@ data class ArtistOverviewModel(
     val discography: List<AlbumsModel> = emptyList(),
     // True while [discography] is still being requested after the overview was shown.
     val discographyPending: Boolean = false,
+    // The releases the page shows first: the latest one, then the others by popularity.
+    val leadingReleases: List<AlbumsModel> = emptyList(),
+    // The catalog id of the latest release, which then stands first in [leadingReleases].
+    val latestReleaseId: String = "",
+    val featuring: List<ArtistPlaylist> = emptyList(),
+    val ownPlaylists: List<ArtistPlaylist> = emptyList(),
+    // The soonest concerts, and how many there are in all.
+    val events: List<ArtistEvent> = emptyList(),
+    val eventCount: Int = 0,
+    // The place among all artists by listeners. Null when it is not named.
+    val worldRank: Int? = null,
+    val followers: Long? = null,
+    // The colour of the profile picture as an opaque ARGB value. Null when it is not known.
+    val avatarColor: Int? = null,
+    // The pictures of the "About" page, in the artist's order.
+    val gallery: List<String> = emptyList(),
+    // Whether the artist wrote [biography].
+    val ownBiography: Boolean = false,
+)
+
+/** A playlist on an artist page: one that features the artist, or one the artist made. */
+@Serializable
+data class ArtistPlaylist(
+    val id: String,
+    val name: String,
+    val coverUri: String,
+    val description: String = "",
+    val owner: String = "",
+)
+
+/** A concert on an artist page. [start] is the local time at the venue, such as "2027-04-11T17:00+10:00". */
+@Serializable
+data class ArtistEvent(
+    val id: String,
+    val title: String,
+    val start: String,
+    val city: String,
+    val venue: String,
 )
 
 /** One popular track on an artist page, with its play count when the provider reports one. */
+@Serializable
 data class ArtistTrackUi(
     val song: SongsModel,
     val playcount: Long? = null,

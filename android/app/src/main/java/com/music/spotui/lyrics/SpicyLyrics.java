@@ -28,6 +28,7 @@ import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
+import android.view.WindowInsets;
 import android.webkit.ConsoleMessage;
 import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
@@ -39,7 +40,6 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import androidx.core.graphics.Insets;
-import androidx.media3.exoplayer.ExoPlayer;
 import com.music.spotui.BuildConfig;
 import com.music.spotui.cache.BackgroundBudget;
 import com.music.spotui.di.SongPlayer;
@@ -997,12 +997,9 @@ public final class SpicyLyrics extends FrameLayout {
 
     // ---- The position ----
 
-    /** The speed the player plays at, or the chosen speed before a player exists. */
+    /** The speed the song plays at, on this phone or on the device that is the output. */
     private static float playerSpeed() {
-        ExoPlayer player = SongPlayer.INSTANCE.getExoPlayer();
-        return player == null
-                ? SongPlayer.INSTANCE.getPlaybackSpeed()
-                : player.getPlaybackParameters().speed;
+        return SongPlayer.INSTANCE.getPlaybackSpeed();
     }
 
     /** Brings the renderer up to date: settings, song and position. */
@@ -1307,12 +1304,12 @@ public final class SpicyLyrics extends FrameLayout {
     }
 
     /**
-     * Gives the full-screen renderer the space the navigation buttons take, so its controls stay
-     * above or beside them. A renderer that does not place its own controls is padded instead.
+     * Gives the full-screen renderer the space that the navigation buttons and a cutout take, so its
+     * controls stay above or beside them. A renderer that does not place its own controls is padded instead.
      */
     private void updateButtonSpace() {
         if (inline) return;
-        Insets space = bars.buttons(this);
+        Insets space = bars.edges(this);
         boolean placed = nativeView != null
                 && nativeView.setNavigationButtons(space.left, space.right, space.bottom);
         if (placed) {
@@ -1328,6 +1325,13 @@ public final class SpicyLyrics extends FrameLayout {
         if (!inline && bars.immersive()) post(this::updateButtonSpace);
     }
 
+    /** A phone turned from one side to the other keeps its size, while its cutout changes sides. */
+    @Override
+    public WindowInsets onApplyWindowInsets(WindowInsets insets) {
+        if (!inline && bars.immersive()) post(this::updateButtonSpace);
+        return super.onApplyWindowInsets(insets);
+    }
+
     /**
      * The small card in Now Playing leaves vertical drags to the Now Playing list. A web renderer
      * asks its parents not to take a drag over when it scrolls its page, so on the card that
@@ -1337,6 +1341,13 @@ public final class SpicyLyrics extends FrameLayout {
     public void requestDisallowInterceptTouchEvent(boolean disallow) {
         if (inline && disallow && nativeView == null) return;
         super.requestDisallowInterceptTouchEvent(disallow);
+    }
+
+    /** Draws the lyrics again after another device changed the timing of a song. Main thread. */
+    public static void timingChanged() {
+        for (SpicyLyrics view : new ArrayList<>(ATTACHED)) {
+            if (view.loaded != null) view.publishLyrics();
+        }
     }
 
     /** Lets the card in Now Playing see at once that the full screen opened or closed. */
@@ -1685,9 +1696,9 @@ public final class SpicyLyrics extends FrameLayout {
                     break;
                 case "play":
                     if (PlayingTrack.playing()) {
-                        SongPlayer.INSTANCE.pause();
+                        SongPlayer.INSTANCE.pauseByListener();
                     } else {
-                        SongPlayer.INSTANCE.play();
+                        SongPlayer.INSTANCE.playByListener();
                     }
                     break;
                 case "next":

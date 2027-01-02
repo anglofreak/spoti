@@ -24,6 +24,7 @@ import com.music.spotui.stream.Lang
 import com.music.spotui.ui.navigation.Routes
 import com.music.spotui.ui.theme.ZiroTextPrimary
 import com.music.spotui.update.NetworkSavedSongs
+import kotlinx.coroutines.ensureActive
 
 /**
  * The last list of cached songs the Cached page found, kept for the life of the process. The page
@@ -57,8 +58,12 @@ private val CachedSongs = LocalSongsKind(
 fun CachedSongsScreen(navController: NavController) {
     val context = LocalContext.current
     val found by produceState(CachedMemory.found) {
-        value = runCatching { NetworkSavedSongs.findCachedSongs(context) }.getOrDefault(emptyList())
-            .also { CachedMemory.found = it }
+        // A look that was left early or failed says nothing about the songs, so the earlier list stays.
+        value = runCatching { NetworkSavedSongs.findCachedSongs(context) }.onSuccess { CachedMemory.found = it }
+            .getOrElse {
+                ensureActive()
+                CachedMemory.found ?: emptyList()
+            }
     }
     val nameColor = ZiroTextPrimary
     val entries = remember(found, nameColor) {

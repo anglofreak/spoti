@@ -226,7 +226,7 @@ public final class AutoBackup {
         String hash;
         try {
             json = Backup.export(app);
-            hash = fingerprint(new JSONObject(json).getJSONObject("files"));
+            hash = SettingsBackup.fingerprint(new JSONObject(json));
         } catch (Throwable error) {
             Log.w(TAG, "export failed: " + error.getClass().getSimpleName());
             p.edit().putString("error", "Couldn't read your settings").apply();

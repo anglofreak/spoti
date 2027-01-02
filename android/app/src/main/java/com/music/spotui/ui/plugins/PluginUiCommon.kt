@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.sp
 import com.music.spotui.stream.Lang
 import com.music.spotui.ui.extensions.StorePalette
 import com.music.spotui.ui.extensions.StoreTopBar
+import com.music.spotui.ui.window.backgroundToEdge
 import com.music.spotui.ui.window.insidePage
 
 /** Formats a SHA-256 digest as uppercase hexadecimal pairs separated by colons. */
@@ -55,7 +56,7 @@ internal fun PluginPage(
     onBack: () -> Unit,
     content: @Composable (PaddingValues) -> Unit,
 ) {
-    Column(Modifier.fillMaxSize().background(StorePalette.Background)) {
+    Column(Modifier.fillMaxSize().backgroundToEdge(StorePalette.Background)) {
         StoreTopBar(title = title, onBack = onBack)
         Box(Modifier.weight(1f).fillMaxWidth().insidePage()) {
             content(WindowInsets.navigationBars.asPaddingValues())

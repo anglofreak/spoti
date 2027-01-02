@@ -22,15 +22,20 @@ import android.util.Log
 import com.music.spotui.connect.ConnectManager
 import com.music.spotui.connect.ConnectSnapshot
 import com.music.spotui.data.api.SpotifySession
+import com.music.spotui.data.api.SpotifyTokenProvider
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.threads.Workers
+import com.music.spotui.ui.SpotifyAgain
 import com.music.spotui.update.AppNotice
 import com.music.spotui.update.AppNoticeKind
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.ArrayDeque
 import java.util.Locale
@@ -61,6 +66,10 @@ object SpotifyCatchup {
     private const val KEY_ENABLED = "enabled"
     private const val KEY_MOBILE_DATA = "mobile_data"
     private const val MAX_LOG = 80
+    private const val MAX_EVENTS = 30
+
+    /** The preferences that name the Spotify user of each login the app has had. */
+    private const val USERS = "spotishit_catchup_users"
 
     /** At night Catchup looks this often whether its plays were sent, and waits this long for one to begin. */
     private const val NIGHT_LOOK_MS = 10_000L
@@ -73,6 +82,7 @@ object SpotifyCatchup {
 
     private val main = Handler(Looper.getMainLooper())
     private val worker = Workers.single("SpotishitCatchup")
+    private val scope = MainScope()
     private val logRing = ArrayDeque<String>()
 
     private var app: Context? = null
@@ -103,6 +113,7 @@ object SpotifyCatchup {
         override fun onPageCommand(dealerText: String) = sender.onPageCommand(dealerText)
         override fun onPageRefused() = sender.onPageRefused()
         override fun onPageGone() = sender.onPageGone()
+        override fun onSongPlayed() = sender.onSongPlayed()
     }
 
     /** See [CatchupRecorder.onLocalUncounted]. */
@@ -126,6 +137,9 @@ object SpotifyCatchup {
         val playing: Boolean,
     )
 
+    /** Something that happened: the short line [what], the song it is about or nothing, and when. */
+    data class Event(val at: Long, val what: String, val song: String)
+
     /** Everything the Catchup page, the sidebar and Settings show. */
     data class Snapshot(
         /** This account's waiting plays, oldest first. */
@@ -143,6 +157,8 @@ object SpotifyCatchup {
         val mobileData: Boolean = false,
         /** True while the song playing now is being kept for later. */
         val savingNow: Boolean = false,
+        /** True while Spotishit plays a song. */
+        val listening: Boolean = false,
         /** True while the listener paused Catchup. */
         val paused: Boolean = false,
         /**
@@ -150,6 +166,12 @@ object SpotifyCatchup {
          * play. The mini player's place shows Catchup's bar then.
          */
         val active: Boolean = false,
+        /** The step of a catch-up, from 1 (looking at the other devices) to 4 (playing the song), or 0. */
+        val step: Int = 0,
+        /** When Catchup begins again by itself after a pause or a failed try (wall time), or 0. */
+        val nextTryAt: Long = 0L,
+        /** What happened since the app started, newest first. */
+        val events: List<Event> = emptyList(),
         /** The play number and the session's total while [active], also before [running] exists. */
         val sessionNumber: Int = 0,
         val sessionTotal: Int = 0,
@@ -173,6 +195,28 @@ object SpotifyCatchup {
         // Reading the saved state waits until the app has started; nothing needs it before.
         main.postDelayed({ recorder.startUp() }, 4_000L)
         com.music.spotui.update.NetworkNotice.addConnectivityListener { main.post { sender.onConnectivity() } }
+        // A login that Spotify refuses stops the plays, and a new one lets them go on.
+        scope.launch { SpotifyTokenProvider.sessionRefused.drop(1).collect { sender.refresh() } }
+    }
+
+    /**
+     * Spotify says that the login [owner] (see [CatchupStore.Entry.owner]) belongs to the user
+     * [userId]. Waiting plays of an earlier login of the same user are given to this one, so that
+     * nobody has to do it after logging in again.
+     */
+    internal fun onUser(context: Context, owner: String, userId: String) {
+        if (owner.isBlank() || userId.isBlank()) return
+        val users = context.applicationContext.getSharedPreferences(USERS, Context.MODE_PRIVATE)
+        if (users.getString(owner, null) != userId) users.edit().putString(owner, userId).apply()
+        whenSetUp {
+            if (Phone.owner() != owner) return@whenSetUp
+            val given = CatchupRules.givenTo(store.state.pending, owner) { users.getString(it, null) == userId }
+            if (given == store.state.pending) return@whenSetUp
+            store.update { it.copy(pending = given) }
+            log("plays of an earlier login of this user given to this login")
+            sender.evaluateNow()
+            publish()
+        }
     }
 
     /** The saved plays, read when they are first needed. Only after [init]. */
@@ -217,6 +261,7 @@ object SpotifyCatchup {
         val s = _state.value
         return when {
             !s.enabled -> "Off"
+            s.status == SpotifyAgain.SIGNED_OUT -> SpotifyAgain.SIGNED_OUT
             s.running != null -> "Sending ${s.running.number} of ${s.running.total}"
             s.pending.isNotEmpty() -> plays(s.pending.size) + " waiting"
             s.sentCount > 0 -> "All caught up"
@@ -333,6 +378,7 @@ object SpotifyCatchup {
         val context = app ?: return
         val s = storeOrNull
         lastPublishAt = SystemClock.elapsedRealtime()
+        noteEvent()
         if (s == null) {
             _state.value = Snapshot(enabled = enabled(context), mobileData = mobileData(context), status = sender.status)
             return
@@ -356,11 +402,27 @@ object SpotifyCatchup {
             enabled = enabled(context),
             mobileData = mobileData(context),
             savingNow = recorder.savingNow,
+            listening = sender.localPlaying,
             paused = sender.paused,
             active = sender.active,
+            step = sender.step,
+            nextTryAt = sender.nextTryAt,
+            events = events,
             sessionNumber = sender.sessionNumber,
             sessionTotal = sender.sessionTotal,
         )
+    }
+
+    private var events: List<Event> = emptyList()
+
+    /** Adds what the sender says now to [events], once for each change. */
+    private fun noteEvent() {
+        val what = sender.status
+        if (what.isEmpty() || what == CatchupRules.GETTING_READY) return
+        val song = sender.replay?.let { r -> storeOrNull?.state?.pending?.firstOrNull { it.id == r.entryId }?.title }.orEmpty()
+        val last = events.firstOrNull()
+        if (last?.what == what && last.song == song) return
+        events = (listOf(Event(System.currentTimeMillis(), what, song)) + events).take(MAX_EVENTS)
     }
 
     private var shownFrom: List<CatchupStore.Entry>? = null
@@ -415,6 +477,11 @@ object SpotifyCatchup {
             return Triple(state.title.value, state.singer.value, state.coverUri.value)
         }
 
+        override fun albumOf(trackId: String, done: (String?) -> Unit) = worker.execute {
+            val id = runCatching { com.music.spotui.stream.CatalogReads.track(trackId)?.album?.id }.getOrNull()
+            main.post { done(id?.takeIf { it.isNotBlank() }?.let { "spotify:album:$it" }) }
+        }
+
         override fun online(): Boolean = runCatching {
             val cm = context.getSystemService(ConnectivityManager::class.java) ?: return@runCatching true
             val caps = com.music.spotui.net.ActiveNetwork.capabilities(cm) ?: return@runCatching false
@@ -444,6 +511,7 @@ object SpotifyCatchup {
                 enabled = enabled(),
                 countingOn = PlayCountSettings.enabled(context),
                 signedIn = SpotifySession.spDc(context).isNotBlank() && owner().isNotEmpty(),
+                loginRefused = SpotifyTokenProvider.sessionRefused.value,
                 online = online,
                 steady = !runCatching { com.music.spotui.update.NetworkNotice.isPoorOrOffline(context) }.getOrDefault(false),
                 metered = metered,

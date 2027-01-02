@@ -63,7 +63,7 @@ enum class SnowCap(val label: String) { OFF("Off"), SEASONAL("In December"), ON(
 
 /** The look of the play button and the other transport controls. */
 enum class ButtonStyle(val label: String) {
-    CLASSIC("Classic"), GLASS("Liquid glass"), NEON("Neon"), COVER("Album colour"), GRADIENT("Gradient"),
+    CLASSIC("Classic"), GLASS("Liquid glass"), NEON("Neon"), COVER("Album color"), GRADIENT("Gradient"),
     RING("Ring"), MINIMAL("Minimal"), CANDY("Candy cane"), DISCO("Disco ball"), SQUARE("Soft square"),
 }
 
@@ -338,6 +338,10 @@ object Vibes {
      */
     val effective: VibeSettings get() = effectiveFor(current)
 
+    /** Whether a decoration hangs from the upper edge of Now Playing and of the full screen lyrics. */
+    @JvmStatic
+    fun hangsInPlayer(): Boolean = effective.let { it.decor != Decor.NONE && it.where != Where.TABS }
+
     /**
      * [s] with its seasonal choices resolved for [calendar]: a seasonal decoration, falling
      * effect or snow shows the holiday's own (December hangs fairy lights and puts snow on the
@@ -377,6 +381,13 @@ object Vibes {
         android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
     } catch (_: Throwable) {
         false
+    }
+
+    /** Why [reducedMotion] holds, in the few words the editor shows beside what does not move; null while it does not. */
+    fun stillReason(context: Context): String? = when {
+        com.music.spotui.power.PowerMode.saving(context) -> "Battery saver is on"
+        reducedMotion(context) -> "Animations are off"
+        else -> null
     }
 
     /** True on phones where effects run at a lower frame rate with fewer particles. */

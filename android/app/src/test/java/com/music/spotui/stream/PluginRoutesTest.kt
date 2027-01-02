@@ -32,6 +32,7 @@ class PluginRoutesTest {
         assertNull(LinkPolicy.parse("https://open.spotify.com/user/$trackId"))
         val older = LinkPolicy.parse("https://open.spotify.com/user/someone/playlist/$trackId")
         assertEquals("playlist" to trackId, older?.kind to older?.id)
+        assertEquals("genre", LinkPolicy.parse("https://open.spotify.com/genre/0JQ5DArNBzkmxXHCqFLx2J")?.kind)
         assertEquals("liked", LinkPolicy.parse("https://open.spotify.com/collection/tracks")?.kind)
     }
 

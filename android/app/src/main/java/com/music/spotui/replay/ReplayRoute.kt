@@ -18,12 +18,12 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -47,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -55,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -67,6 +70,8 @@ import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.di.PhoneList
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.local.PlaylistFiles
+import com.music.spotui.replay.ui.MemorySheet
+import com.music.spotui.replay.ui.rememberLostMemories
 import com.music.spotui.stream.NativePrefetch
 import com.music.spotui.replay.compat.ReplayMotion
 import com.music.spotui.replay.compat.Song
@@ -78,6 +83,11 @@ import com.music.spotui.replay.ui.rememberReplayState
 import com.music.spotui.replay.ui.year.ReplayYearHost
 import com.music.spotui.replay.ui.year.rememberReplayYear
 import com.music.spotui.stream.Lang
+import com.music.spotui.ui.components.BarTitle
+import com.music.spotui.ui.components.TITLE_FROM
+import com.music.spotui.ui.components.TITLE_TO
+import com.music.spotui.ui.components.passed
+import com.music.spotui.ui.components.scrolledHeading
 import com.music.spotui.ui.navigation.Routes
 import com.music.spotui.ui.navigation.albumRoute
 import com.music.spotui.ui.navigation.artistRoute
@@ -110,6 +120,9 @@ fun ReplayRoute(navController: NavController, onImmersive: (Boolean) -> Unit = {
     val (replay, setPeriod) = rememberReplayState(active = true, pageOpen = true)
     // Without any listening in that year there is no story, and the page itself is shown.
     val year = rememberReplayYear(active = true, forYear = openYear, onEmpty = { yearOpen = false })
+    val memories = rememberLostMemories()
+    // The year of the memory that is open as a list.
+    var memoryOpen by rememberSaveable { mutableStateOf<Int?>(null) }
     val holder = remember { ProfileCache.name?.takeIf { it.isNotBlank() }.orEmpty() }
 
     // The year story plays its own clips, so the music pauses while it is open and goes on afterwards.
@@ -132,6 +145,9 @@ fun ReplayRoute(navController: NavController, onImmersive: (Boolean) -> Unit = {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
             val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            val list = rememberLazyListState()
+            // Where the large title ends in the list, which begins right below the bar.
+            var titleEnd by remember { mutableIntStateOf(0) }
             ReplayScreen(
                 state = replay,
                 holder = holder,
@@ -148,13 +164,19 @@ fun ReplayRoute(navController: NavController, onImmersive: (Boolean) -> Unit = {
                 },
                 contentPadding = pagePadding(top = top + TOP_BAR_HEIGHT, bottom = bottom + BOTTOM_SPACE),
                 onPlaySpotifySong = { chart, song -> playTopSongs(context, chart, song) },
+                listState = list,
+                titleModifier = Modifier.graphicsLayer { alpha = 1f - passed(list.scrolledHeading(), titleEnd.toFloat(), 0f, TITLE_TO) },
+                onTitleEnd = { titleEnd = it },
+                memories = memories,
+                onOpenMemory = { memoryOpen = it.years },
+                onPlayMemory = { memory -> playTopSongs(context, memory.songs.map { it.song }, memory.songs.first().song) },
             )
 
             TopBar(
                 yearLabel = year?.let { Lang.t("Your ${it.year}") },
                 onBack = { navController.popBackStack() },
                 onYear = { yearOpen = true },
-            )
+            ) { from, to -> passed(list.scrolledHeading(), titleEnd.toFloat(), from, to) }
 
             story?.let { start ->
                 replay.summary?.takeUnless { it.isEmpty }?.let { summary ->
@@ -189,6 +211,14 @@ fun ReplayRoute(navController: NavController, onImmersive: (Boolean) -> Unit = {
                 }
             }
 
+            memories.firstOrNull { it.years == memoryOpen }?.let { memory ->
+                MemorySheet(
+                    memory = memory,
+                    onPlay = { song -> playTopSongs(context, memory.songs.map { it.song }, song) },
+                    onDismiss = { memoryOpen = null },
+                )
+            }
+
             ReplayYearHost(
                 year = year,
                 open = yearOpen,
@@ -206,10 +236,9 @@ fun ReplayRoute(navController: NavController, onImmersive: (Boolean) -> Unit = {
 }
 
 @Composable
-private fun TopBar(yearLabel: String?, onBack: () -> Unit, onYear: () -> Unit) {
+private fun TopBar(yearLabel: String?, onBack: () -> Unit, onYear: () -> Unit, passed: (from: Float, to: Float) -> Float) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
         modifier = Modifier
             .fillMaxWidth()
             .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent)))
@@ -224,6 +253,11 @@ private fun TopBar(yearLabel: String?, onBack: () -> Unit, onYear: () -> Unit) {
                 tint = Color.White,
             )
         }
+        Box(Modifier.weight(1f).fillMaxHeight()) {
+            BarTitle(Lang.t("Replay"), Modifier.fillMaxSize().padding(horizontal = 6.dp)) { passed(TITLE_FROM, TITLE_TO) }
+        }
+        // As wide as the back button, so the title stands in the middle.
+        if (yearLabel == null) Spacer(Modifier.width(48.dp))
         AnimatedVisibility(visible = yearLabel != null, enter = fadeIn(), exit = fadeOut()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -262,13 +296,15 @@ internal fun playTopSongs(context: Context, chart: List<Song>, start: Song) {
 /** Queues [songs], those of [list] when they come from one, and starts at [index]. */
 internal fun playSongs(context: Context, songs: List<SongsModel>, index: Int = 0, list: PhoneList? = null) {
     val first = songs.getOrNull(index) ?: return
-    val state = SongPlayer.currentState() ?: return
-    state.replaceQueueByUser(songs)
-    list?.let(state::nameStartedList)
-    SongPlayer.markNextPlayOrigin("user")
-    SongPlayer.playSong(first.url, context)
-    runCatching { NativePrefetch.row(first) }
-    state.updateSongState(first.coverUri, first.title, first.singer, true, first.id, index, first.album)
+    com.music.spotui.ui.components.SongTapAsk.handle(first) {
+        val state = SongPlayer.currentState() ?: return@handle
+        state.replaceQueueByUser(songs)
+        list?.let(state::nameStartedList)
+        SongPlayer.markNextPlayOrigin("user")
+        SongPlayer.playSong(first.url, context)
+        runCatching { NativePrefetch.row(first) }
+        state.updateSongState(first.coverUri, first.title, first.singer, true, first.id, index, first.album)
+    }
 }
 
 /** The player queue entry for a Replay track, or null when it cannot be played again. */

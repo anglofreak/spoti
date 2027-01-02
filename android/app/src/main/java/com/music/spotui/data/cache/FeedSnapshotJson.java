@@ -131,7 +131,7 @@ final class FeedSnapshotJson {
             return new SongsModel(item.getInt("id"), text(item, "title"), text(item, "album"),
                     text(item, "singer"), text(item, "coverUri"), text(item, "url"),
                     item.optString("spotifyTrackId"), item.optBoolean("explicit"), item.optInt("durationMs"),
-                    addedAt, playable);
+                    addedAt, playable, item.optInt("albumPlace"));
         }
 
         @Override public JSONObject encode(SongsModel item) throws JSONException {
@@ -153,6 +153,9 @@ final class FeedSnapshotJson {
             // The playability answer is kept only when the catalog stated it.
             if (item.getSpotifyPlayable() != null) {
                 json.put("spotifyPlayable", item.getSpotifyPlayable().booleanValue());
+            }
+            if (item.getAlbumPlace() > 0) {
+                json.put("albumPlace", item.getAlbumPlace());
             }
             return json;
         }
@@ -197,11 +200,12 @@ final class FeedSnapshotJson {
     private static final Codec<List<HomeSection>> SECTIONS = list(new Codec<HomeSection>() {
         @Override public HomeSection decode(Object value) throws JSONException {
             JSONObject section = (JSONObject) value;
-            return new HomeSection(text(section, "title"), HOME_ITEMS.decode(section.getJSONArray("items")));
+            return new HomeSection(text(section, "title"), HOME_ITEMS.decode(section.getJSONArray("items")), section.optBoolean("recommended"));
         }
 
         @Override public JSONObject encode(HomeSection section) throws JSONException {
-            return new JSONObject().put("title", section.getTitle()).put("items", HOME_ITEMS.encode(section.getItems()));
+            JSONObject json = new JSONObject().put("title", section.getTitle()).put("items", HOME_ITEMS.encode(section.getItems()));
+            return section.getRecommended() ? json.put("recommended", true) : json;
         }
     });
 

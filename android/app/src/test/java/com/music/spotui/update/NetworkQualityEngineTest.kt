@@ -268,6 +268,22 @@ class NetworkQualityEngineTest {
     }
 
     @Test
+    fun theValueOfAMobileNetworkThatAndroidCannotNameIsNoSpeed() {
+        val engine = NetworkQualityEngine()
+        engine.updateConnectivity(fastOnline.copy(metered = true, downstreamKbps = 14), 1_000L)
+        engine.evaluate(1_000L)
+        assertEquals(NetworkState.ONLINE, engine.evaluate(60_000L).state)
+
+        // One timeout does not make it a weak connection, and a source that hangs is a slow source.
+        engine.recordTimeout(61_000L, sourceSide = true)
+        assertEquals(NetworkState.ONLINE, engine.evaluate(61_000L).state)
+        engine.onPlaybackStartRequested(token = 4L, songTitle = "Don't Stop The Party", isLocal = false, nowMs = 110_000L)
+        val stuck = engine.evaluate(120_000L)
+        assertEquals(NetworkState.LIMITED, stuck.state)
+        assertTrue(stuck.slowSourceOnly)
+    }
+
+    @Test
     fun slowLibraryResponsesCountAsConnectionTrouble() {
         val engine = NetworkQualityEngine()
         engine.updateConnectivity(fastOnline, 1_000L)

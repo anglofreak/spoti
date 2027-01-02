@@ -29,6 +29,8 @@ import com.music.spotui.cast.CastDevice
 import com.music.spotui.cast.CastDiscovery
 import com.music.spotui.cast.SpeakerCast
 import com.music.spotui.connect.protocol.TrackUri
+import com.music.spotui.desk.DeskLink
+import com.music.spotui.desk.DeskStore
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.podcast.InsertedAds
 import com.music.spotui.stream.AppAlert
@@ -36,6 +38,7 @@ import com.music.spotui.stream.Lang
 import com.music.spotui.tvsync.PairedTv
 import com.music.spotui.tvsync.TvCast
 import com.music.spotui.tvsync.TvSyncStore
+import com.music.spotui.tvsync.asOutput
 import com.music.spotui.tvsync.label
 import com.music.spotui.ui.components.Haptics
 import com.music.spotui.ui.window.ThisDevice
@@ -66,8 +69,8 @@ internal class OutputChoice(
 
 /**
  * The outputs an open Connect sheet lists, and what choosing one does: this phone and what is
- * connected to it, paired Spotishit TVs, Cast speakers on this Wi-Fi and the account's Connect
- * devices. [close] closes the sheet.
+ * connected to it, linked computers, paired Spotishit TVs, Cast speakers on this Wi-Fi and the
+ * account's Connect devices. [close] closes the sheet.
  */
 @Stable
 internal class ConnectPicker(private val activity: Activity, private val close: () -> Unit) {
@@ -123,27 +126,34 @@ internal class ConnectPicker(private val activity: Activity, private val close: 
             if (current.kind != ConnectState.REMOTE && device.kind == local.kind) continue
             val name = if (device.kind == local.kind) local.name else device.name
             val route = OutputRoute.BLUETOOTH.takeIf { device.kind == ConnectState.BLUETOOTH }
-            add(OutputChoice("local:${device.kind}:$name", ConnectGlyphs.forLocal(device.kind), name, route) { openOutputSwitcher() })
+            add(OutputChoice("local:${device.kind}:$name", ConnectGlyphs.forLocal(device.kind), name, route) { playOnLocal(device.kind) })
+        }
+        val inRoom = com.music.spotui.room.RoomGate.suppressesExternalOutputs()
+        val desks = DeskStore.all(activity).filter { DeskLink.session(it.pairId) != null }
+        for (desk in desks) {
+            val id = TvCast.OUTPUT_PREFIX + desk.pairId
+            if (id != chosen) add(OutputChoice(id, ConnectGlyphs.COMPUTER, desk.name, restricted = inRoom) { playOnTv(id, desk.asOutput()) })
         }
         for (tv in TvSyncStore.pairedTvs(activity)) {
             val id = TvCast.OUTPUT_PREFIX + tv.pairId
-            if (id != chosen) add(OutputChoice(id, ConnectGlyphs.TV, tv.label) { playOnTv(id, tv) })
+            if (id != chosen) add(OutputChoice(id, ConnectGlyphs.TV, tv.label, restricted = inRoom) { playOnTv(id, tv) })
         }
         for (speaker in speakers) {
             if (speaker.outputId == chosen) continue
             val glyph = if (speaker.video) ConnectGlyphs.TV else ConnectGlyphs.SPEAKER
             val hold = if (speaker.manual) ({ askToRemove(speaker) }) else null
-            add(OutputChoice(speaker.outputId, glyph, speaker.name, OutputRoute.CAST, hold = hold) { playOnSpeaker(speaker) })
+            add(OutputChoice(speaker.outputId, glyph, speaker.name, OutputRoute.CAST, restricted = inRoom, hold = hold) { playOnSpeaker(speaker) })
         }
         for (device in devices) {
-            if (device.deviceId == chosen) continue
+            // A linked computer that is listed above is the same computer.
+            if (device.deviceId == chosen || desks.any { it.connectId == device.deviceId }) continue
             add(
                 OutputChoice(
                     key = DEVICE + device.deviceId,
                     glyph = ConnectGlyphs.forType(device.deviceType),
                     name = device.name,
                     route = OutputRoute.CONNECT,
-                    restricted = device.restricted,
+                    restricted = device.restricted || inRoom,
                     playing = device.active,
                 ) { playOnDevice(DEVICE + device.deviceId, device) },
             )
@@ -187,6 +197,17 @@ internal class ConnectPicker(private val activity: Activity, private val close: 
             remote.id.startsWith(SpeakerCast.OUTPUT_PREFIX) -> SpeakerCast.returnToPhone(true)
             else -> leaveDevice()
         }
+    }
+
+    /**
+     * Plays on what is connected to this phone, such as earbuds. From another device the music comes back
+     * to the phone first, because Android's own list of outputs does not move it. Android plays on what
+     * was connected last, and is asked when that is something else.
+     */
+    private fun playOnLocal(kind: Int) {
+        val away = current().kind == ConnectState.REMOTE
+        if (away) playHere()
+        if (!away || kind != ConnectState.local().kind) openOutputSwitcher()
     }
 
     /** Continues here what a Connect device plays, at its position. */

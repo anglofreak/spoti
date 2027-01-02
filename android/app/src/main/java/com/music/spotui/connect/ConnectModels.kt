@@ -79,6 +79,8 @@ data class ConnectSnapshot(
     val timestampElapsedMs: Long = 0L,
     /** Where the recording that plays here ends, or 0. It can differ from [durationMs], the length in Spotify's catalogue. */
     val endMs: Long = 0L,
+    /** How fast the song plays: 1 is its normal speed. Other devices count its position on with this. */
+    val speed: Float = 1f,
 )
 
 /**

@@ -27,6 +27,11 @@ internal const val WIDE_DP = 600
 private const val LOW_LANDSCAPE_MIN_WIDTH_DP = 480
 private val PaneMin = 320.dp
 
+/** The part of a low window that the side panel takes, and the least and the most its tabs and song get. */
+private const val SIDE_PANEL_SHARE = 0.25f
+private val SidePanelMin = 176.dp
+private val SidePanelMax = 300.dp
+
 /** The widest the Now Playing pane and the profile panel get. */
 val PaneMax = 420.dp
 
@@ -44,11 +49,20 @@ data class WindowLayout(val widthDp: Int, val heightDp: Int) {
     val wide: Boolean get() = widthDp >= WIDE_DP && heightDp >= WIDE_DP
 
     /**
-     * Short landscape windows, such as car head units. The tabs move to a rail at the side, and Now
-     * Playing puts the artwork beside its controls.
+     * Short landscape windows, such as a phone on its side and car head units. The tabs move to the
+     * side, and Now Playing puts the artwork beside its controls.
      */
     val lowLandscape: Boolean
         get() = widthDp > heightDp && heightDp < WIDE_DP && widthDp >= LOW_LANDSCAPE_MIN_WIDTH_DP
+
+    /**
+     * Whether a low window has room for the panel at its side with the tabs and the mini player. In a
+     * narrower one the tabs are a rail, and the mini player stays at the bottom.
+     */
+    val sidePanel: Boolean get() = lowLandscape && widthDp >= WIDE_DP
+
+    /** The width of the side panel, of which a cutout or a system bar at the window's start takes [inset]. */
+    fun sidePanelWidth(inset: Dp): Dp = (widthDp.dp * SIDE_PANEL_SHARE).coerceIn(SidePanelMin + inset, SidePanelMax + inset)
 
     /** The width of Now Playing as a pane. */
     val paneWidth: Dp get() = (widthDp.dp * PANE_SHARE).coerceIn(PaneMin, PaneMax)

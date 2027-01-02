@@ -12,6 +12,7 @@
 package com.music.spotui.ui.screens
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -48,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavController
 import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
 import com.bumptech.glide.integration.compose.GlideImage
@@ -65,12 +67,15 @@ import com.music.spotui.replay.stats.ListeningStats
 import com.music.spotui.replay.toSongsModel
 import com.music.spotui.stream.Lang
 import com.music.spotui.stream.LookUi
+import com.music.spotui.ui.components.SongMenu
+import com.music.spotui.ui.components.SongSwipeRow
 import com.music.spotui.ui.components.rememberSecondTap
 import com.music.spotui.ui.components.themedBackground
 import com.music.spotui.ui.navigation.bottomChromeInset
 import com.music.spotui.ui.theme.AppBackground
 import com.music.spotui.ui.theme.PageGrey
 import com.music.spotui.ui.theme.ZiroTextPrimary
+import com.music.spotui.ui.viewmodel.PlayerViewModel
 import com.music.spotui.ui.window.acrossPage
 import com.music.spotui.ui.window.pagePadding
 import com.music.spotui.update.AppNotice
@@ -90,6 +95,7 @@ import kotlinx.coroutines.launch
 fun HistoryScreen(navController: NavController) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val player: PlayerViewModel = hiltViewModel()
     var history by remember { mutableStateOf(getListeningHistory(context)) }
 
     val topArtists = remember(history) {
@@ -209,18 +215,18 @@ fun HistoryScreen(navController: NavController) {
                 }
                 items(history.size) { i ->
                     val entry = history[i]
+                    /** Looks up the song of the entry and gives it to [action]. */
+                    fun withSong(action: (SongsModel) -> Unit) {
+                        scope.launch {
+                            val song = songOf(entry)
+                            if (song != null) action(song) else AppNotice.error(Lang.t("Couldn't play this track"))
+                        }
+                    }
                     HistoryRow(
                         entry,
-                        onPlay = {
-                            scope.launch {
-                                val song = songOf(entry)
-                                if (song != null) {
-                                    playSongs(context, listOf(song))
-                                } else {
-                                    AppNotice.error(Lang.t("Couldn't play this track"))
-                                }
-                            }
-                        },
+                        onPlay = { withSong { playSongs(context, listOf(it)) } },
+                        onQueue = { withSong(player::addToQueue) },
+                        onMenu = { withSong { SongMenu.open(it, "") } },
                         onRemove = {
                             removeListeningHistory(context, entry)
                             history = getListeningHistory(context)
@@ -232,14 +238,19 @@ fun HistoryScreen(navController: NavController) {
     }
 }
 
+/** A song that was played. A swipe to the right adds it to the queue and a long press opens its menu, as in every list of songs. */
+@Composable
+internal fun HistoryRow(entry: HistoryEntry, onPlay: () -> Unit, onQueue: () -> Unit, onMenu: () -> Unit, onRemove: () -> Unit) =
+    SongSwipeRow(onQueue) { HistoryRowContent(entry, Modifier.combinedClickable(onLongClick = onMenu, onClick = onPlay), onRemove) }
+
 @OptIn(ExperimentalGlideComposeApi::class)
 @Composable
-private fun HistoryRow(entry: HistoryEntry, onPlay: () -> Unit, onRemove: () -> Unit) {
+private fun HistoryRowContent(entry: HistoryEntry, press: Modifier, onRemove: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onPlay)
+            .then(press)
             .padding(16.dp, 6.dp),
     ) {
         GlideImage(

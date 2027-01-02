@@ -12,10 +12,17 @@
 package com.music.spotui.ui.screens
 
 import android.app.Application
+import android.os.Looper
 import android.view.View
+import com.metrolist.spotify.models.SpotifyInternalToken
+import com.metrolist.spotify.models.SpotifyPaging
 import com.music.spotui.data.api.HomeCache
+import com.music.spotui.data.api.SpotifySession
+import com.music.spotui.data.api.SpotifyTokenProvider
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.playlistedit.PlaylistPicker
+import com.music.spotui.podcast.SavedEpisodes
+import com.music.spotui.podcast.YourEpisodes
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -27,16 +34,26 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** What the save sheet checks when the answer about the song is there before the listener's playlists. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class SaveChoicesTest {
+    private val context = RuntimeEnvironment.getApplication()
     private val song = SongsModel(id = 1, title = "Song", album = "", singer = "", coverUri = "", url = "", spotifyTrackId = "track")
+    private val episode = SongsModel(id = 2, title = "Episode", album = "Show", singer = "Show", coverUri = "", url = "episode:ep1", spotifyTrackId = "")
     private val mine = PlaylistPicker.Choice("mine", "Mine", "", 1)
     private val empty = PlaylistPicker.Choice("empty", "Empty", "", 1)
     private val theirs = PlaylistPicker.Choice("theirs", "Theirs", "", 1, kept = true)
+    private val yourEpisodes = PlaylistPicker.Choice(SavedEpisodes.LIST_ID, "Your Episodes", "", 1)
+    private val defaultReader = YourEpisodes.reader
+    private val defaultSender = YourEpisodes.sender
+    private val defaultSession = YourEpisodes.session
+    private val defaultSavedSource = SavedEpisodes.source
+    private val defaultSavedVideos = SavedEpisodes.videos
+    private val defaultTokenSource = SpotifyTokenProvider.tokenSource
 
     @Suppress("UNCHECKED_CAST")
     private val held = PlaylistPicker::class.java.getDeclaredField("held").apply { isAccessible = true }.get(PlaylistPicker) as MutableMap<PlaylistPicker.Order, Any>
@@ -50,8 +67,29 @@ class SaveChoicesTest {
     private fun sheet() = SaveChoices(RuntimeEnvironment.getApplication(), listOf(song), null, null, SaveSheetStart.FULL)
 
     @Before
+    fun start() {
+        held.clear()
+        SpotifyTokenProvider.tokenSource = { spDc, _ -> Result.success(SpotifyInternalToken("tok-$spDc", System.currentTimeMillis() + 3_600_000L)) }
+        SavedEpisodes.source = { Result.success(SpotifyPaging(emptyList(), total = 0)) }
+        SavedEpisodes.videos = { Result.success(emptySet()) }
+        HomeCache.forgetCatalogForTest()
+        SpotifySession.changeSession(context, "cookie-save-choices", "")
+        SavedEpisodes.list.forget()
+    }
+
     @After
-    fun forget() = held.clear()
+    fun forget() {
+        held.clear()
+        YourEpisodes.reader = defaultReader
+        YourEpisodes.sender = defaultSender
+        YourEpisodes.session = defaultSession
+        SavedEpisodes.source = defaultSavedSource
+        SavedEpisodes.videos = defaultSavedVideos
+        SpotifyTokenProvider.tokenSource = defaultTokenSource
+        SavedEpisodes.list.forget()
+        SpotifySession.changeSession(context, "", "")
+        HomeCache.clear(context)
+    }
 
     @Test
     fun anAnswerBeforeThePlaylistsLeavesThoseOfOthersUnchecked() {
@@ -106,6 +144,55 @@ class SaveChoicesTest {
         assertTrue(save.isChecked("mine"))
         assertFalse(save.isChecked("theirs"))
         assertEquals(listOf(mine), save.saved)
+        assertFalse(save.changed)
+    }
+
+    @Test
+    fun anEpisodeOffersOnlyOwnPlaylistsAndTracksYourEpisodesAsItsDefault() = runBlocking {
+        playlists(mine, theirs, yourEpisodes)
+        val sent = mutableListOf<Pair<String, Boolean>>()
+        YourEpisodes.session = { true }
+        YourEpisodes.reader = { Result.success(true) }
+        YourEpisodes.sender = { uri, saved -> sent += uri to saved; Result.success(Unit) }
+
+        val save = SaveChoices(context, listOf(episode), null, null, SaveSheetStart.FULL)
+        assertEquals("ep1", save.episodeId)
+        assertTrue(save.hasDefault)
+        // Playlists of others and the "Your Episodes" playlist itself are omitted for an episode.
+        assertEquals(listOf("mine"), save.playlists?.map { it.id })
+        assertFalse(save.liked)
+
+        // findSaved updates liked and likedAbove from the account when untouched.
+        save.findSaved()
+        assertTrue(save.liked)
+        assertTrue(save.likedAbove)
+        assertFalse(save.changed)
+
+        // Unchecking Your Episodes marks changed and applies once through YourEpisodes.
+        save.toggleLiked(View(context))
+        assertFalse(save.liked)
+        assertTrue(save.changed)
+        save.apply()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf("spotify:episode:ep1" to false), sent)
+        // A second apply sends nothing more.
+        save.apply()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, sent.size)
+    }
+
+    @Test
+    fun findSavedPreservesAnEarlierUserToggleOnAnEpisode() = runBlocking {
+        playlists(mine)
+        YourEpisodes.session = { true }
+        YourEpisodes.reader = { Result.success(true) }
+
+        val save = SaveChoices(context, listOf(episode), null, null, SaveSheetStart.FULL)
+        // Listener toggled on before lookup finished; lookup finds it was already saved, so changed becomes false.
+        save.toggleLiked(View(context))
+        assertTrue(save.liked)
+        save.findSaved()
+        assertTrue(save.liked)
         assertFalse(save.changed)
     }
 }

@@ -17,6 +17,8 @@ import android.util.Log
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.di.PhoneList
 import com.music.spotui.di.TrackRepeat
+import com.music.spotui.play.KeptReasons
+import com.music.spotui.play.RadioSource
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
@@ -141,9 +143,12 @@ data class PlaybackSessionRecord(
     val edited: Boolean = false,
     val recommended: Set<Int> = emptySet(),
     val phoneList: PhoneList? = null,
+    val reasons: KeptReasons? = null,
+    val sources: List<RadioSource> = emptyList(),
 )
 
 /** What a playback session holds about its queue besides the songs and their order. */
+@Serializable
 data class QueueDetails(
     /** The songs in the order before shuffling, or null while shuffle is off or it is not known. */
     val before: List<SongsModel>? = null,
@@ -157,6 +162,10 @@ data class QueueDetails(
     val recommended: Set<Int> = emptySet(),
     /** See [com.music.spotui.di.CurrentSongState.phoneList]. */
     val phoneList: PhoneList? = null,
+    /** Why the app added songs to the queue. */
+    val reasons: KeptReasons? = null,
+    /** See [com.music.spotui.di.CurrentSongState.sources]. */
+    val sources: List<RadioSource> = emptyList(),
 )
 
 /** A session read back from storage, with the queue position resolved and the stored position. */
@@ -222,6 +231,8 @@ fun saveLastPlayback(
             edited = details.edited,
             recommended = details.recommended,
             phoneList = details.phoneList,
+            reasons = details.reasons,
+            sources = details.sources,
         )
         saveStageForTest?.invoke(STAGE_QUEUE_STORED)
         val editor = preferences.edit()
@@ -340,6 +351,8 @@ private fun restoredFrom(
             edited = record.edited,
             recommended = record.recommended,
             phoneList = record.phoneList,
+            reasons = record.reasons,
+            sources = record.sources,
         ),
     )
 }
@@ -385,6 +398,21 @@ private fun loadLegacySong(context: Context, preferences: SharedPreferences): Re
 fun hasStoredPlaybackSession(context: Context): Boolean {
     val preferences = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
     return preferences.contains(KEY_SESSION) || preferences.contains(KEY_SONG)
+}
+
+/** Removes the stored session with its queue, so that the next start finds nothing to restore. */
+fun forgetLastPlayback(context: Context): Boolean {
+    val preferences = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+    synchronized(sessionLock) {
+        val editor = preferences.edit().remove(KEY_SESSION).remove(KEY_SONG)
+        PlaybackPosition.reset(editor)
+        if (!editor.commit()) return false
+        queueMemo = null
+        storedSongId = null
+        storedSongUrl = null
+        removeOtherQueues(context, null)
+        return true
+    }
 }
 
 /** Reads the serialized session; null when absent or when the document cannot be decoded. */

@@ -92,12 +92,35 @@ object AutomixStore {
     /** Number of songs Automix has learned. */
     fun count(context: Context): Int = File(context.filesDir, DIRECTORY).list()?.size ?: 0
 
+    /** The tempo of every song whose beat Automix is sure of, by its key. Reads the files; blocking. */
+    fun tempos(context: Context): Map<String, Float> {
+        val found = HashMap<String, Float>()
+        for (file in File(context.filesDir, DIRECTORY).listFiles().orEmpty()) {
+            if (!file.name.endsWith(".json")) continue
+            val shape = tempoIn(file) ?: continue
+            found[shape.key] = shape.bpm
+        }
+        return found
+    }
+
+    /** Whether [tempos] knows one of the songs [keys]. Reads files only until one is found; blocking. */
+    fun knowsTempo(context: Context, keys: Sequence<String>): Boolean {
+        val directory = File(context.filesDir, DIRECTORY)
+        val learned = directory.list()?.toHashSet().orEmpty()
+        return learned.isNotEmpty() && keys.map(::fileName).any { it in learned && tempoIn(File(directory, it)) != null }
+    }
+
+    private fun tempoIn(file: File): TrackShape? = runCatching { TrackShape.parse(file.readText()) }.getOrNull()
+        ?.takeIf { it.bpm > 0f && it.bpmConfidence >= AutomixPlanner.MIN_TEMPO_CONFIDENCE }
+
     private fun file(key: String): File? {
         val context = app ?: return null
-        val digest = MessageDigest.getInstance("SHA-256").digest(key.toByteArray())
-        val name = digest.take(16).joinToString("") { "%02x".format(it) }
-        return File(File(context.filesDir, DIRECTORY), "$name.json")
+        return File(File(context.filesDir, DIRECTORY), fileName(key))
     }
+
+    private fun fileName(key: String): String =
+        MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).take(16)
+            .joinToString("", postfix = ".json") { (it.toInt() and 0xFF or 0x100).toString(16).drop(1) }
 
     private fun read(key: String): TrackShape? {
         val file = file(key) ?: return null

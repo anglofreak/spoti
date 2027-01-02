@@ -218,6 +218,47 @@ class CatchupRulesTest {
         assertEquals("Count plays on Spotify is off", CatchupRules.blocker(ready.copy(countingOn = false)))
     }
 
+    /** Nothing can play after Spotify ended the login; the plays wait for the next one. */
+    @Test
+    fun aRefusedLoginStopsItAndKeepsThePlays() {
+        val refused = ready.copy(loginRefused = true, manual = true, pageSupported = { error("the web engine was loaded") })
+        assertEquals("Spotify signed you out", CatchupRules.blocker(refused))
+        assertTrue(PlayCountRules.catchable(PlayCountRules.REASON_SIGNED_OUT))
+    }
+
+    @Test
+    fun aNewLoginOfTheSameUserTakesTheWaitingPlays() {
+        val plays = listOf(entry("1", "old"), entry("2", "friend"), entry("3", "new"))
+        val given = CatchupRules.givenTo(plays, "new") { it == "old" }
+        assertEquals(listOf("new", "friend", "new"), given.map { it.owner })
+        assertEquals(listOf("1", "2", "3"), given.map { it.id })
+    }
+
+    private fun entry(id: String, owner: String) =
+        CatchupStore.Entry(id, "$owner:$id", owner, "t$id", "Song", "Artist", "", 1L, 200_000L, listOf(Segment(0L, 60_000L)), "offline")
+
+    /** Every reason to wait is explained, and a button shows only where it helps. */
+    @Test
+    fun thePageSaysWhyPlaysWait() {
+        val waiting = SpotifyCatchup.Snapshot(pending = listOf(entry("1", "me")))
+        fun at(status: String) = waiting.copy(status = status)
+        val reasons = listOf(
+            ready.copy(listening = true), ready.copy(online = false), ready.copy(steady = false), ready.copy(dataSaver = true),
+            ready.copy(metered = true), ready.copy(beforeBedtime = true), ready.copy(batterySaver = true), ready.copy(batteryLow = true),
+            ready.copy(otherDevicePlaying = true), ready.copy(signedIn = false), ready.copy(loginRefused = true), ready.copy(pageSupported = { false }),
+        ).map { CatchupRules.blocker(it)!! }
+        val unknown = CatchupWords.why(at("something else"), true)
+        for (reason in reasons) assertNotEquals(reason, unknown, CatchupWords.why(at(reason), true))
+        assertEquals(CatchupWords.Action.LOG_IN, CatchupWords.action(at("Spotify signed you out"), true))
+        assertEquals(CatchupWords.Action.NOW, CatchupWords.action(at(CatchupRules.FOR_WIFI), true))
+        assertNull(CatchupWords.action(at(CatchupRules.WHILE_LISTENING).copy(listening = true), true))
+        assertEquals(CatchupWords.Action.NOW, CatchupWords.action(at(CatchupRules.WHILE_LISTENING), true))
+        assertEquals(CatchupWords.Action.COUNT, CatchupWords.action(waiting, false))
+        assertEquals(CatchupWords.Action.TURN_ON, CatchupWords.action(waiting.copy(enabled = false), true))
+        assertEquals(CatchupWords.Action.STOP, CatchupWords.action(waiting.copy(active = true), true))
+        assertNull(CatchupWords.action(SpotifyCatchup.Snapshot(), true))
+    }
+
     @Test
     fun playsWaitForTheNightUnlessTheListenerSendsThem() {
         val day = ready.copy(beforeBedtime = true)

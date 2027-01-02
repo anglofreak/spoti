@@ -93,6 +93,10 @@ object Additions {
         if (left.isEmpty()) all - playlistId else all + (playlistId to left)
     }
 
+    /** Puts songs of [before], an earlier answer of [of], back in their places among those of [playlistId]. */
+    fun restore(context: Context, playlistId: String, before: List<Addition>) =
+        change(context) { all -> all + (playlistId to AdditionRows.with(before, all[playlistId].orEmpty())) }
+
     /** True when [songs], started from [playlistId], hold a song that Spotify does not know there. */
     fun touches(playlistId: String, songs: List<SongsModel>): Boolean {
         val additions = of(playlistId).ifEmpty { return false }

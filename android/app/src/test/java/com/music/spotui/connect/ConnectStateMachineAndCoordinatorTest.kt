@@ -19,6 +19,7 @@ import com.music.spotui.connect.core.ConnectionEffect
 import com.music.spotui.connect.core.DealerConnectionState
 import com.music.spotui.connect.net.ConnectHttpClient
 import com.music.spotui.connect.net.DealerTransport
+import com.music.spotui.connect.net.DealerWebSocket
 import com.music.spotui.connect.net.HttpResponse
 import com.music.spotui.connect.protocol.JsonCodec
 import org.junit.Assert.assertEquals
@@ -27,6 +28,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ConnectStateMachineAndCoordinatorTest {
+
+    @Test
+    fun theSocketTriesTheOtherKindOfAddressSecond() {
+        fun ip(text: String) = java.net.InetAddress.getByName(text)
+        val six = ip("2001:db8::1")
+        val otherSix = ip("2001:db8::2")
+        val four = ip("192.0.2.1")
+        assertEquals(listOf(six, four), DealerWebSocket.twoAddresses(listOf(six, otherSix, four)))
+        assertEquals(listOf(four, six), DealerWebSocket.twoAddresses(listOf(four, six)))
+        assertEquals(listOf(six, otherSix), DealerWebSocket.twoAddresses(listOf(six, otherSix)))
+        assertEquals(listOf(four), DealerWebSocket.twoAddresses(listOf(four)))
+    }
 
     @Test
     fun stateMachine_transitionsBackoffAndAlternatesHosts() {

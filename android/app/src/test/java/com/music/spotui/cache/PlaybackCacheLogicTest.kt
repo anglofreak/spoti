@@ -10,6 +10,7 @@
  */
 package com.music.spotui.cache
 
+import com.music.spotui.plugin.host.registry.ProviderDefaults
 import com.music.spotui.update.NetworkBannerState
 import com.music.spotui.update.NetworkNoticeStore
 import java.util.concurrent.TimeUnit
@@ -339,5 +340,90 @@ class PlaybackCacheLogicTest {
             key,
         )
         assertEquals("0k07mOoAIXT30aLfi4exjP", PlaybackCache.spotifyIdOf(key))
+    }
+
+    @Test
+    fun explicitSongsFromLosslessSourcesRelookupOnlineAndPlayKeptCopyOffline() {
+        val ak1ra = "com.music.spotui.plugin.ak1ra"
+        val qobuz = "com.music.spotui.plugin.qobuz"
+        val noteburner = "com.music.spotui.plugin.noteburner"
+        val webdav = "com.music.spotui.plugin.webdav"
+        val track = "spotify:track:7KXjTSCq5nL1LoYtL7XAwS"
+        val asset = PlaybackCache.externalAssetKey(ak1ra, "lossless", "7KXjTSCq5nL1LoYtL7XAwS")
+
+        val oldAk1ra = "extension|$ak1ra|lossless|$track|alac-v2:$asset"
+        val oldQobuz = "extension|$qobuz|lossless|$track|ext|qobuz"
+        val oldNb = "extension|$noteburner|320|$track|ext|nb"
+        val oldWebDav = "extension|$webdav|lossless|$track|ext|webdav"
+
+        // Non-explicit songs keep their existing keys and are not outdated.
+        assertEquals(oldAk1ra, PlaybackCache.extensionKey(ak1ra, "lossless", track, asset, explicit = false))
+        assertFalse(PlaybackCache.isOutdated(oldAk1ra, explicit = false))
+        assertFalse(PlaybackCache.isOutdated(oldQobuz, explicit = false))
+
+        // Sources that resolve by Spotify ID or read listener files never reload for explicitness.
+        assertEquals(oldNb, PlaybackCache.extensionKey(noteburner, "320", track, "ext|nb", explicit = true))
+        assertEquals(oldWebDav, PlaybackCache.extensionKey(webdav, "lossless", track, "ext|webdav", explicit = true))
+        assertFalse(PlaybackCache.isOutdated(oldNb, explicit = true))
+        assertFalse(PlaybackCache.isOutdated(oldWebDav, explicit = true))
+
+        // Explicit songs from lossless catalogue sources re-lookup once when online.
+        val newAk1ra = PlaybackCache.extensionKey(ak1ra, "lossless", track, asset, explicit = true)
+        assertTrue(newAk1ra != oldAk1ra)
+        assertTrue(PlaybackCache.isOutdated(oldAk1ra, explicit = true))
+        assertFalse(PlaybackCache.isOutdated(newAk1ra, explicit = true))
+        assertTrue(PlaybackCache.isOutdated(oldQobuz, explicit = true))
+
+        // Offline, a complete copy stored under the old rules stays playable.
+        PlaybackCache.playOfflineOnlyExplicit(oldAk1ra)
+        assertTrue(PlaybackCache.extensionKey(ak1ra, "lossless", track, asset, explicit = true) == newAk1ra)
+        assertFalse(PlaybackCache.isUsableCopy(oldAk1ra, explicit = true))
+        NetworkNoticeStore.publish(NetworkBannerState(offline = true))
+        try {
+            assertEquals(oldAk1ra, PlaybackCache.extensionKey(ak1ra, "lossless", track, asset, explicit = true))
+            assertTrue(PlaybackCache.isUsableCopy(oldAk1ra, explicit = true))
+            // A non-explicit song on the same provider is unaffected offline too.
+            assertEquals(oldAk1ra, PlaybackCache.extensionKey(ak1ra, "lossless", track, asset, explicit = false))
+        } finally {
+            NetworkNoticeStore.publish(NetworkBannerState())
+        }
+    }
+
+    /** At its start the app removes the copies whose key is outdated for a song of which it knows nothing. */
+    @Test
+    fun aCheckedCopyOfAnExplicitSongIsKeptAtTheStart() {
+        val track = "spotify:track:0000000000000000000001"
+        for (source in listOf(ProviderDefaults.YOUTUBE_ID, "orpheon.pack", "com.music.spotui.plugin.ak1ra", ProviderDefaults.QOBUZ_ID)) {
+            val key = PlaybackCache.extensionKey(source, "lossless", track, "asset", explicit = true)
+            assertFalse(source, PlaybackCache.isOutdated(key))
+            assertTrue(source, PlaybackCache.isUsableCopy(key, explicit = false))
+        }
+    }
+
+    /** A song in the queue may have been built without the flag; its checked copy is the right one all the same. */
+    @Test
+    fun aCheckedCopyIsReadForASongBuiltWithoutTheFlag() {
+        val track = "spotify:track:0000000000000000000001"
+        val checked = PlaybackCache.extensionKey(ProviderDefaults.QOBUZ_ID, "lossless", track, "asset", explicit = true)
+        val name = PlaybackCache.nameOf(checked, explicit = false)
+        assertEquals("asset", name?.asset)
+        assertEquals(checked, name?.key)
+        val earlier = PlaybackCache.extensionKey(ProviderDefaults.QOBUZ_ID, "lossless", track, "asset")
+        assertNull(PlaybackCache.nameOf(earlier, explicit = true))
+        assertEquals(earlier, PlaybackCache.nameOf(earlier, explicit = false)?.key)
+    }
+
+    /** The name of a copy leads back to that copy, also while the phone is offline. */
+    @Test
+    fun theNameOfACopyLeadsBackToIt() {
+        val track = "spotify:track:0000000000000000000002"
+        val checked = PlaybackCache.extensionKey(ProviderDefaults.QOBUZ_ID, "lossless", track, "asset", explicit = true)
+        PlaybackCache.playOfflineOnlyExplicit(PlaybackCache.extensionKey(ProviderDefaults.QOBUZ_ID, "lossless", track, "asset"))
+        NetworkNoticeStore.publish(NetworkBannerState(offline = true))
+        try {
+            assertEquals(checked, PlaybackCache.nameOf(checked)?.key)
+        } finally {
+            NetworkNoticeStore.publish(NetworkBannerState())
+        }
     }
 }

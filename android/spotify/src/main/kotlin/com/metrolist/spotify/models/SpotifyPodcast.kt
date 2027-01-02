@@ -33,6 +33,10 @@ data class SpotifyShowDetails(
     val audiobook: Boolean = false,
     val authors: List<String> = emptyList(),
     val narrators: List<String> = emptyList(),
+    /** How many listeners rated the show, 0 when unknown. */
+    val ratings: Int = 0,
+    /** The episode with which the show introduces itself, or null. */
+    val trailer: SpotifyEpisodeDetails? = null,
 )
 
 /**
@@ -58,7 +62,55 @@ data class SpotifyEpisodeDetails(
     val uri: String = "",
     /** The description with its links, read only for a single episode; lists leave it empty. */
     val htmlDescription: String = "",
+    /** Whether the episode can be watched as well as heard. */
+    val video: Boolean = false,
+    /** The picture of the episode in the shape of a video, empty when it has none. */
+    val wideImages: List<SpotifyImage> = emptyList(),
+    /** A short excerpt of the episode as an MP3 file, or "". */
+    val previewUrl: String = "",
 )
+
+/** An [episode] of a playlist and when it was [addedAt] there, as an ISO 8601 time or "" when that is not known. */
+@Serializable
+data class SpotifySavedEpisode(val episode: SpotifyEpisodeDetails, val addedAt: String = "")
+
+/** A subject of podcasts, such as "Comedy": the [uri] of its page and the [color] of its tile, as "#rrggbb". */
+@Serializable
+data class SpotifyPodcastTopic(val uri: String, val name: String, val color: String = "")
+
+/**
+ * A part of the [shows] about one subject. [section] is the list they are from, with which the ones after them are
+ * asked for, [total] the length of that list and [read] how many of its entries this part took.
+ */
+data class SpotifyTopicShows(
+    val shows: List<SpotifyHomeFeedItem.Show> = emptyList(),
+    val section: String = "",
+    val total: Int = 0,
+    val read: Int = 0,
+)
+
+/** How an entry of the catalog stands: its [plays], its [place] in the [chart] of that name, and whether it is [verified]. What is not known is 0, "" or false. */
+data class SpotifyReputation(val plays: Long = 0L, val chart: String = "", val place: Int = 0, val verified: Boolean = false)
+
+/**
+ * A page of the podcast charts: a chart, whose [rows] are shows with their place, or a list of charts, subjects or
+ * countries. [region] names the country, [about] says what is listed, and [color] is that of its [picture], as "#rrggbb".
+ */
+data class SpotifyPodcastCharts(
+    val uri: String,
+    val title: String,
+    val region: String = "",
+    val about: String = "",
+    val picture: String = "",
+    val color: String = "",
+    val rows: List<Row> = emptyList(),
+) {
+    /** Whether a show went up or down since the day before, or came into the chart. */
+    enum class Move { UP, DOWN, NEW, NONE }
+
+    /** [uri] is that of a show or of another page of the charts, and [place] 0 for anything but a show in a chart. */
+    data class Row(val uri: String, val title: String, val about: String = "", val picture: String = "", val place: Int = 0, val move: Move = Move.NONE)
+}
 
 /** One page of a show's episodes, newest first, with the offset of the next page or null. */
 @Serializable
@@ -77,6 +129,9 @@ data class SpotifyEpisodePage(
  * MP4 file identified by [fileId]. That copy has the length the catalog lists for the episode,
  * which is also the timing of its transcript and chapters; the publisher's file can be longer
  * when the publisher's host adds advertisements to it on request.
+ *
+ * [videoId] names the description of the episode's video ([SpotifyEpisodeVideo]). It is empty for an
+ * episode without one and for one whose video the service marks as protected.
  */
 @Serializable
 data class SpotifyEpisodeAudio(
@@ -85,4 +140,26 @@ data class SpotifyEpisodeAudio(
     val format: String = "",
     val copyUrls: List<String> = emptyList(),
     val fileId: String = "",
+    val videoId: String = "",
 )
+
+/**
+ * The video of an episode: pictures of several [sizes] and its [sounds], cut into parts of
+ * [partSeconds]. The parts of each lie below [baseUrl] at the addresses that [opening] and [part]
+ * describe, in which `{{profile_id}}`, `{{file_type}}` and `{{segment_timestamp}}` (the start of the part
+ * in seconds) stand for its values and those of the part.
+ */
+data class SpotifyEpisodeVideo(
+    val baseUrl: String,
+    val opening: String,
+    val part: String,
+    val partSeconds: Int,
+    val startMs: Long,
+    val endMs: Long,
+    val sizes: List<Size>,
+    val sounds: List<Sound> = emptyList(),
+) {
+    data class Size(val id: Int, val codec: String, val type: String, val width: Int, val height: Int, val bitrate: Int, val frameRate: Double)
+
+    data class Sound(val id: Int, val codec: String, val type: String, val bitrate: Int)
+}

@@ -28,6 +28,7 @@ import com.metrolist.spotify.models.SpotifyPlaylist
 import com.metrolist.spotify.models.SpotifyPlaylistOwner
 import com.metrolist.spotify.models.SpotifyPlaylistTrack
 import com.metrolist.spotify.models.SpotifyPlaylistTracksRef
+import com.metrolist.spotify.models.SpotifySavedEpisode
 import com.metrolist.spotify.models.SpotifySimpleAlbum
 import com.metrolist.spotify.models.SpotifySimpleArtist
 import com.metrolist.spotify.models.SpotifyTrack
@@ -72,15 +73,32 @@ internal object PlaylistCatalog {
     }
 
     suspend fun tracks(playlistId: String, limit: Int, offset: Int): SpotifyPaging<SpotifyPlaylistTrack> {
-        val content = contentPage(playlistId, offset, limit, allowPublicToken = true)
+        val playlist = fetch(playlistId, offset, limit, allowPublicToken = true)
+        val content = playlist?.obj("content") ?: throw SpotifyException(500, "No content in fetchPlaylist response")
         val tracks = withAddresses(playlistId, offset, rowsIn(content))
 
+        val revisionId = playlist.str("revisionId")
         val reported = tracks.count { it.track?.isPlayable != null }
         val blocked = tracks.count { it.track?.isPlayable == false }
         val withDuration = tracks.count { (it.track?.durationMs ?: 0) > 0 }
         log("D", "playlistTracks: ${tracks.size} rows at offset $offset, $reported with a playability value, $blocked reported unplayable, $withDuration with a duration")
 
-        return SpotifyPaging(items = tracks, total = totalOf(content, offset, "fetchPlaylist"), limit = limit, offset = offset)
+        return SpotifyPaging(items = tracks, total = totalOf(content, offset, "fetchPlaylist"), limit = limit, offset = offset, revisionId = revisionId)
+    }
+
+    /** The podcast episodes among [limit] rows of a playlist from [offset] on. */
+    suspend fun episodes(playlistId: String, limit: Int, offset: Int): SpotifyPaging<SpotifySavedEpisode> {
+        val content = contentPage(playlistId, offset, limit)
+        return SpotifyPaging(items = savedEpisodes(content), total = totalOf(content, offset, "fetchPlaylist"), limit = limit, offset = offset)
+    }
+
+    /** The episodes in the rows of [content]; songs and episodes that were taken down are left out. */
+    internal fun savedEpisodes(content: JsonObject): List<SpotifySavedEpisode> = content.objects("items").mapNotNull { row ->
+        val wrapper = row.obj("itemV2")
+        val data = wrapper?.obj("data") ?: return@mapNotNull null
+        val uri = data.str("uri") ?: wrapper.str("_uri") ?: return@mapNotNull null
+        val episode = parseGqlEpisode(JsonObject(data + ("uri" to JsonPrimitive(uri))))?.takeIf { it.name.isNotBlank() } ?: return@mapNotNull null
+        SpotifySavedEpisode(episode, row.obj("addedAt")?.str("isoString").orEmpty())
     }
 
     suspend fun access(playlistId: String): PlaylistAccess =

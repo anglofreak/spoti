@@ -34,6 +34,7 @@ enum class TransitionStyle(
     RISE("rise", "Rise", "The song thins out and builds, then the next one drops in", true),
     ECHO("echo", "Echo out", "The song echoes away on the beat as the next begins", true),
     BRAKE("brake", "Tape stop", "The song slows to a stop, then the next one starts", true),
+    SPIN("spin", "Spin back", "The song is pulled back like a record, then the next one starts", true),
     FILTER("filter", "DJ filter", "Highs and lows sweep from one song to the next", true),
     SWAP("swap", "Bass swap", "The two songs trade their bass halfway through", true),
     CUT("cut", "Beat cut", "A clean cut on the beat", false),
@@ -43,9 +44,16 @@ enum class TransitionStyle(
         fun of(id: String?): TransitionStyle? = entries.firstOrNull { it.id == id }
 
         /** The styles one blend can use; [SMART] chooses among these. */
-        val CONCRETE = listOf(FADE, RISE, ECHO, BRAKE, FILTER, SWAP, CUT)
+        val CONCRETE = listOf(FADE, RISE, ECHO, BRAKE, SPIN, FILTER, SWAP, CUT)
     }
 }
+
+/**
+ * What the listener asks of Automix's blends: how much the tempo of a song may change ([tempoRange],
+ * 0.04 for 4 %), how long blends are against their usual [length], and whether two songs [always]
+ * play together at a transition.
+ */
+data class MixWishes(val tempoRange: Float = 0f, val length: Float = 1f, val always: Boolean = false)
 
 /** A filter on one side of a blend: high-pass or low-pass at [cutoffHz]. */
 data class TransitionFilter(val highPass: Boolean, val cutoffHz: Float)
@@ -53,8 +61,9 @@ data class TransitionFilter(val highPass: Boolean, val cutoffHz: Float)
 /**
  * Everything a blend sets at one moment, from [Transitions.frame]. Levels are linear gains
  * from 0 to 1. [outgoingDry] and [outgoingEchoSend] are the outgoing song's direct sound and
- * the part of it sent into the echo; [outgoingRate] is its playback rate for the tape stop
- * (1 is normal, 0 stopped). [incomingPlays] says whether the incoming song should be playing.
+ * the part of it sent into the echo; [outgoingRate] is its playback rate for the tape stop and the
+ * spin back (1 is normal, 0 stopped, below 0 backwards). [incomingPlays] says whether the incoming
+ * song should be playing.
  */
 data class TransitionFrame(
     val outgoingVolume: Float,
@@ -110,22 +119,41 @@ data class TransitionTiming(
  * Transition styles: which one is chosen, how it shapes the blend over time, and what the next
  * blend will be. The audio itself is changed by the blend loop in
  * [com.music.spotui.stream.CrossfadeStart] (volumes, filters, the incoming start) and by
- * [com.music.spotui.audio.CrossfadeFilterAudioProcessor] (echo and tape stop).
+ * [com.music.spotui.audio.CrossfadeFilterAudioProcessor] (echo, tape stop and spin back).
  *
- * The choices are kept in the `spotishit_sound` preferences: `xf_style` (style id) and
- * `xf_tempo` (tempo match). Before `xf_style` existed, DJ mode (`crossfade_dj_mode` in
+ * The choices are kept in the `spotishit_sound` preferences: `xf_style` (style id), `xf_tempo_range`
+ * (tempo match, in percent; earlier versions had the switch `xf_tempo`), `xf_length` (mix length),
+ * `xf_always` (always mix) and `xf_tricks` (DJ tricks). Before `xf_style` existed, DJ mode (`crossfade_dj_mode` in
  * `settings_prefs`) chose the filter blend, so that setting still selects [TransitionStyle.FILTER]
  * until a style is picked.
  */
 object Transitions {
     private const val PREF_STYLE = "xf_style"
-    private const val PREF_TEMPO = "xf_tempo"
+    private const val PREF_TEMPO_SWITCH = "xf_tempo"
+    private const val PREF_TEMPO_RANGE = "xf_tempo_range"
+    private const val PREF_LENGTH = "xf_length"
+    private const val PREF_ALWAYS = "xf_always"
+    private const val PREF_TRICKS = "xf_tricks"
 
-    /** The longest the incoming song's speed may change for tempo match (8 %). */
-    const val MAX_TEMPO_CHANGE = 0.08f
+    /** How much the incoming song's speed may change for tempo match, in percent: off, gentle and full. */
+    @JvmField
+    val TEMPO_RANGES = intArrayOf(0, 4, 10)
+
+    /** The mix lengths short, medium and long, as shares of the usual length of a blend. */
+    private val LENGTHS = floatArrayOf(0.6f, 1f, 1.5f)
 
     /** Length of a tape stop, the slow-down itself. */
     const val BRAKE_MS = 1_700
+
+    /** Length of a spin back, and of the music before it that is remembered to be played backwards. */
+    const val SPIN_MS = 1_200
+    const val SPIN_LEAD_MS = 1_700
+
+    /** The fastest the song is pulled back, against its own speed. */
+    private const val SPIN_RATE = 3.2f
+
+    /** The share of a spin back in which the song turns around. */
+    private const val SPIN_TURN = 0.12f
 
     /** Delay of the echo when the tempo is not known. */
     const val DEFAULT_ECHO_MS = 400.0
@@ -134,7 +162,16 @@ object Transitions {
     private var style = TransitionStyle.FADE
 
     @Volatile
-    private var tempoMatch = false
+    private var tempoRange = 0
+
+    @Volatile
+    private var length = 1
+
+    @Volatile
+    private var always = false
+
+    @Volatile
+    private var tricks = true
 
     /** The last effect styles Smart used, newest last, so it does not repeat one too often. */
     private val recent = ArrayDeque<TransitionStyle>()
@@ -170,7 +207,17 @@ object Transitions {
             prefs.getBoolean(Automix.PREF_ENABLED, false) -> TransitionStyle.SMART
             else -> TransitionStyle.FADE
         }
-        tempoMatch = prefs.getBoolean(PREF_TEMPO, false)
+        tempoRange = prefs.getInt(PREF_TEMPO_RANGE, if (prefs.getBoolean(PREF_TEMPO_SWITCH, false)) TEMPO_RANGES.last() else 0)
+            .takeIf { it in TEMPO_RANGES } ?: 0
+        length = prefs.getInt(PREF_LENGTH, 1).coerceIn(LENGTHS.indices)
+        always = prefs.getBoolean(PREF_ALWAYS, false)
+        tricks = prefs.getBoolean(PREF_TRICKS, true)
+    }
+
+    private fun store(context: Context, write: android.content.SharedPreferences.Editor.() -> Unit) {
+        context.getSharedPreferences("spotishit_sound", 0).edit().apply(write).apply()
+        refresh(context)
+        upcoming = null
     }
 
     @JvmStatic
@@ -186,15 +233,36 @@ object Transitions {
         upcoming = null
     }
 
+    /** How much faster or slower the incoming song may play to meet the tempo of the outgoing one, one of [TEMPO_RANGES]. */
     @JvmStatic
-    fun tempoMatch(): Boolean = tempoMatch
+    fun tempoRange(): Int = tempoRange
 
     @JvmStatic
-    fun setTempoMatch(context: Context, on: Boolean) {
-        context.getSharedPreferences("spotishit_sound", 0).edit().putBoolean(PREF_TEMPO, on).apply()
-        tempoMatch = on
-        upcoming = null
-    }
+    fun setTempoRange(context: Context, percent: Int) = store(context) { putInt(PREF_TEMPO_RANGE, percent) }
+
+    /** The mix length: 0 short, 1 medium, 2 long. */
+    @JvmStatic
+    fun length(): Int = length
+
+    @JvmStatic
+    fun setLength(context: Context, choice: Int) = store(context) { putInt(PREF_LENGTH, choice) }
+
+    /** Whether Automix lets two songs play together at every transition, also when their beats do not match. */
+    @JvmStatic
+    fun alwaysMix(): Boolean = always
+
+    @JvmStatic
+    fun setAlwaysMix(context: Context, on: Boolean) = store(context) { putBoolean(PREF_ALWAYS, on) }
+
+    /** Whether Smart may use spin backs, tape stops and drops. */
+    @JvmStatic
+    fun djTricks(): Boolean = tricks
+
+    @JvmStatic
+    fun setDjTricks(context: Context, on: Boolean) = store(context) { putBoolean(PREF_TRICKS, on) }
+
+    /** What the listener asks of Automix's blends. */
+    fun wishes(): MixWishes = MixWishes(tempoRange / 100f, LENGTHS[length], always)
 
     /**
      * True when the chosen style changes the sound of the songs, so the crossfade step must stay
@@ -219,8 +287,8 @@ object Transitions {
         incomingStartMs: Long,
     ): TransitionTiming {
         val chosen = if (style == TransitionStyle.SMART) smartStyle(plan, outgoing, incoming) else style
-        // A tape stop needs a few seconds; a song that is about to end gets a fade instead.
-        if (chosen == TransitionStyle.BRAKE && durationMs < 10_000) {
+        // A tape stop and a spin back need a few seconds; a song that is about to end gets a fade instead.
+        if ((chosen == TransitionStyle.BRAKE || chosen == TransitionStyle.SPIN) && durationMs < 10_000) {
             return shape(
                 TransitionStyle.FADE,
                 (durationMs - fadeMs).coerceAtLeast(0),
@@ -273,6 +341,18 @@ object Transitions {
                     fade,
                     incomingStartMs,
                     BRAKE_MS / fade.toFloat(),
+                    beatMs,
+                    1f,
+                )
+            }
+            TransitionStyle.SPIN -> {
+                val fade = SPIN_LEAD_MS + SPIN_MS + 250
+                TransitionTiming(
+                    chosen,
+                    start.coerceAtMost((durationMs - fade - 200).coerceAtLeast(0)),
+                    fade,
+                    incomingStartMs,
+                    (SPIN_LEAD_MS + SPIN_MS) / fade.toFloat(),
                     beatMs,
                     1f,
                 )
@@ -331,10 +411,13 @@ object Transitions {
      * - Beat-matched songs get a bass swap when both are bass heavy, a rise when the next song is
      *   louder or faster, and the DJ filter otherwise.
      * - Two loud edges meeting get an echo out, which hides the clash; a large tempo jump
-     *   sometimes gets a tape stop instead; a beat cut stands in when the echo was just used.
+     *   sometimes gets a tape stop or a spin back instead, and so does a song that is much calmer
+     *   than the one before it; a beat cut stands in when the echo was just used.
      * - Without a plan the blend is a fade.
      *
-     * A style used in the last two effect blends is passed over when another fits.
+     * A style used in the last two effect blends is passed over when another fits. Without
+     * [djTricks] the rise, the tape stop and the spin back are left out, and with [alwaysMix] every
+     * style in which the two songs do not play together.
      */
     internal fun smartStyle(plan: AutomixPlan?, outgoing: TrackShape?, incoming: TrackShape?): TransitionStyle {
         if (plan == null) return TransitionStyle.FADE
@@ -347,15 +430,20 @@ object Transitions {
         val faster = outBpm > 0 && inBpm > 0 && AutomixTempo.alignTempoOctave(outBpm.toDouble(), inBpm.toDouble()) > outBpm * 1.03
         val tempoJump = outBpm > 0 && inBpm > 0 &&
             abs(AutomixTempo.alignTempoOctave(outBpm.toDouble(), inBpm.toDouble()) / outBpm - 1.0) > 0.18
+        val calmer = outgoing != null && incoming != null && incoming.refDb.isFinite() && outgoing.refDb.isFinite() &&
+            incoming.refDb < outgoing.refDb - 4f
+        val stops = if (tricks) listOf(TransitionStyle.BRAKE, TransitionStyle.SPIN).filter { it !in last } else emptyList()
+        val rise = if (tricks) TransitionStyle.RISE else TransitionStyle.FILTER
+        if (always && plan.style == AutomixStyle.QUICK) return if (plan.bassSwap) pick(TransitionStyle.SWAP, TransitionStyle.FILTER) else pick(TransitionStyle.FILTER, TransitionStyle.FADE)
         return when (plan.style) {
             AutomixStyle.SMOOTH -> if (plan.bassSwap) pick(TransitionStyle.SWAP, TransitionStyle.FADE) else TransitionStyle.FADE
             AutomixStyle.BEAT -> when {
-                plan.bassSwap -> pick(TransitionStyle.SWAP, TransitionStyle.FILTER, TransitionStyle.RISE)
-                louder || faster -> pick(TransitionStyle.RISE, TransitionStyle.FILTER)
-                else -> pick(TransitionStyle.FILTER, TransitionStyle.RISE, TransitionStyle.FADE)
+                plan.bassSwap -> pick(TransitionStyle.SWAP, TransitionStyle.FILTER, rise)
+                louder || faster -> pick(rise, TransitionStyle.FILTER)
+                else -> pick(TransitionStyle.FILTER, rise, TransitionStyle.FADE)
             }
             AutomixStyle.QUICK -> when {
-                tempoJump && TransitionStyle.BRAKE !in last -> TransitionStyle.BRAKE
+                (tempoJump || calmer) && stops.isNotEmpty() -> stops.first()
                 outBpm > 0 -> pick(TransitionStyle.ECHO, TransitionStyle.CUT, TransitionStyle.FADE)
                 else -> pick(TransitionStyle.ECHO, TransitionStyle.FADE)
             }
@@ -427,6 +515,24 @@ object Transitions {
                 val inP = ((p - entry) / (1f - entry).coerceAtLeast(0.01f)).coerceIn(0f, 1f)
                 TransitionFrame(
                     outgoingVolume = 1f - smooth(((b - 0.82f) / 0.18f).coerceIn(0f, 1f)),
+                    incomingVolume = smooth(inP),
+                    outgoingRate = rate,
+                    incomingPlays = p >= entry,
+                )
+            }
+            TransitionStyle.SPIN -> {
+                // The outgoing song plays on for a moment, is pulled back like a record and comes to
+                // rest, then the incoming song starts at full level.
+                val from = entry * SPIN_LEAD_MS / (SPIN_LEAD_MS + SPIN_MS)
+                val s = ((p - from) / (entry - from).coerceAtLeast(0.01f)).coerceIn(0f, 1f)
+                val rate = when {
+                    s <= 0f -> 1f
+                    s < SPIN_TURN -> 1f - (1f + SPIN_RATE) * s / SPIN_TURN
+                    else -> -SPIN_RATE * (1f - (s - SPIN_TURN) / (1f - SPIN_TURN)).pow(1.3f)
+                }
+                val inP = ((p - entry) / (1f - entry).coerceAtLeast(0.01f)).coerceIn(0f, 1f)
+                TransitionFrame(
+                    outgoingVolume = 1f - smooth(((s - 0.85f) / 0.15f).coerceIn(0f, 1f)),
                     incomingVolume = smooth(inP),
                     outgoingRate = rate,
                     incomingPlays = p >= entry,

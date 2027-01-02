@@ -14,6 +14,7 @@ package com.music.spotui.ui.screens
 import com.music.spotui.data.entity.ArtistsModel
 import com.music.spotui.data.entity.LibraryEntry
 import com.music.spotui.library.LibraryFolder
+import com.music.spotui.podcast.ShowInfo
 import com.music.spotui.stream.Lang
 import com.music.spotui.ui.components.folderCountText
 
@@ -27,10 +28,9 @@ sealed interface LibraryUiItem {
     val subtitle: String
 
     /** A saved album or playlist, or one of the built-in shortcuts such as Liked Songs. */
-    data class Entry(val value: LibraryEntry) : LibraryUiItem {
+    data class Entry(val value: LibraryEntry, override val subtitle: String = value.subtitle) : LibraryUiItem {
         override val stableKey: String = "entry:${value.spotifyId}"
         override val title: String = value.name
-        override val subtitle: String = value.subtitle
     }
 
     /** A followed artist. The key uses the Spotify artist id, or the name when the id is blank. */
@@ -38,6 +38,25 @@ sealed interface LibraryUiItem {
         override val stableKey: String = "artist:" + value.id.ifBlank { value.name }
         override val title: String = value.name
         override val subtitle: String = "Artist"
+    }
+
+    /** A podcast or an audiobook that the account follows. */
+    data class Show(val value: ShowInfo, override val subtitle: String) : LibraryUiItem {
+        override val stableKey: String = "show:${value.id}"
+        override val title: String = value.name
+    }
+
+    /** The page with the latest episodes of all followed podcasts. */
+    data class NewEpisodes(override val subtitle: String) : LibraryUiItem {
+        override val stableKey: String = "new-episodes"
+        override val title: String get() = Lang.t("New Episodes")
+    }
+
+    /** The last row below the filter "Podcasts", which leads to podcasts to follow. */
+    data object AddPodcasts : LibraryUiItem {
+        override val stableKey: String = "add-podcasts"
+        override val title: String get() = Lang.t("Add podcasts")
+        override val subtitle: String = ""
     }
 
     /** A folder of playlists. */

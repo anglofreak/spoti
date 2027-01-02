@@ -129,7 +129,7 @@ internal fun PlaylistHeroHeader(
     }
 
     Column(
-        modifier = PlaybackPlaylistUi.hero(Modifier.acrossPage().fillMaxWidth().themedBackground(AppBackground), palette)
+        modifier = PlaybackPlaylistUi.hero(Modifier.acrossPage(toEdge = true).fillMaxWidth().themedBackground(AppBackground), palette)
             .collapseHeader(collapse),
     ) {
         if (playlist.weekly) {
@@ -139,7 +139,7 @@ internal fun PlaylistHeroHeader(
         }
         PlaylistToolChips(
             tools,
-            Modifier.insidePage().padding(top = 14.dp, bottom = 10.dp).collapseTools(collapse),
+            Modifier.insidePage(toEdge = true).padding(top = 14.dp, bottom = 10.dp).collapseTools(collapse),
             scroll = toolScroll,
         )
     }
@@ -179,7 +179,7 @@ private fun WeeklyHead(
         )
         Text(
             text = Lang.name(playlist.title),
-            modifier = Modifier.align(Alignment.BottomStart).insidePage().padding(horizontal = 16.dp, vertical = 20.dp)
+            modifier = Modifier.align(Alignment.BottomStart).insidePage(toEdge = true).padding(horizontal = 16.dp, vertical = 20.dp)
                 .collapseAnchor(collapse) { titleCenter = it.center.y },
             color = Color.White,
             fontSize = 40.sp,
@@ -188,7 +188,7 @@ private fun WeeklyHead(
             lineHeight = 42.sp,
         )
     }
-    Column(Modifier.insidePage()) {
+    Column(Modifier.insidePage(toEdge = true)) {
         Text(
             text = discoverWeeklyCopy(playlist.details.artists),
             modifier = Modifier.padding(start = 16.dp, top = 14.dp, end = 16.dp),
@@ -231,7 +231,7 @@ private fun PlaylistHead(
     var descriptionExpanded by remember { mutableStateOf(false) }
     Box(modifier = Modifier.fillMaxWidth()) {
         PlaylistAmbience(palette = palette)
-        Column(modifier = Modifier.fillMaxWidth().insidePage().statusBarsPadding()) {
+        Column(modifier = Modifier.fillMaxWidth().insidePage(toEdge = true).statusBarsPadding()) {
             Spacer(Modifier.height(23.dp))
             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 PlaylistHeroCover(

@@ -30,6 +30,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Predicate;
 
 /**
  * Keeps the songs that were added to the queue by hand apart from the list that plays, and shows
@@ -331,6 +332,21 @@ public final class PlaybackQueue {
         return session;
     }
 
+    /** Drops any hand-added queue session for {@code owner} without altering the player queue. */
+    public static void discardSession(CurrentSongState owner) {
+        CurrentSongState state = orBound(owner);
+        if (state == null) {
+            return;
+        }
+        boolean removed;
+        synchronized (SESSIONS) {
+            removed = SESSIONS.remove(state) != null;
+        }
+        if (removed) {
+            changed();
+        }
+    }
+
     /** Whether a song added by hand is waiting or playing. */
     public static boolean active(CurrentSongState state) {
         synchronized (SESSIONS) {
@@ -433,6 +449,9 @@ public final class PlaybackQueue {
 
     // ---- Songs added by hand ----
 
+    /** How many songs a guest of a room offers in one step; the desktop app has the same number. */
+    private static final int ROOM_SONGS_AT_ONCE = 50;
+
     /**
      * Puts {@code songs} before the other songs added by hand, so they play right after the current
      * song. Their other copies leave the queue, so that they play once; with {@code keepPlayed} the
@@ -440,6 +459,11 @@ public final class PlaybackQueue {
      */
     public static void playNext(
             CurrentSongState state, List<SongsModel> songs, boolean keepPlayed) {
+        if (com.music.spotui.room.RoomGate.interceptsGuestControl()) {
+            // The queue is the host's: a guest's song goes behind the others that guests added.
+            PlaybackQueueUi.added(enqueueAll(state, songs));
+            return;
+        }
         synchronized (SESSIONS) {
             Session session = session(state);
             Set<Integer> ids = new HashSet<>();
@@ -468,6 +492,7 @@ public final class PlaybackQueue {
             int row = row(state);
             List<SongsModel> now = queue(state);
             if (count <= 0 || row < 0 || row + count >= now.size()) {
+                state.addedRestored();
                 return;
             }
             Session session = session(state);
@@ -478,6 +503,7 @@ public final class PlaybackQueue {
             added.clear();
             project(session);
         }
+        state.addedRestored();
         changed();
     }
 
@@ -487,6 +513,12 @@ public final class PlaybackQueue {
         try {
             if (song == null) {
                 return false;
+            }
+            if (com.music.spotui.room.RoomGate.interceptAddToQueue(song)) {
+                if (PlaybackAccounts.context() != null) {
+                    PlaybackQueueUi.added();
+                }
+                return true;
             }
             CurrentSongState state = orBound(owner);
             if (state == null) {
@@ -516,6 +548,17 @@ public final class PlaybackQueue {
         try {
             if (songs == null || songs.isEmpty()) {
                 return 0;
+            }
+            if (com.music.spotui.room.RoomGate.interceptsGuestControl()) {
+                for (SongsModel song : songs) {
+                    if (added == ROOM_SONGS_AT_ONCE) {
+                        break;
+                    }
+                    if (song != null && com.music.spotui.room.RoomGate.interceptAddToQueue(song)) {
+                        added++;
+                    }
+                }
+                return added;
             }
             CurrentSongState state = orBound(owner);
             if (state == null) {
@@ -639,25 +682,89 @@ public final class PlaybackQueue {
         return false;
     }
 
+    /** The hand-added songs removed by Clear queue, held briefly so Undo can put them back. */
+    public static final class Cleared {
+        final CurrentSongState state;
+        final List<Entry> entries;
+        boolean undone;
+
+        Cleared(CurrentSongState state, List<Entry> entries) {
+            this.state = state;
+            this.entries = entries;
+        }
+
+        /** Number of hand-added songs that were cleared. */
+        public int count() {
+            return entries.size();
+        }
+    }
+
     public static void clearManual() {
         clearManual(null);
     }
 
     /** Clear queue for the playback state of {@code owner} (the bound state when null). */
     public static void clearManual(CurrentSongState owner) {
+        clearManualForUndo(owner);
+    }
+
+    /**
+     * Clears the hand-added queue for {@code owner} (the bound state when null) and returns what
+     * was removed so Undo can put it back, or null when nothing was waiting.
+     */
+    public static Cleared clearManualForUndo(CurrentSongState owner) {
+        Cleared cleared = null;
         try {
             CurrentSongState state = orBound(owner);
             synchronized (SESSIONS) {
                 Session session = existing(state);
-                if (session == null) {
-                    return;
+                if (session == null || session.pending.isEmpty()) {
+                    return null;
                 }
+                cleared = new Cleared(state, new ArrayList<>(session.pending));
                 session.pending.clear();
                 endOrProject(session);
             }
             changed();
         } catch (Throwable ignored) {
         }
+        return cleared;
+    }
+
+    /**
+     * Puts back the hand-added songs removed by {@link #clearManualForUndo}, in their original
+     * order right after the song playing now (also when the playing song changed meanwhile).
+     * Returns true when they were put back.
+     */
+    public static boolean restoreManual(Cleared cleared) {
+        if (cleared == null || cleared.entries.isEmpty()) {
+            return false;
+        }
+        boolean restored = false;
+        try {
+            CurrentSongState state = orBound(cleared.state);
+            if (state == null) {
+                return false;
+            }
+            synchronized (SESSIONS) {
+                if (cleared.undone || queue(state).isEmpty()) {
+                    return false;
+                }
+                Session session = session(state);
+                for (int i = cleared.entries.size() - 1; i >= 0; i--) {
+                    session.pending.addFirst(cleared.entries.get(i));
+                }
+                project(session);
+                cleared.undone = true;
+                restored = true;
+            }
+            if (restored) {
+                changed();
+            }
+        } catch (Throwable error) {
+            report("Queue undo failed", error);
+        }
+        return restored;
     }
 
     /** Plays a waiting song now; those before it leave the queue. */
@@ -716,6 +823,188 @@ public final class PlaybackQueue {
             }
         } catch (Throwable ignored) {
             return false;
+        }
+    }
+
+    /**
+     * Mixes the songs still to come once: the waiting songs added by hand among themselves, and
+     * the rest of the list among itself. The song playing, the rows before it and the shuffle mode
+     * stay as they are. Returns whether there was anything to mix.
+     */
+    public static boolean shuffleUpcoming(CurrentSongState owner) {
+        CurrentSongState state = orBound(owner);
+        if (state == null) {
+            return false;
+        }
+        boolean mixed = false;
+        synchronized (SESSIONS) {
+            Session session = synced(state);
+            if (session != null && session.pending.size() > 1) {
+                session.setPending(mixed(new ArrayList<>(session.pending)));
+                project(session);
+                mixed = true;
+            }
+            List<SongsModel> list = list(state);
+            int split = row(state) + 1;
+            if (split > 0 && list.size() - split > 1) {
+                List<SongsModel> next = new ArrayList<>(list.subList(0, split));
+                next.addAll(LocalShuffle.mixOnce(list.subList(split, list.size())));
+                setList(state, next, null, split - 1, null);
+                LocalShuffle.replacedList(list, list(state));
+                mixed = true;
+            }
+        }
+        if (mixed) {
+            changed();
+        }
+        return mixed;
+    }
+
+    /** The [entries] in the order that a shuffle gives their songs. */
+    private static List<Entry> mixed(List<Entry> entries) {
+        List<SongsModel> songs = new ArrayList<>(entries.size());
+        for (Entry entry : entries) {
+            songs.add(entry.song);
+        }
+        List<Entry> mixed = new ArrayList<>(entries.size());
+        for (SongsModel song : LocalShuffle.mixOnce(songs)) {
+            int at = 0;
+            while (entries.get(at).song != song) {
+                at++;
+            }
+            mixed.add(entries.remove(at));
+        }
+        return mixed;
+    }
+
+    /**
+     * Takes the songs that {@code leaves} names out of {@link #list}, without the one that plays.
+     * Songs added by hand stay. The shuffled order stays the one it was.
+     */
+    public static void leaveOut(CurrentSongState state, Predicate<SongsModel> leaves) {
+        synchronized (SESSIONS) {
+            List<SongsModel> before = list(state);
+            int row = row(state);
+            boolean plays = !playsAdded(state);
+            List<SongsModel> next = new ArrayList<>(before.size());
+            int nextRow = row;
+            for (int i = 0; i < before.size(); i++) {
+                SongsModel song = before.get(i);
+                if ((plays && i == row) || !leaves.test(song)) {
+                    next.add(song);
+                } else if (i <= row) {
+                    nextRow--;
+                }
+            }
+            if (next.size() == before.size()) {
+                return;
+            }
+            setList(state, next, context(state), nextRow, null);
+            LocalShuffle.replacedList(before, list(state));
+        }
+        changed();
+    }
+
+    /**
+     * Puts the song {@code track}, which {@link #leaveOut} took, back into {@link #list}: to its place
+     * in {@code whole}, the list with it, or while shuffle is on among the songs still to come.
+     */
+    public static void bringBack(CurrentSongState state, List<SongsModel> whole, String track) {
+        synchronized (SESSIONS) {
+            List<SongsModel> before = list(state);
+            List<SongsModel> next = new ArrayList<>(before);
+            int row = row(state);
+            for (int from : missing(before, whole, track)) {
+                int place;
+                if (LocalShuffle.enabled()) {
+                    int end = next.size();
+                    while (end > row + 1 && state.isRecommended(next.get(end - 1).getId())) {
+                        end--;
+                    }
+                    place = row + 1 + (int) (Math.random() * (end - row));
+                } else {
+                    place = placeOf(next, whole, from);
+                }
+                next.add(place, whole.get(from));
+                if (place <= row) {
+                    row++;
+                }
+            }
+            if (next.size() == before.size()) {
+                return;
+            }
+            setList(state, next, context(state), row, null);
+            LocalShuffle.broughtBack(before, list(state), whole, track);
+        }
+        changed();
+    }
+
+    /** {@code songs} with the copies of {@code track} that only {@code whole} has, at their places in it. */
+    public static List<SongsModel> completed(List<SongsModel> songs, List<SongsModel> whole, String track) {
+        List<SongsModel> next = new ArrayList<>(songs);
+        for (int from : missing(songs, whole, track)) {
+            next.add(placeOf(next, whole, from), whole.get(from));
+        }
+        return next;
+    }
+
+    /** The rows of {@code whole} with copies of {@code track} that {@code songs} does not have. */
+    private static List<Integer> missing(List<SongsModel> songs, List<SongsModel> whole, String track) {
+        int copies = copies(whole, track) - copies(songs, track);
+        List<Integer> rows = new ArrayList<>();
+        for (int i = 0; i < whole.size() && rows.size() < copies; i++) {
+            SongsModel song = whole.get(i);
+            if (track.equals(song.getSpotifyTrackId()) && rowOf(songs, song) < 0) {
+                rows.add(i);
+            }
+        }
+        return rows;
+    }
+
+    private static int copies(List<SongsModel> songs, String track) {
+        int copies = 0;
+        for (SongsModel song : songs) {
+            if (track.equals(song.getSpotifyTrackId())) {
+                copies++;
+            }
+        }
+        return copies;
+    }
+
+    /** Where row {@code from} of {@code whole} belongs in {@code songs}: after the nearest song before it that is there. */
+    private static int placeOf(List<SongsModel> songs, List<SongsModel> whole, int from) {
+        for (int i = from - 1; i >= 0; i--) {
+            int id = whole.get(i).getId();
+            int copy = 0;
+            for (int j = 0; j < i; j++) {
+                if (whole.get(j).getId() == id) {
+                    copy++;
+                }
+            }
+            for (int j = 0; j < songs.size(); j++) {
+                if (songs.get(j).getId() == id && copy-- == 0) {
+                    return j + 1;
+                }
+            }
+        }
+        return 0;
+    }
+
+    /** The row that holds the object {@code song}, or -1. */
+    private static int rowOf(List<SongsModel> list, SongsModel song) {
+        for (int i = 0; i < list.size(); i++) {
+            if (list.get(i) == song) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** Whether the song that plays was added by hand. */
+    public static boolean playsAdded(CurrentSongState state) {
+        synchronized (SESSIONS) {
+            Session session = synced(state);
+            return session != null && session.current != null;
         }
     }
 

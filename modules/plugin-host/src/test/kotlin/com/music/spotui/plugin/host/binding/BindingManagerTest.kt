@@ -381,6 +381,22 @@ class BindingManagerTest {
         }
     }
 
+    @Test
+    fun anExtensionThatOnlyListensIsStartedForASong() = runBlocking {
+        val listens = TestPluginFixtures.exampleToneDiscovered(capabilities = PluginContract.Capability.CAP_PLAYBACK_OBSERVER)
+        val (manager, _) = shortIdleManager(listens, PlaybackObserverFanOut(), 60_000L)
+        val (other, _) = shortIdleManager(TestPluginFixtures.exampleToneDiscovered(), PlaybackObserverFanOut(), 60_000L)
+        try {
+            manager.startObservers(listOf(listens))
+            assertTrue(manager.isBound(listens.pluginId))
+            other.startObservers(listOf(TestPluginFixtures.exampleToneDiscovered()))
+            assertFalse("one that does not listen stays at rest", other.isBound(listens.pluginId))
+        } finally {
+            manager.close()
+            other.close()
+        }
+    }
+
     /** A manager whose idle window is [windowMs], with a bind counter on the returned connector. */
     private fun shortIdleManager(
         plugin: com.music.spotui.plugin.host.discovery.DiscoveredPlugin,

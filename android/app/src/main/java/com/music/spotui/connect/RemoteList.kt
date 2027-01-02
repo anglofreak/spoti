@@ -16,9 +16,12 @@ import com.metrolist.spotify.models.SpotifyTrack
 import com.music.spotui.connect.protocol.TrackUri
 import com.music.spotui.data.api.HomeCache
 import com.music.spotui.data.api.Response
+import com.music.spotui.data.api.albumPlace
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.di.SpotifyPlaybackContext
+import com.music.spotui.hide.ChoiceStore
+import com.music.spotui.hide.HiddenSongs
 import com.music.spotui.play.ListEnd
 import com.music.spotui.podcast.Podcasts
 import kotlinx.coroutines.async
@@ -29,7 +32,21 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
 /** The songs of a list another device plays from, and the playlist or collection they belong to. */
-internal data class RemoteList(val songs: List<SongsModel>, val context: SpotifyPlaybackContext?)
+internal data class RemoteList(
+    val songs: List<SongsModel>,
+    val context: SpotifyPlaybackContext?,
+    /** The list as the other device counts its rows, with the songs hidden in it. */
+    private val everyRow: List<SongsModel> = songs,
+) {
+    /** The row of [songs] for row [index] of the other device; the next one that plays when that song is hidden. */
+    fun rowOf(index: Int): Int {
+        if (everyRow === songs || index !in everyRow.indices) return index
+        // [songs] are the same entries in the same order, so the two are walked together.
+        var shown = 0
+        for (row in 0 until index) if (songs.getOrNull(shown) === everyRow[row]) shown++
+        return shown.coerceAtMost(songs.lastIndex)
+    }
+}
 
 /** The item id Connect knows this queue entry by ([TrackUri.itemId]); empty when it is neither a song of the catalog nor an episode. */
 internal val SongsModel.connectId: String
@@ -108,8 +125,16 @@ internal class CatalogListSource(context: Context) : RemoteListSource {
             delivered = true
             onList(list)
         }
+        // Songs hidden in the list are left out; the one that was picked plays all the same.
+        fun shown(songs: List<SongsModel>, list: SpotifyPlaybackContext?, address: String): RemoteList {
+            ChoiceStore.open(app)
+            val hidden = HiddenSongs.hiddenIn(address)
+            val picked = TrackUri.itemId(itemUri)
+            val plays = if (hidden.isEmpty()) songs else songs.filter { it.spotifyTrackId !in hidden || it.connectId == picked }
+            return if (plays.size == songs.size) RemoteList(songs, list) else RemoteList(plays, list, songs)
+        }
         suspend fun follow(source: Flow<Response<List<SongsModel>>>?, list: SpotifyPlaybackContext?) {
-            source?.collect { if (it is Response.Success) deliver(RemoteList(it.data, list)) }
+            source?.collect { if (it is Response.Success) deliver(shown(it.data, list, HiddenSongs.of(list))) }
         }
         runCatching {
             when (val address = RemoteListAddress.parse(contextUri)) {
@@ -118,7 +143,7 @@ internal class CatalogListSource(context: Context) : RemoteListSource {
                 RemoteListAddress.LikedSongs ->
                     follow(ListEnd.repository?.provideLikedSongs(), SpotifyPlaybackContext.likedSongs())
                 is RemoteListAddress.Album ->
-                    deliver(RemoteList(Spotify.album(address.id).getOrNull()?.tracks?.items.orEmpty().toSongs(), null))
+                    deliver(shown(Spotify.album(address.id).getOrNull()?.tracks?.items.orEmpty().toSongs(), null, HiddenSongs.album(address.id)))
                 is RemoteListAddress.Artist ->
                     deliver(RemoteList(Spotify.artistTopTracks(address.id).getOrNull()?.tracks.orEmpty().toSongs(), null))
                 is RemoteListAddress.Show -> deliver(RemoteList(episodesAround(address.id, itemUri), null))
@@ -178,5 +203,6 @@ internal fun List<SpotifyTrack>.toSongs(): List<SongsModel> = filter { TrackUri.
         explicit = track.explicit,
         durationMs = track.durationMs,
         spotifyPlayable = track.isPlayable,
+        albumPlace = track.albumPlace,
     )
 }

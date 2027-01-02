@@ -28,8 +28,8 @@ import kotlinx.coroutines.flow.asStateFlow
  * - [STANDARD]: everything Spotishit offers runs as designed.
  * - [SAVER]: work that costs energy without changing what plays is left out. Backgrounds hold
  *   still and the beat analysis behind them stops, Now Playing shows the cover instead of a
- *   Canvas video, decorations and particles are not drawn, songs on screen or from listening
- *   history are not cached ahead, the hidden "Count plays on Spotify" page does not run, sources
+ *   Canvas video, decorations hang still and particles are not drawn, songs on screen or from
+ *   listening history are not cached ahead, the hidden "Count plays on Spotify" page does not run, sources
  *   are asked one at a time, idle extensions are closed sooner, unchecked files are not decoded
  *   for the lossless check, and the screen is held at 60 Hz.
  * - [EXTREME]: everything in [SAVER], plus a pure black (AMOLED) theme, and only the next song

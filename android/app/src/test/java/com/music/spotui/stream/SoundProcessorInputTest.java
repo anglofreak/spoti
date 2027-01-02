@@ -15,6 +15,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 import android.app.Application;
+import android.content.Context;
 import androidx.media3.common.C;
 import androidx.media3.common.audio.AudioProcessor.AudioFormat;
 import java.nio.ByteBuffer;
@@ -75,6 +76,31 @@ public class SoundProcessorInputTest {
         playsOnAfter(Float.NaN);
         playsOnAfter(Float.POSITIVE_INFINITY);
         playsOnAfter(Float.NEGATIVE_INFINITY);
+    }
+
+    /** The lowest step of "Volume for this song", with everything that could make it louder. */
+    @Test
+    public void aMutedSongIsSilentAndTheNextOneIsNot() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        SoundFx.init(context);
+        Tune.setGain(context, "muted", Tune.MUTED);
+        try {
+            SoundProcessor processor = new SoundProcessor();
+            processor.configure(new AudioFormat(RATE, 2, C.ENCODING_PCM_FLOAT));
+            processor.flush();
+            float[] bands = {12, 12, 12, 12, 12, 12, 12, 12, 12, 12};
+            processor.config(new SoundConfig(true, bands, 6, 18, false, 0, 0, -14));
+            processor.fx(new SoundEffect(SoundScenes.VALUES[0]));
+            processor.tag(new SongTag("muted", null));
+            processor.queueInput(tone(0));
+            assertEquals(0, loudest(processor.getOutput()), 0);
+            processor.flush();
+            processor.tag(new SongTag("other", null));
+            processor.queueInput(tone(0));
+            assertTrue(loudest(processor.getOutput()) > 0.05f);
+        } finally {
+            Tune.prefs(context).edit().clear().commit();
+        }
     }
 
     @Test

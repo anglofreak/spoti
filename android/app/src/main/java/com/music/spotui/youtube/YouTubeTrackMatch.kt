@@ -100,17 +100,26 @@ object YouTubeTrackMatch {
     private const val MAX_KEPT = 600
 
     /** Counts changes of the matching rules. Answers kept under other rules are looked up again. */
-    private const val RULES = 4
+    private const val RULES = 5
+
+    /** The rules before 5 judged alike, except that they did not note the explicit state (see [knownEntry]). */
+    private const val RULES_WITHOUT_EXPLICIT = 4
     private const val KEY_RULES = "rules"
     private const val FOUND_TTL_MS = 30L * 24 * 3600 * 1000
     private const val MISS_TTL_MS = 3L * 24 * 3600 * 1000
 
-    /** The catalog track being looked for. */
-    data class Target(val trackId: String, val title: String, val artist: String, val durationMs: Long)
+    /** The catalog track being looked for. [explicit] is null when the caller does not know it. */
+    data class Target(
+        val trackId: String,
+        val title: String,
+        val artist: String,
+        val durationMs: Long,
+        val explicit: Boolean? = null,
+    )
 
     enum class Kind { SONG, OFFICIAL_VIDEO, OTHER_VIDEO }
 
-    /** One YouTube upload: its video ID, title, artist names, length and kind. */
+    /** One YouTube upload: its video ID, title, artist names, length, kind and explicit state. */
     data class Candidate(
         val videoId: String,
         val title: String,
@@ -120,9 +129,28 @@ object YouTubeTrackMatch {
         /** The channels of [artists] that YouTube Music names, the lead artist's first. */
         val artistIds: List<String> = emptyList(),
         val views: Long? = null,
+        /** Known explicit state from YouTube Music's badge; null when unknown (such as video uploads). */
+        val explicit: Boolean? = null,
     )
 
-    private class Stored(val candidate: Candidate?, val at: Long)
+    /** Outcome of looking up a recording for playback or download. */
+    sealed class RecordingResult {
+        data class Found(val candidate: Candidate) : RecordingResult()
+        object ExplicitMismatch : RecordingResult()
+        object NotFound : RecordingResult()
+        object NetworkFailed : RecordingResult()
+    }
+
+    private class Stored(
+        val candidate: Candidate?,
+        val at: Long,
+        /** The best upload that differs from the track in the explicit state alone, when there is no [candidate]. */
+        val explicitFallback: Candidate? = null,
+    ) {
+        /** The upload to use for [target]: any version while its explicit state is not known. */
+        fun uploadFor(target: Target): Candidate? = candidate
+            ?: explicitFallback?.takeIf { target.explicit == null || effectiveExplicit(target, it) == target.explicit }
+    }
 
     /** What a lookup is for, with the start of the key its answer is kept under. */
     private enum class Wanted(val key: String) { SONG("song:"), VIDEO("video:"), VIDEO_OF_SAME_LENGTH("copy:") }
@@ -134,18 +162,18 @@ object YouTubeTrackMatch {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** Lookups under way by key, so callers that want the same upload share one. Guarded by itself. */
-    private val running = HashMap<String, Deferred<Candidate?>>()
+    private val running = HashMap<String, Deferred<Stored?>>()
 
     /** What is known about [target]'s music video without asking: null when not looked up yet. */
-    fun knownVideo(target: Target): Result<Candidate?>? = known(Wanted.VIDEO.key + target.trackId)
+    fun knownVideo(target: Target): Result<Candidate?>? = known(target, Wanted.VIDEO)
 
     /** What is known about [target]'s song upload without asking: null when not looked up yet. */
-    fun knownSong(target: Target): Result<Candidate?>? = known(Wanted.SONG.key + target.trackId)
+    fun knownSong(target: Target): Result<Candidate?>? = known(target, Wanted.SONG)
 
     /** What is known about [target]'s [recording] without asking: null when a lookup is still needed. */
     fun knownRecording(target: Target): Result<Candidate?>? {
         val song = knownSong(target) ?: return null
-        return if (song.getOrNull() != null) song else known(Wanted.VIDEO_OF_SAME_LENGTH.key + target.trackId)
+        return if (song.getOrNull() != null) song else known(target, Wanted.VIDEO_OF_SAME_LENGTH)
     }
 
     /** The song upload of [target], or null when YouTube Music has none that matches. */
@@ -165,28 +193,65 @@ object YouTubeTrackMatch {
     suspend fun recording(context: Context, target: Target): Candidate? =
         song(context, target) ?: videoOfSameLength(context, target)
 
-    private fun known(key: String): Result<Candidate?>? {
+    /**
+     * Looks up a recording of [target] while distinguishing a clean/explicit mismatch from a
+     * missing track or failed search. When [allowExplicitMismatch] is true, a previously declined
+     * fallback candidate is returned without making another search request.
+     */
+    suspend fun recordingResult(
+        context: Context,
+        target: Target,
+        allowExplicitMismatch: Boolean = false,
+    ): RecordingResult {
+        val songEntry = findEntry(context, target, Wanted.SONG)
+        songEntry?.uploadFor(target)?.let { return RecordingResult.Found(it) }
+        val videoEntry = findEntry(context, target, Wanted.VIDEO_OF_SAME_LENGTH)
+        videoEntry?.uploadFor(target)?.let { return RecordingResult.Found(it) }
+        val fallback = songEntry?.explicitFallback ?: videoEntry?.explicitFallback
+        if (fallback != null) {
+            return if (allowExplicitMismatch) RecordingResult.Found(fallback) else RecordingResult.ExplicitMismatch
+        }
+        return if (songEntry == null && videoEntry == null) RecordingResult.NetworkFailed else RecordingResult.NotFound
+    }
+
+    private fun known(target: Target, wanted: Wanted): Result<Candidate?>? =
+        knownEntry(wanted.key + target.trackId, target)?.let { Result.success(it.uploadFor(target)) }
+
+    /**
+     * The kept answer for [target]. An upload whose explicit state is known to differ is looked up
+     * again, and for an explicit track so is a song upload that was kept without its state.
+     */
+    private fun knownEntry(key: String, target: Target): Stored? {
         val kept = stored[key] ?: return null
-        if (!isFresh(kept.candidate != null, kept.at, System.currentTimeMillis())) return null
-        return Result.success(kept.candidate)
+        if (!isFresh(kept.candidate != null || kept.explicitFallback != null, kept.at, System.currentTimeMillis())) return null
+        if (target.explicit != null && kept.candidate != null) {
+            val have = effectiveExplicit(target, kept.candidate)
+            if (have != null && have != target.explicit) return null
+            if (have == null && target.explicit && kept.candidate.kind == Kind.SONG) return null
+        }
+        return kept
     }
 
     /** Whether an answer kept at [at] still counts at [now]. One from the future was kept under a wrong date. */
     internal fun isFresh(found: Boolean, at: Long, now: Long): Boolean =
         now - at in 0..(if (found) FOUND_TTL_MS else MISS_TTL_MS)
 
-    private suspend fun find(context: Context, target: Target, wanted: Wanted): Candidate? {
+    private suspend fun find(context: Context, target: Target, wanted: Wanted): Candidate? =
+        findEntry(context, target, wanted)?.uploadFor(target)
+
+    private suspend fun findEntry(context: Context, target: Target, wanted: Wanted): Stored? {
         if (target.trackId.isBlank() || target.title.isBlank()) return null
         ensureLoaded(context)
         val key = wanted.key + target.trackId
         val lookup = synchronized(running) {
-            known(key)?.let { return it.getOrNull() }
-            running.getOrPut(key) {
+            knownEntry(key, target)?.let { return it }
+            val flight = "$key:${target.explicit}"
+            running.getOrPut(flight) {
                 scope.async {
                     try {
                         if (wanted == Wanted.VIDEO) lookUpVideo(context, target, key) else lookUp(target, wanted, key)
                     } finally {
-                        synchronized(running) { running.remove(key) }
+                        synchronized(running) { running.remove(flight) }
                     }
                 }
             }
@@ -195,14 +260,20 @@ object YouTubeTrackMatch {
     }
 
     /** Looks up the song upload of [target], or a video of its length. */
-    private suspend fun lookUp(target: Target, wanted: Wanted, key: String): Candidate? {
+    private suspend fun lookUp(target: Target, wanted: Wanted, key: String): Stored? {
         val video = wanted != Wanted.SONG
         val found = search(target, searchText(target), video) ?: return null
-        val best = found.mapNotNull { candidate -> score(target, candidate, video)?.let { candidate to it } }
+        val best = found.mapNotNull { candidate -> score(target, candidate, video, allowExplicitMismatch = false)?.let { candidate to it } }
             .maxByOrNull { it.second }
             ?.first
-        keep(target, wanted, key, best, found.size)
-        return best
+        val fallback = if (best == null && target.explicit != null) {
+            found.mapNotNull { candidate -> score(target, candidate, video, allowExplicitMismatch = true)?.let { candidate to it } }
+                .maxByOrNull { it.second }
+                ?.first
+        } else {
+            null
+        }
+        return keep(target, wanted, key, best, found.size, fallback)
     }
 
     /**
@@ -210,7 +281,7 @@ object YouTubeTrackMatch {
      * uploads, and naming the official video in the search brings the artist's own, so both are
      * asked, together with the song upload.
      */
-    private suspend fun lookUpVideo(context: Context, target: Target, key: String): Candidate? = coroutineScope {
+    private suspend fun lookUpVideo(context: Context, target: Target, key: String): Stored? = coroutineScope {
         val query = searchText(target)
         val song = async { song(context, target) }
         val searches = listOf(query, "$query official music video").map { async { search(target, it, video = true) } }.awaitAll()
@@ -219,8 +290,9 @@ object YouTubeTrackMatch {
         // An answer that lacks a search or the song upload is used, but looked up again next time.
         if (searches.all { it != null } && knownSong(target) != null) {
             keep(target, Wanted.VIDEO, key, best, searches.sumOf { it?.size ?: 0 })
+        } else {
+            Stored(best, System.currentTimeMillis())
         }
-        best
     }
 
     /** The uploads YouTube Music lists for [query], or null when the request failed. */
@@ -239,10 +311,19 @@ object YouTubeTrackMatch {
         }
     }
 
-    private suspend fun keep(target: Target, wanted: Wanted, key: String, best: Candidate?, of: Int) {
+    private suspend fun keep(
+        target: Target,
+        wanted: Wanted,
+        key: String,
+        best: Candidate?,
+        of: Int,
+        explicitFallback: Candidate? = null,
+    ): Stored {
         Log.i(TAG, "${wanted.name} match for ${target.trackId}: ${best?.videoId ?: "none"} of $of")
-        stored[key] = Stored(best, System.currentTimeMillis())
+        val entry = Stored(best, System.currentTimeMillis(), explicitFallback)
+        stored[key] = entry
         save()
+        return entry
     }
 
     /** The search text for [target]: its title without featured artists, and its lead artist. */
@@ -259,27 +340,45 @@ object YouTubeTrackMatch {
         artist.split(ARTIST_SEPARATOR).map { it.trim() }.filter { it.isNotEmpty() }
 
     /** A search result as a candidate; a result without a type takes the kind that was searched for. */
-    private fun SongItem.toCandidate(video: Boolean): Candidate = Candidate(
-        videoId = id,
-        title = title,
-        artists = artists.map { it.name },
-        artistIds = artists.mapNotNull { it.id },
-        views = views,
-        durationMs = (duration ?: 0) * 1000L,
-        kind = when (musicVideoType) {
+    private fun SongItem.toCandidate(video: Boolean): Candidate {
+        val resolvedKind = when (musicVideoType) {
             MUSIC_VIDEO_TYPE_ATV -> Kind.SONG
             MUSIC_VIDEO_TYPE_OMV -> Kind.OFFICIAL_VIDEO
             null -> if (video) Kind.OTHER_VIDEO else Kind.SONG
             else -> Kind.OTHER_VIDEO
-        },
-    )
+        }
+        return Candidate(
+            videoId = id,
+            title = title,
+            artists = artists.map { it.name },
+            artistIds = artists.mapNotNull { it.id },
+            views = views,
+            durationMs = (duration ?: 0) * 1000L,
+            kind = resolvedKind,
+            // YouTube Music sets MUSIC_EXPLICIT_BADGE on song uploads; video uploads rarely carry it.
+            explicit = if (resolvedKind == Kind.SONG) explicit else if (explicit) true else null,
+        )
+    }
+
+    /** Explicit state known for [candidate], considering clean title suffixes when [target] lacks them. */
+    internal fun effectiveExplicit(target: Target, candidate: Candidate): Boolean? = when {
+        VersionWords.isCleanVersion(candidate.title, target.title) -> false
+        else -> candidate.explicit
+    }
 
     /**
-     * How well [candidate] matches [target] as the same recording, from 0 to about 1.2, or null
-     * when it is not the track at all: its song upload or, with [video], a video of the track's
-     * length by anybody. Pure, for unit tests.
+     * How well [candidate] matches [target] as the same recording, or null when it is not the
+     * track at all: its song upload or, with [video], a video of the track's length by anybody.
+     * A candidate whose known explicit state differs from [target]'s is refused unless
+     * [allowExplicitMismatch] is set; a known explicit match always ranks above an unknown one.
+     * Pure, for unit tests.
      */
-    internal fun score(target: Target, candidate: Candidate, video: Boolean): Double? {
+    internal fun score(
+        target: Target,
+        candidate: Candidate,
+        video: Boolean,
+        allowExplicitMismatch: Boolean = false,
+    ): Double? {
         if (video == (candidate.kind == Kind.SONG)) return null
         // The length comes first, because it settles most candidates and costs the least.
         val lengthScore = when {
@@ -303,8 +402,18 @@ object YouTubeTrackMatch {
         val lyricPenalty = if (video && LYRIC_WORDS.any { it in said }) 0.15 else 0.0
         // Between equal uploads, prefer the one that names the track's language, or none when the track names none.
         val languagePenalty = if (VersionWords.languages(target.title) != VersionWords.languages(candidate.title)) 0.01 else 0.0
-        val total = titleScore * 0.6 + lengthScore * 0.25 + artistScore * 0.15 + kindBonus - lyricPenalty - languagePenalty
-        return total.takeIf { it >= MIN_SCORE }
+        val base = titleScore * 0.6 + lengthScore * 0.25 + artistScore * 0.15 + kindBonus - lyricPenalty - languagePenalty
+        if (base < MIN_SCORE) return null
+
+        val wantExplicit = target.explicit
+        val haveExplicit = effectiveExplicit(target, candidate)
+        val explicitAdjustment = when {
+            wantExplicit == null || haveExplicit == null -> 0.0
+            wantExplicit == haveExplicit -> 1.0
+            allowExplicitMismatch -> -1.0
+            else -> return null
+        }
+        return base + explicitAdjustment
     }
 
     /** The music video of [target] among [found], or null when none of them is it. Pure, for unit tests. */
@@ -518,19 +627,10 @@ object YouTubeTrackMatch {
             if (!target.isFile) return@withContext
             runCatching {
                 val root = JSONObject(target.readText())
-                if (root.optInt(KEY_RULES) != RULES) return@runCatching
+                if (root.optInt(KEY_RULES) !in RULES_WITHOUT_EXPLICIT..RULES) return@runCatching
                 for (key in root.keys()) {
                     val entry = root.optJSONObject(key) ?: continue
-                    val id = entry.optString("id")
-                    val candidate = if (id.isBlank()) null else Candidate(
-                        videoId = id,
-                        title = entry.optString("title"),
-                        artists = entry.optString("artists").split('\n').filter { it.isNotBlank() },
-                        artistIds = entry.optString("channels").split('\n').filter { it.isNotBlank() },
-                        durationMs = entry.optLong("duration"),
-                        kind = runCatching { Kind.valueOf(entry.optString("kind")) }.getOrDefault(Kind.OTHER_VIDEO),
-                    )
-                    stored[key] = Stored(candidate, entry.optLong("at"))
+                    stored[key] = Stored(candidateOf(entry), entry.optLong("at"), entry.optJSONObject("fallback")?.let(::candidateOf))
                 }
             }.onFailure {
                 Log.w(TAG, "Discarding unreadable YouTube match file", it)
@@ -539,20 +639,37 @@ object YouTubeTrackMatch {
         }
     }
 
+    private fun candidateOf(entry: JSONObject): Candidate? {
+        val id = entry.optString("id")
+        return if (id.isBlank()) null else Candidate(
+            videoId = id,
+            title = entry.optString("title"),
+            artists = entry.optString("artists").split('\n').filter { it.isNotBlank() },
+            artistIds = entry.optString("channels").split('\n').filter { it.isNotBlank() },
+            durationMs = entry.optLong("duration"),
+            kind = runCatching { Kind.valueOf(entry.optString("kind")) }.getOrDefault(Kind.OTHER_VIDEO),
+            explicit = if (entry.has("explicit") && !entry.isNull("explicit")) entry.optBoolean("explicit") else null,
+        )
+    }
+
+    private fun entryOf(c: Candidate?) = JSONObject().apply {
+        put("id", c?.videoId.orEmpty())
+        put("title", c?.title.orEmpty())
+        put("artists", c?.artists?.joinToString("\n").orEmpty())
+        put("channels", c?.artistIds?.joinToString("\n").orEmpty())
+        put("duration", c?.durationMs ?: 0L)
+        put("kind", c?.kind?.name.orEmpty())
+        if (c?.explicit != null) put("explicit", c.explicit)
+    }
+
     private suspend fun save() = lock.withLock {
         val target = file ?: return@withLock
         withContext(Dispatchers.IO) {
             runCatching {
                 val root = JSONObject().put(KEY_RULES, RULES)
                 stored.entries.sortedByDescending { it.value.at }.take(MAX_KEPT).forEach { (key, kept) ->
-                    val c = kept.candidate
-                    root.put(key, JSONObject().apply {
-                        put("id", c?.videoId.orEmpty())
-                        put("title", c?.title.orEmpty())
-                        put("artists", c?.artists?.joinToString("\n").orEmpty())
-                        put("channels", c?.artistIds?.joinToString("\n").orEmpty())
-                        put("duration", c?.durationMs ?: 0L)
-                        put("kind", c?.kind?.name.orEmpty())
+                    root.put(key, entryOf(kept.candidate).apply {
+                        kept.explicitFallback?.let { put("fallback", entryOf(it)) }
                         put("at", kept.at)
                     })
                 }

@@ -87,6 +87,19 @@ object PodcastProgress {
         )
     }
 
+    /**
+     * The ids of the episodes that were begun and not finished, the one heard last first. Those known only
+     * from the account, which does not say when they were heard, come after the others.
+     */
+    fun begun(context: Context): List<String> = prefs(context).all.keys
+        .filter { EPISODE_ID.matches(it) }
+        .mapNotNull { id -> entry(context, id)?.takeIf { !it.played && it.positionMs > 0L }?.let { id to it.updatedAt } }
+        .sortedByDescending { it.second }
+        .map { it.first }
+
+    /** An episode of the catalog; a chapter of a free audiobook is kept under its address. */
+    private val EPISODE_ID = Regex("[A-Za-z0-9]{22}")
+
     private fun write(context: Context, episodeId: String, entry: Entry) {
         prefs(context).edit()
             .putString(
@@ -134,6 +147,20 @@ object PodcastProgress {
         val previous = entry(context, episodeId)
         val length = if (durationMs > 0L) durationMs else previous?.durationMs ?: 0L
         write(context, episodeId, Entry(if (played) length else 0L, length, played, System.currentTimeMillis()))
+    }
+
+    /** Marks the episodes of [lengths], which gives the length of each by its id, as played, in one change. */
+    fun setPlayed(context: Context, lengths: Map<String, Long>) {
+        val now = System.currentTimeMillis()
+        val edit = prefs(context).edit()
+        for ((id, listed) in lengths) {
+            val previous = entry(context, id)
+            if (previous?.played == true) continue
+            val length = if (listed > 0L) listed else previous?.durationMs ?: 0L
+            edit.putString(id, "$length,$length,1,$now,$length")
+        }
+        edit.apply()
+        _revision.value = _revision.value + 1
     }
 
     /**
@@ -199,7 +226,10 @@ object PodcastProgress {
 
     private val listener = object : PlaybackObserver.Listener {
         override fun onSample(song: SongsModel, positionMs: Long, durationMs: Long) = saveNow()
-        override fun onStopped() = saveNow()
+        override fun onStopped() {
+            saveNow()
+            appContext?.let(SavedEpisodes::tidyLater)
+        }
     }
 
     /** Saves the place in the episode that is loaded, if one is and its place changed. Main thread. */

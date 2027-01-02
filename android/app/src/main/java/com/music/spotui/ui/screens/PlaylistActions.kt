@@ -20,6 +20,8 @@ import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.di.PlaybackTransitionGuard
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.downloads.KeptDownloads
+import com.music.spotui.hide.HiddenSongs
+import com.music.spotui.hide.HideActions
 import com.music.spotui.playlistedit.PlaylistEdit
 import com.music.spotui.playlistedit.PlaylistVisibility
 import com.music.spotui.preview.PlaylistPreviews
@@ -49,6 +51,9 @@ internal class PlaylistActions(
     private var savedIds: Set<Int>? = null
     private var skipUnavailable = false
 
+    /** The address of the playlist in which songs can be hidden, or "". */
+    private val hideIn: String get() = HiddenSongs.playlist(playlist.id)
+
     fun shows(playlist: ShownPlaylist, rights: PlaylistRights, savedIds: Set<Int>?, skipUnavailable: Boolean) {
         this.playlist = playlist
         this.rights = rights
@@ -72,12 +77,14 @@ internal class PlaylistActions(
             model.setPlaying(false)
         } else if (current) {
             model.setPlaying(true)
-        } else if (songs.isNotEmpty()) {
+        } else if (songs.isNotEmpty() && HiddenSongs.anyPlays(hideIn, songs)) {
             model.updateQueue(songs)
+            val hidden = HiddenSongs.hiddenIn(hideIn) + model.leftOut
             // Playback starts at the first row that can play, or at a random playable row while
             // shuffle is on. With no playable row, the first row is used and the failure path passes
             // over the rest of the list.
-            val start = PlaybackTransitionGuard.startIndex(songs, skipUnavailable).coerceAtLeast(0)
+            val start = PlaybackTransitionGuard.startIndex(songs, skipUnavailable, hidden = hidden).takeIf { it >= 0 }
+                ?: songs.indexOfFirst { it.spotifyTrackId !in hidden }
             val first = songs[start]
             model.updateSongState(first.coverUri, first.title, first.singer, true, first.id, start, playlist.title)
             SongPlayer.playChosen(first.url, context)
@@ -88,23 +95,38 @@ internal class PlaylistActions(
     /** Plays row [index] of the rows [shown], or the next one that can play. */
     fun playRow(shown: List<SongsModel>, index: Int) {
         // Tracks with an address can still be played by a search provider.
-        val target = PlaybackTransitionGuard.tapIndex(shown, index, skipUnavailable) ?: return
+        val target = PlaybackTransitionGuard.tapIndex(shown, index, skipUnavailable, HiddenSongs.hiddenIn(hideIn)) ?: return
         val picked = shown[target]
-        model.updateQueue(shown)
-        model.updateSongState(picked.coverUri, picked.title, picked.singer, true, picked.id, target, playlist.details.name)
-        SongPlayer.playChosen(picked.url, context)
-        NativePrefetch.row(picked)
+        com.music.spotui.ui.components.SongTapAsk.handle(picked) {
+            model.updateQueue(shown)
+            model.updateSongState(picked.coverUri, picked.title, picked.singer, true, picked.id, target, playlist.details.name)
+            SongPlayer.playPicked(picked.url, context)
+            NativePrefetch.row(picked)
+        }
     }
 
     /** Plays [picked], one of the songs recommended under the playlist, and then the others of [list]. */
     fun playRecommended(picked: SongsModel, list: List<SongsModel>) {
-        model.playRecommended(picked, list)
-        SongPlayer.playChosen(picked.url, context)
+        com.music.spotui.ui.components.SongTapAsk.handle(picked) {
+            model.playRecommended(picked, list)
+            SongPlayer.playPicked(picked.url, context)
+        }
     }
 
     fun queue(song: SongsModel) = player.addToQueue(song)
 
-    fun queueAll(songs: List<SongsModel>) = player.addAllToQueue(songs)
+    /** Adds the songs the listener checked, hidden ones too. */
+    fun queueChosen(songs: List<SongsModel>) = player.addAllToQueue(songs)
+
+    /** Adds the whole playlist without the songs hidden in it. */
+    fun queueAll(songs: List<SongsModel>) {
+        if (HiddenSongs.anyPlays(hideIn, songs)) player.addAllToQueue(HiddenSongs.without(hideIn, songs))
+    }
+
+    /** Shows [song] in the playlist again. */
+    fun showAgain(song: SongsModel) = HideActions.show(context, hideIn, song)
+
+    fun excludeFromTaste(excluded: Boolean) = HideActions.exclude(context, hideIn, excluded)
 
     fun download() = DownloadPanel.show(
         context, playlist.songs, savedIds,
@@ -112,13 +134,13 @@ internal class PlaylistActions(
     )
 
     fun share() {
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, "https://open.spotify.com/playlist/${playlist.id}")
-            putExtra(Intent.EXTRA_SUBJECT, playlist.title)
-        }
-        runCatching { context.startActivity(Intent.createChooser(send, Lang.t("Share"))) }
-            .onFailure { AppNotice.error(Lang.t("No app can share this link")) }
+        com.music.spotui.share.ShareSheet.openItem(
+            kind = com.music.spotui.share.ShareTarget.KIND_PLAYLIST,
+            title = playlist.title,
+            subtitle = playlist.details.artists,
+            coverUrl = playlist.details.coverUri,
+            link = "https://open.spotify.com/playlist/${playlist.id}",
+        )
     }
 
     /** Opens the previews of the songs; the playlist's own feed of them is only for its own order, [ordered]. */

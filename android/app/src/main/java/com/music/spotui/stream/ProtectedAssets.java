@@ -80,6 +80,18 @@ final class ProtectedAssets {
                     str4 = str2;
                     j2 = j;
                 } else {
+                    String replacement = replacement(jSONObjectOptJSONObject4, str5);
+                    if (replacement != null) {
+                        // The files belong to the replacement, so its own id is the one to check.
+                        String replacementGid = Drmare.gid(replacement);
+                        validateIdentity(jSONObjectOptJSONObject4, replacement, replacementGid, j);
+                        if (!ProtectedPolicy.duration(jSONObjectOptJSONObject4.optLong("duration"), j)) {
+                            throw new IllegalStateException("manifest duration mismatch");
+                        }
+                        collect(jSONObjectOptJSONObject3.optJSONObject("manifest"), replacement, replacementGid, j, arrayList, 0);
+                        i = i2;
+                        continue;
+                    }
                     boolean zEquals = str5.equals(jSONObjectOptJSONObject4.optString("uri"));
                     if (str5.equals(next) && !zEquals) {
                         throw new IllegalStateException("manifest track identity mismatch");
@@ -120,6 +132,19 @@ final class ProtectedAssets {
             }
         }));
         return arrayList;
+    }
+
+    /**
+     * The id of the track that Spotify plays in place of [requested], when [metadata] describes one:
+     * the same recording of another release, for a track that is not available in the listener's
+     * country. Its metadata names the requested track as the one it is linked from. Null otherwise.
+     */
+    private static String replacement(JSONObject metadata, String requested) {
+        String uri = metadata.optString("uri");
+        if (requested.equals(uri) || !requested.equals(metadata.optString("linked_from_uri"))) {
+            return null;
+        }
+        return uri.matches("spotify:track:[0-9A-Za-z]{22}") ? uri.substring("spotify:track:".length()) : null;
     }
 
     private static void validateIdentity(JSONObject jSONObject, String str, String str2, long j) {

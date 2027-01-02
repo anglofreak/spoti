@@ -12,6 +12,7 @@ package com.music.spotui.orpheon
 
 import com.music.spotui.plugin.api.PluginContract
 import com.music.spotui.plugin.api.v1.TrackDescriptor
+import com.music.spotui.plugin.host.match.RecordingIdentity
 
 /**
  * Shapes a Spotishit track as the object an Orpheon hook receives.
@@ -31,6 +32,7 @@ object OrpheonTracks {
         "artists" to track.artists,
         "album" to (track.album ?: ""),
         "durationMs" to track.durationMs,
+        "explicit" to RecordingIdentity.statedExplicit(track),
         "isrc" to track.isrc,
         "cover" to null,
         "quality" to quality,

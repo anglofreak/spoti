@@ -62,8 +62,8 @@ object LibraryPins {
 
     /** True when [item] has a usable pin key. */
     fun canPin(item: LibraryUiItem): Boolean = when (item) {
-        is LibraryUiItem.Artist, is LibraryUiItem.Folder -> true
-        is LibraryUiItem.Missing -> false
+        is LibraryUiItem.Artist, is LibraryUiItem.Folder, is LibraryUiItem.Show, is LibraryUiItem.NewEpisodes -> true
+        is LibraryUiItem.Missing, is LibraryUiItem.AddPodcasts -> false
         is LibraryUiItem.Entry -> item.value.spotifyId.isNotBlank()
     }
 

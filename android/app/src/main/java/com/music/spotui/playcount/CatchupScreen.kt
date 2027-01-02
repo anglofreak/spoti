@@ -11,6 +11,8 @@
 
 package com.music.spotui.playcount
 
+import android.content.Context
+import android.text.format.DateFormat
 import android.text.format.DateUtils
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -71,6 +73,7 @@ import androidx.compose.ui.unit.sp
 import com.music.spotui.BuildConfig
 import com.music.spotui.stream.AppAlert
 import com.music.spotui.stream.Lang
+import com.music.spotui.ui.SpotifyAgain
 import com.music.spotui.ui.bedtime.bedtimeOption
 import com.music.spotui.ui.components.CatchupPink
 import com.music.spotui.ui.components.CatchupViolet
@@ -89,6 +92,7 @@ import com.music.spotui.ui.components.SettingsRow
 import com.music.spotui.ui.components.SettingsSwitchRow
 import com.music.spotui.ui.navigation.bottomChromeInset
 import com.music.spotui.ui.window.pagePadding
+import java.util.Date
 import java.util.Locale
 
 /**
@@ -147,7 +151,10 @@ fun CatchupScreen(onBack: () -> Unit, onBedtime: () -> Unit) {
                 }
             }
 
-            item(key = "status", contentType = "status") { StatusGroup(state, countingOn) }
+            item(key = "status", contentType = "status") {
+                StatusGroup(state, countingOn)
+                SettingsFooter(HOW_IT_WORKS)
+            }
 
             if (state.otherAccount > 0) {
                 item(key = "other", contentType = "other") {
@@ -180,6 +187,7 @@ fun CatchupScreen(onBack: () -> Unit, onBedtime: () -> Unit) {
                         cover = entry.cover,
                         title = entry.title.ifBlank { "Song" },
                         detail = listOf(Lang.name(entry.artist), duration(entry.listenedMs)).filter { it.isNotBlank() }.joinToString(" · "),
+                        note = listOf(Lang.t(entry.reason), ago(entry.startedAt)).filter { it.isNotBlank() }.joinToString(" · "),
                     ) {
                         if (sending) {
                             LineIcon("upload", SettingsLook.Accent, 20.dp, Modifier.padding(end = 8.dp))
@@ -222,12 +230,7 @@ fun CatchupScreen(onBack: () -> Unit, onBedtime: () -> Unit) {
                 ) { done ->
                     val detail = when (done.outcome) {
                         SpotifyCatchup.UNAVAILABLE -> "Couldn't be played"
-                        else -> if (System.currentTimeMillis() - done.doneAt < 60_000L) "Just now" else DateUtils.getRelativeTimeSpanString(
-                            done.doneAt,
-                            System.currentTimeMillis(),
-                            DateUtils.MINUTE_IN_MILLIS,
-                            DateUtils.FORMAT_ABBREV_RELATIVE,
-                        ).toString()
+                        else -> ago(done.doneAt)
                     }
                     PlayRow(
                         cover = done.cover,
@@ -238,6 +241,22 @@ fun CatchupScreen(onBack: () -> Unit, onBedtime: () -> Unit) {
                             SpotifyCatchup.UNAVAILABLE -> LineIcon("close", SettingsLook.Danger, 18.dp, Modifier.padding(end = 9.dp))
                             SpotifyCatchup.PARTIAL -> LineIcon("check", SettingsLook.Muted, 18.dp, Modifier.padding(end = 9.dp))
                             else -> LineIcon("check", SettingsLook.Accent, 18.dp, Modifier.padding(end = 9.dp))
+                        }
+                    }
+                }
+            }
+
+            if (state.events.isNotEmpty()) item(key = "events", contentType = "events") {
+                SettingsHeader("What happened")
+                SettingsGroup {
+                    state.events.take(SHOWN_EVENTS).forEachIndexed { index, event ->
+                        if (index > 0) SettingsDivider(start = 16.dp)
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                                Text(event.what, color = SettingsLook.Text, fontSize = 14.sp)
+                                if (event.song.isNotBlank()) Text(Lang.name(event.song), color = SettingsLook.Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Text(timeOf(context, event.at), color = SettingsLook.Muted, fontSize = 13.sp)
                         }
                     }
                 }
@@ -286,34 +305,19 @@ fun CatchupScreen(onBack: () -> Unit, onBedtime: () -> Unit) {
     }
 }
 
-/** The lead group: what Catchup holds or sends now, in one row, and its main actions. */
+/**
+ * The lead group: what Catchup holds or sends now, why it waits and what ends the wait, the steps
+ * while it sends, and the one button that helps.
+ */
 @Composable
 private fun StatusGroup(state: SpotifyCatchup.Snapshot, countingOn: Boolean) {
     val context = LocalContext.current
     val running = state.running
-    val headline = when {
-        running != null -> if (running.title.isBlank()) "Song" else Lang.name(running.title)
-        !state.enabled -> "Catchup is off"
-        state.pending.isNotEmpty() -> Lang.view(SpotifyCatchup.plays(state.pending.size) + " to send")
-        state.sentCount > 0 -> "All caught up"
-        else -> "Nothing to send"
-    }
-    val status = when {
-        !countingOn -> "Count plays on Spotify is off"
-        else -> state.status
-    }
-    val detail = when {
-        running != null -> Lang.format("Sending {} of {} · {} / {}", running.number, running.total, clock(running.heardMs), clock(running.targetMs))
-        !state.enabled -> "Plays you miss offline are not kept"
-        state.pending.isNotEmpty() -> listOf(duration(state.pendingMs), status).filter { it.isNotEmpty() }.joinToString(" · ")
-        state.savingNow -> "Keeping this song for later"
-        state.sentCount > 0 -> Lang.view(SpotifyCatchup.plays(state.sentCount) + " · " + duration(state.sentMs) + " sent")
-        else -> "Plays Spotify misses show up here"
-    }
-
+    val action = CatchupWords.action(state, countingOn)
+    val stuck = action == CatchupWords.Action.LOG_IN || action == CatchupWords.Action.COUNT
     // With nothing to send or being sent, the group leads with a centred emblem; otherwise one
     // row shows the song or the backlog next to a small emblem.
-    val idle = running == null && state.pending.isEmpty() && !state.savingNow
+    val idle = running == null && state.pending.isEmpty() && !state.savingNow && !stuck
     SettingsGroup {
         if (idle) {
             Column(
@@ -331,7 +335,11 @@ private fun StatusGroup(state: SpotifyCatchup.Snapshot, countingOn: Boolean) {
                     glow = true,
                 )
                 Text(
-                    headline,
+                    when {
+                        !state.enabled -> "Catchup is off"
+                        state.sentCount > 0 -> "All caught up"
+                        else -> "Nothing to send"
+                    },
                     color = SettingsLook.Text,
                     fontSize = 22.sp,
                     fontWeight = FontWeight.ExtraBold,
@@ -340,7 +348,11 @@ private fun StatusGroup(state: SpotifyCatchup.Snapshot, countingOn: Boolean) {
                     modifier = Modifier.padding(top = 16.dp),
                 )
                 Text(
-                    detail,
+                    when {
+                        !state.enabled -> CatchupWords.why(state, countingOn)
+                        state.sentCount > 0 -> Lang.view(SpotifyCatchup.plays(state.sentCount) + " · " + duration(state.sentMs) + " sent")
+                        else -> "Plays Spotify misses show up here"
+                    },
                     color = SettingsLook.Muted,
                     fontSize = 13.5.sp,
                     textAlign = TextAlign.Center,
@@ -359,45 +371,126 @@ private fun StatusGroup(state: SpotifyCatchup.Snapshot, countingOn: Boolean) {
                         compact = true,
                     )
                 } else {
-                    CatchupEmblem(icon = if (state.savingNow) "clock" else "upload", size = 52.dp, lit = true, glow = false)
+                    val icon = when {
+                        stuck -> if (action == CatchupWords.Action.LOG_IN) "account" else "pause"
+                        state.pending.isEmpty() -> "clock"
+                        else -> "upload"
+                    }
+                    CatchupEmblem(icon = icon, size = 52.dp, lit = !stuck, glow = false)
                 }
                 Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                    Text(headline, color = SettingsLook.Text, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(detail, color = SettingsLook.Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                    Text(
+                        when {
+                            running != null -> if (running.title.isBlank()) "Song" else Lang.name(running.title)
+                            state.pending.isNotEmpty() -> Lang.view(SpotifyCatchup.plays(state.pending.size) + " to send")
+                            stuck -> state.status.ifEmpty { CatchupRules.NOT_COUNTING }
+                            else -> "Keeping this song for later"
+                        },
+                        color = SettingsLook.Text,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        when {
+                            running != null -> Lang.format("Sending {} of {} · {} / {}", running.number, running.total, clock(running.heardMs), clock(running.targetMs))
+                            state.pending.isNotEmpty() -> Lang.format("About {} left", duration(CatchupWords.leftMs(state)))
+                            else -> ""
+                        },
+                        color = SettingsLook.Muted,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+            }
+            if (running != null) SendingLine(running)
+            if (state.step > 0) Steps(state.step) else if (state.pending.isNotEmpty() || stuck) Reason(state, countingOn)
+        }
+        if (action != null) {
+            SettingsDivider()
+            ActionRow(action.label, action.icon, accent = action != CatchupWords.Action.STOP) {
+                when (action) {
+                    CatchupWords.Action.LOG_IN -> SpotifyAgain.logIn()
+                    CatchupWords.Action.COUNT -> {
+                        PlayCountSettings.setEnabled(context, true)
+                        SpotifyCatchup.refresh()
+                    }
+                    CatchupWords.Action.TURN_ON -> SpotifyCatchup.setEnabled(context, true)
+                    CatchupWords.Action.NOW -> SpotifyCatchup.catchUpNow()
+                    CatchupWords.Action.STOP -> SpotifyCatchup.pause()
                 }
             }
         }
-        if (running != null) {
-            val fraction = if (running.targetMs > 0) (running.heardMs.toFloat() / running.targetMs).coerceIn(0f, 1f) else 0f
-            Box(
-                Modifier
-                    .padding(start = 16.dp, end = 16.dp, bottom = 14.dp)
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .drawBehind {
-                        val radius = CornerRadius(size.height / 2f)
-                        drawRoundRect(SettingsLook.Line, cornerRadius = radius)
-                        drawRoundRect(SettingsLook.Accent, size = size.copy(width = size.width * fraction), cornerRadius = radius)
-                    },
+        if (action == CatchupWords.Action.NOW && !state.paused) {
+            SettingsDivider()
+            ActionRow("Pause", "pause", accent = false) { SpotifyCatchup.pause() }
+        }
+    }
+}
+
+/** How far the song being sent has played on Spotify. */
+@Composable
+private fun SendingLine(running: SpotifyCatchup.Running) {
+    val fraction = if (running.targetMs > 0) (running.heardMs.toFloat() / running.targetMs).coerceIn(0f, 1f) else 0f
+    Box(
+        Modifier
+            .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 12.dp)
+            .fillMaxWidth()
+            .height(4.dp)
+            .drawBehind {
+                val radius = CornerRadius(size.height / 2f)
+                drawRoundRect(SettingsLook.Line, cornerRadius = radius)
+                drawRoundRect(SettingsLook.Accent, size = size.copy(width = size.width * fraction), cornerRadius = radius)
+            },
+    )
+}
+
+/** What a catch-up does step by step: done ones with a check, the one it is at ([step], from 1) in bright text. */
+@Composable
+private fun Steps(step: Int) {
+    Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+        CatchupWords.STEPS.forEachIndexed { index, text ->
+            val at = index + 1
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
+                Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+                    if (at < step) {
+                        LineIcon("check", SettingsLook.Accent, 18.dp)
+                    } else {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(if (at == step) SettingsLook.Accent else SettingsLook.Line))
+                    }
+                }
+                Text(
+                    text,
+                    color = if (at == step) SettingsLook.Text else SettingsLook.Muted,
+                    fontSize = 14.sp,
+                    fontWeight = if (at == step) FontWeight.SemiBold else FontWeight.Normal,
+                    modifier = Modifier.padding(start = 12.dp),
+                )
+            }
+        }
+    }
+}
+
+/** Why the plays wait, what ends the wait, and when Catchup tries again. */
+@Composable
+private fun Reason(state: SpotifyCatchup.Snapshot, countingOn: Boolean) {
+    val context = LocalContext.current
+    Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 14.dp)) {
+        val status = if (countingOn) state.status else CatchupRules.NOT_COUNTING
+        if (status.isNotEmpty() && state.pending.isNotEmpty()) {
+            Text(status, color = SettingsLook.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Text(CatchupWords.why(state, countingOn), color = SettingsLook.Muted, fontSize = 14.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 2.dp))
+        if (countingOn && state.nextTryAt > System.currentTimeMillis()) {
+            Text(
+                Lang.format("Next try: {}", timeOf(context, state.nextTryAt)),
+                color = SettingsLook.Muted,
+                fontSize = 14.sp,
+                modifier = Modifier.padding(top = 2.dp),
             )
-        }
-        when {
-            !state.enabled -> {
-                SettingsDivider()
-                ActionRow("Turn on", "spark") { SpotifyCatchup.setEnabled(context, true) }
-            }
-            running != null -> {
-                SettingsDivider()
-                ActionRow("Stop", "pause", accent = false) { SpotifyCatchup.pause() }
-            }
-            state.pending.isNotEmpty() -> {
-                SettingsDivider()
-                ActionRow("Catch up now", "upload") { SpotifyCatchup.catchUpNow() }
-                if (!state.paused) {
-                    SettingsDivider()
-                    ActionRow("Pause", "pause", accent = false) { SpotifyCatchup.pause() }
-                }
-            }
         }
     }
 }
@@ -487,9 +580,9 @@ private fun CatchupEmblem(icon: String, size: Dp, lit: Boolean, glow: Boolean) {
     }
 }
 
-/** A song row inside a group: a small cover, the title, a detail line and a trailing control. */
+/** A song row inside a group: a small cover, the title, a detail line, a [note] under it and a trailing control. */
 @Composable
-private fun PlayRow(cover: String, title: String, detail: String, trailing: @Composable () -> Unit) {
+private fun PlayRow(cover: String, title: String, detail: String, note: String = "", trailing: @Composable () -> Unit) {
     SettingsPressRow(onClick = null) {
         if (cover.isNotBlank()) {
             ResilientArtworkImage(
@@ -509,6 +602,7 @@ private fun PlayRow(cover: String, title: String, detail: String, trailing: @Com
         Column(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp)) {
             Text(Lang.name(title), color = SettingsLook.Text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(detail, color = SettingsLook.Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+            if (note.isNotEmpty()) Text(note, color = SettingsLook.Faint, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 1.dp))
         }
         Spacer(Modifier.width(2.dp))
         trailing()
@@ -564,6 +658,23 @@ private fun <T> LazyListScope.groupItems(
 /** How many sent plays the page lists before "Show all". */
 private const val SENT_PREVIEW = 3
 
+/** How many of the last events the page lists. */
+private const val SHOWN_EVENTS = 6
+
+private const val HOW_IT_WORKS =
+    "When Spotify misses a song you played, it is kept here. Later Spoti plays it silently on Spotify for as long as you listened, so it counts and shows in your history."
+
+/** The time of day at [at], as the phone writes it. */
+private fun timeOf(context: Context, at: Long): String = DateFormat.getTimeFormat(context).format(Date(at))
+
+/** How long ago [at] was, such as "5 min ago". */
+private fun ago(at: Long): String = if (System.currentTimeMillis() - at < 60_000L) Lang.t("Just now") else DateUtils.getRelativeTimeSpanString(
+    at,
+    System.currentTimeMillis(),
+    DateUtils.MINUTE_IN_MILLIS,
+    DateUtils.FORMAT_ABBREV_RELATIVE,
+).toString()
+
 /** "2:31" for a song position or length. */
 private fun clock(ms: Long): String {
     val seconds = (ms / 1000L).coerceAtLeast(0L)
@@ -574,8 +685,8 @@ private fun clock(ms: Long): String {
 private fun duration(ms: Long): String {
     val seconds = (ms / 1000L).coerceAtLeast(0L)
     return when {
-        seconds < 60 -> "$seconds s"
-        seconds < 3600 -> "${seconds / 60} min"
+        seconds < 60 -> Lang.format("{} s", seconds)
+        seconds < 3600 -> Lang.format("{} min", seconds / 60)
         else -> Lang.format("{} h {} min", seconds / 3600, (seconds % 3600) / 60)
     }
 }

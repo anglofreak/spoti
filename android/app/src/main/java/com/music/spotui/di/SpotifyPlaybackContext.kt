@@ -11,6 +11,8 @@
 
 package com.music.spotui.di
 
+import kotlinx.serialization.Serializable
+
 /**
  * The Spotify context a playback queue was started from, such as a playlist or Liked Songs.
  *
@@ -18,6 +20,7 @@ package com.music.spotui.di
  * identifier for that context. Use [isSupported] to check whether the pair can be reproduced by
  * the Spotify web player.
  */
+@Serializable
 data class SpotifyPlaybackContext(
     val kind: String,
     val id: String,

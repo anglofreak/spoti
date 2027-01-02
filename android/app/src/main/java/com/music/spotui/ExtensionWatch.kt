@@ -14,6 +14,7 @@ package com.music.spotui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.navigation.NavHostController
 import com.music.spotui.accounts.SpotifyAccountsActivity
 import com.music.spotui.extensions.AutomaticChecks
@@ -46,6 +47,11 @@ internal fun WatchExtensions(store: ExtensionStore, navController: NavHostContro
             ExtensionIssues.update(it.installed)
             SourceColors.updateInstalled(it.installed)
         }
+    }
+    // A result that ends while the app is away is renewed when it is opened before that.
+    LifecycleResumeEffect(store) {
+        AutomaticChecks.runDue(context, store.state.value.installed)
+        onPauseOrDispose { }
     }
     LaunchedEffect(store) {
         ExtensionEvents.events.filter {

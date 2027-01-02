@@ -142,6 +142,9 @@ public final class SeekStudio {
         SeekStyle.apply(c, next);
     }
 
+    /** The preferences that hold the style. */
+    public static android.content.SharedPreferences prefs(Context c) { return SeekStyle.prefs(c); }
+
     /** The stored seek bar style as text, so the Customize editor can put it back. */
     public static String state(Context c) { return SeekStyle.prefs(c).getString("active", ""); }
 

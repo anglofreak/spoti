@@ -118,6 +118,8 @@ internal fun rememberDownloadedSongs(reload: Int): DownloadedSongs {
     // stays on screen meanwhile.
     val recognitionRev = recognitionRevision().collectAsState().value
     val library by produceState(DownloadedMemory.library, recognitionRev, reload) {
+        // The first scan of the folders can take long, so what the download list names is there before it.
+        if (value == null) withContext(Dispatchers.IO) { readSavedLibrary(context, recognized = false) }.takeIf { it.entries.isNotEmpty() }?.let { value = it }
         value = withContext(Dispatchers.IO) { readSavedLibrary(context) }.also { DownloadedMemory.library = it }
     }
     val downloads = library?.entries.orEmpty()
@@ -182,8 +184,8 @@ internal fun rememberDownloadedSongs(reload: Int): DownloadedSongs {
     return remember(library, files, entries) { DownloadedSongs(library, files, entries) }
 }
 
-private fun readSavedLibrary(context: Context): SavedLibrary {
-    val entries = getDownloadedEntries(context)
+private fun readSavedLibrary(context: Context, recognized: Boolean = true): SavedLibrary {
+    val entries = getDownloadedEntries(context, recognized)
     val sizes = HashMap<String, Long>(entries.size * 2)
     val modified = HashMap<String, Long>(entries.size * 2)
     for ((_, path) in entries) {

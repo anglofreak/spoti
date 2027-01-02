@@ -53,12 +53,17 @@ object OffloadCheck {
     /** False when the audio chip of this phone is known to stay silent. */
     fun trusted(context: Context): Boolean = record(context).trusted
 
-    /** Wraps [provider], so that each offloaded output it opens is checked when it starts to play. */
+    /**
+     * Wraps [provider], so that each offloaded output it opens is checked when it starts to play, and
+     * [OtherSound] knows all of them.
+     */
     fun watch(context: Context, provider: AudioOutputProvider): AudioOutputProvider {
         val app = context.applicationContext
+        OtherSound.prepare(app)
         return object : ForwardingAudioOutputProvider(provider) {
             override fun getAudioOutput(config: AudioOutputProvider.OutputConfig): AudioOutput {
                 val output = super.getAudioOutput(config)
+                if (output is AudioTrackAudioOutput) OtherSound.own(output.audioTrack)
                 return if (config.isOffload && output is AudioTrackAudioOutput) WatchedOutput(app, output) else output
             }
         }
@@ -72,7 +77,7 @@ object OffloadCheck {
     }
 
     /** An offloaded output; the player calls it on its playback thread only. */
-    private class WatchedOutput(private val app: Context, output: AudioTrackAudioOutput) : ForwardingAudioOutput(output) {
+    private class WatchedOutput(private val app: Context, private val output: AudioTrackAudioOutput) : ForwardingAudioOutput(output) {
         private val handler = Handler(checkNotNull(Looper.myLooper()))
 
         // The processor may sleep as soon as the chip has its data or is paused, which would delay
@@ -103,6 +108,7 @@ object OffloadCheck {
         override fun play() {
             settle()
             super.play()
+            OtherSound.own(output.audioTrack)
             awake.acquire(OffloadStart.LONGEST_MS + 1_000L)
             start.begin()
         }
@@ -122,6 +128,8 @@ object OffloadCheck {
         override fun stop() {
             settle()
             super.stop()
+            // Android counts it as stopped from here on, though the chip plays what it still has.
+            OtherSound.disown(output.audioTrack)
         }
 
         override fun release() {

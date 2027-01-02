@@ -59,7 +59,7 @@ internal class CachedSong private constructor(val key: String, val provider: Str
         fun find(context: Context, song: SongsModel, tier: String, accepts: (provider: String) -> Boolean): CachedSong? {
             if (song.spotifyTrackId.length != 22) return null
             return PlaybackCache.cache(context).keys.asSequence()
-                .filter { key -> song.spotifyTrackId in key && PlaybackCache.nameOf(key)?.let { accepts(it.provider) } == true }
+                .filter { key -> song.spotifyTrackId in key && PlaybackCache.nameOf(key, explicit = song.explicit)?.let { accepts(it.provider) } == true }
                 .mapNotNull { of(context, it) }
                 .firstOrNull { DriveCopy.meets(tier, it.container, DriveCopy.kbpsOf(it.bytes, song.durationMs)) }
         }

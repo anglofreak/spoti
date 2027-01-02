@@ -38,7 +38,9 @@ internal inline fun warnAboutSource(message: () -> String) {
  */
 internal fun isExtensionCandidate(candidate: ProviderCandidate): Boolean =
     candidate is ProviderCandidate.External ||
-        (candidate is ProviderCandidate.BuiltIn && candidate.id != ProviderDefaults.DIRECT_ID)
+        (candidate is ProviderCandidate.BuiltIn &&
+            candidate.id != ProviderDefaults.DIRECT_ID &&
+            candidate.id != ProviderDefaults.COMPUTER_ID)
 
 internal fun monotonicMs(): Long = System.nanoTime() / 1_000_000L
 

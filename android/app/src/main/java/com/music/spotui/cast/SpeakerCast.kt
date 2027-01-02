@@ -46,8 +46,8 @@ import org.json.JSONObject
  * [SongPlayer], and the app shows the speaker's play state and position. When the speaker reaches
  * the end of a song, the phone's normal end-of-track handling picks the next one (repeat, queue,
  * skip rules), which loads it on the speaker. Songs are served to the speaker by
- * [CastMediaServer]; a song that only Direct can play and that has no saved copy is skipped with
- * a notice.
+ * [CastMediaServer]. A song that the speaker does not play is asked from the next source, and one that
+ * no source can give it (only Direct has it, and there is no saved copy) is skipped with a notice.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 object SpeakerCast {
@@ -65,6 +65,12 @@ object SpeakerCast {
 
     private const val POLL_MS = 5_000L
     private const val MAX_SKIPS = 5
+
+    /** How often a song that the speaker did not play, or did not play to its end, is loaded again. */
+    private const val MAX_RELOADS = 3
+
+    /** A song whose end is reported this long before its length was not whole. */
+    private const val EARLY_END_MS = 12_000L
     private const val WAKE_LOCK_MS = 6L * 60L * 60_000L
 
     // Marks a song whose address is still being resolved; statuses of the previous song are ignored.
@@ -91,8 +97,19 @@ object SpeakerCast {
     @Volatile private var wantsPlay = false
     @Volatile private var loadedUrl: String = ""
     @Volatile private var loadedSong: SongsModel? = null
-    @Volatile private var loadingSince = 0L
+    @Volatile private var loadedSource: String = ""
     @Volatile private var skips = 0
+
+    /** The song that was loaded again and how often, so a song that cannot play is left at last. */
+    private var reloads: Pair<String, Int> = "" to 0
+
+    /**
+     * The media session the speaker reported last, and the one of the song before the present one. Each
+     * song that is loaded gets a session of its own, and the speaker can go on reporting the end of the
+     * one before, without naming its song, when the next one is loaded already.
+     */
+    @Volatile private var lastSession = -1
+    @Volatile private var endedSession = -1
     @Volatile private var appContext: Context? = null
 
     /** Counts the outputs the listener chose, so a speaker that answers after the next choice is left again. */
@@ -134,6 +151,10 @@ object SpeakerCast {
      * another output was chosen meanwhile.
      */
     fun start(context: Context, target: CastDevice, done: (Boolean, String) -> Unit) {
+        if (com.music.spotui.room.RoomGate.suppressesExternalOutputs()) {
+            done(false, "")
+            return
+        }
         val app = context.applicationContext
         appContext = app
         val state = SongPlayer.currentState()
@@ -205,8 +226,10 @@ object SpeakerCast {
         closeChannel()
         if (!wanted()) return unwanted
         CastMediaServer.start(app, target.name)
-        val description = CastMediaServer.describe(app, song)
-        val media = description.media ?: return StartOutcome(false, refusalMessage(description.refusal, song, target))
+        var description = CastMediaServer.describe(app, song)
+        if (description.media == null) return StartOutcome(false, refusalMessage(description.refusal, song, target))
+        lastSession = -1
+        endedSession = -1
         val opened = CastChannel(target.host, target.port, ChannelListener(target), connector)
         opened.open()
         channel = opened
@@ -225,22 +248,25 @@ object SpeakerCast {
         runningApp = launched
         applyVolume(receiver)
         opened.connectTo(launched.transportId)
-        if (!wanted()) return unwanted
-        val loaded = load(media, song, positionMs, autoplay)
-        return if (loaded) {
-            StartOutcome(true, "")
-        } else {
-            StartOutcome(false, Lang.format("{} couldn't play this song", target.name))
+        for (attempt in 0..MAX_RELOADS) {
+            if (!wanted()) return unwanted
+            val media = description.media ?: break
+            if (load(media, song, positionMs, autoplay, description.source)) return StartOutcome(true, "")
+            // Another source can have the song in a format that this speaker plays.
+            CastMediaServer.refuse(song, description.source)
+            description = CastMediaServer.describe(app, song)
         }
+        return StartOutcome(false, Lang.format("{} couldn't play this song", target.name))
     }
 
     /** Sends a LOAD for [media] and records it as the loaded song. Runs on the command thread. */
-    private fun load(media: CastMediaInfo, song: SongsModel, positionMs: Long, autoplay: Boolean): Boolean {
+    private fun load(media: CastMediaInfo, song: SongsModel, positionMs: Long, autoplay: Boolean, source: String): Boolean {
         val link = channel ?: return false
         val launched = runningApp ?: return false
+        endedSession = lastSession
         loadedUrl = media.url
         loadedSong = song
-        loadingSince = SystemClock.elapsedRealtime()
+        loadedSource = source
         wantsPlay = autoplay
         remember(CastMediaStatus(-1, CastMediaStatus.BUFFERING, "", positionMs, media.durationMs, media.url))
         settleUntilMs = SystemClock.elapsedRealtime() + 1_500L
@@ -255,7 +281,10 @@ object SpeakerCast {
             Log.w(TAG, "load answer: ${answer?.optString("type")} ${answer?.optString("reason")}")
             return false
         }
-        remember(parsed)
+        // A speaker that keeps one session for all songs is not told apart by it.
+        if (parsed.mediaSessionId == endedSession) endedSession = -1
+        lastSession = parsed.mediaSessionId
+        if (!parsed.idle) remember(parsed)
         return true
     }
 
@@ -394,16 +423,15 @@ object SpeakerCast {
         return true
     }
 
-    /** The speaker's volume as a step count of [steps], for the media session. */
-    fun volumeSteps(steps: Int): Int = Math.round(_volume.value * steps)
-
     private fun currentSong(): SongsModel? {
         val state = SongPlayer.currentState() ?: return null
         return state.queue.value.firstOrNull { it.id == state.songId.value } ?: loadedSong
     }
 
-    private fun loadSong(song: SongsModel, positionMs: Long) {
+    /** Loads [song] on the speaker; [again] when it did not play to its end before. */
+    private fun loadSong(song: SongsModel, positionMs: Long, again: Boolean = false) {
         val app = appContext ?: return
+        if (!again) reloads = "" to 0
         loadedUrl = PENDING
         loadedSong = song
         // Every song loaded here starts playing on the speaker (LOAD with autoplay).
@@ -421,8 +449,8 @@ object SpeakerCast {
                 Log.i(TAG, "cannot cast ${song.title} to $name: ${description.refusal}")
                 return@launch
             }
-            if (!load(media, song, positionMs, autoplay = true)) {
-                main.post { skipUnplayable(song, Lang.format("{} couldn't play “{}”", device?.name.orEmpty(), song.title)) }
+            if (!load(media, song, positionMs, autoplay = true, source = description.source)) {
+                main.post { if (loadedSong === song) notPlayed(song, positionMs) }
                 return@launch
             }
             skips = 0
@@ -441,6 +469,28 @@ object SpeakerCast {
             delay(4_000L)
             if (active) runCatching { CastMediaServer.describe(app, next) }
         }
+    }
+
+    /**
+     * The speaker did not play [song] any further than [positionMs]. The next source that has the song is
+     * asked, and the speaker goes on from there; a song that no source can give the speaker is skipped.
+     */
+    private fun notPlayed(song: SongsModel, positionMs: Long) {
+        if (!active) return
+        CastMediaServer.refuse(song, loadedSource)
+        Log.w(TAG, "${song.title} from $loadedSource stopped at $positionMs ms")
+        if (loadedSource.isEmpty() || !loadAgain(song, positionMs)) {
+            skipUnplayable(song, Lang.format("{} couldn't play “{}”", device?.name.orEmpty(), song.title))
+        }
+    }
+
+    /** Loads [song] once more from [positionMs] on, unless that was done [MAX_RELOADS] times already. */
+    private fun loadAgain(song: SongsModel, positionMs: Long): Boolean {
+        val times = if (reloads.first == song.url) reloads.second else 0
+        if (times >= MAX_RELOADS) return false
+        reloads = song.url to times + 1
+        loadSong(song, positionMs, again = true)
+        return true
     }
 
     private fun skipUnplayable(song: SongsModel, message: String) {
@@ -670,6 +720,12 @@ object SpeakerCast {
             // While the next song is resolved, the speaker still reports the previous one.
             if (loadedUrl == PENDING) return
             if (loadedUrl.isNotEmpty() && parsed.contentId.isNotEmpty() && parsed.contentId != loadedUrl) return
+            // The end of the song before does not end the one that is loaded now.
+            if (parsed.mediaSessionId >= 0) {
+                if (parsed.mediaSessionId == endedSession) return
+                lastSession = parsed.mediaSessionId
+            }
+            val reached = status?.let(::position) ?: 0L
             val now = SystemClock.elapsedRealtime()
             val finished = parsed.idle && parsed.idleReason == CastMediaStatus.FINISHED
             val failed = parsed.idle && parsed.idleReason == CastMediaStatus.ERROR
@@ -689,8 +745,16 @@ object SpeakerCast {
                     val song = loadedSong ?: return@post
                     loadedSong = null
                     loadedUrl = ""
+                    val length = if (parsed.durationMs > 0L) parsed.durationMs else song.durationMs.toLong()
                     if (failed) {
-                        skipUnplayable(song, Lang.format("{} couldn't play “{}”", target.name, song.title))
+                        notPlayed(song, reached)
+                    } else if (length - reached > EARLY_END_MS && reloads.first != song.url) {
+                        Log.w(TAG, "${song.title} from $loadedSource ended at $reached of $length ms; loading it again")
+                        val app = appContext ?: return@post
+                        scope.launch(commands) {
+                            CastMediaServer.readAgain(app, song)
+                            main.post { if (active && loadedSong == null) loadAgain(song, reached) }
+                        }
                     } else {
                         trackEnded(song)
                     }

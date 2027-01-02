@@ -27,22 +27,31 @@ import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.audio.DefaultAudioSink;
 import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor;
 import com.music.spotui.AppContext;
-import com.music.spotui.audio.BitPerfectWidener;
-import com.music.spotui.audio.ChainWithLastStep;
+import com.music.spotui.audio.BeatVisualizerAudioProcessor;
 import com.music.spotui.audio.SpeedChain;
+import com.music.spotui.abloop.AbLoops;
+import com.music.spotui.audio.dac.DacOutput;
+import com.music.spotui.audio.dac.SoundTaps;
 import com.music.spotui.automix.Automix;
 import com.music.spotui.automix.AutomixMeter;
 import com.music.spotui.automix.Transitions;
 import com.music.spotui.data.entity.SongsModel;
+import com.music.spotui.data.preferences.SettingsPrefKt;
+import com.music.spotui.device.DeviceChoices;
 import com.music.spotui.di.CurrentSongState;
 import com.music.spotui.di.SongPlayer;
 import com.music.spotui.karaoke.Karaoke;
+import com.music.spotui.room.RoomGate;
 import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.BooleanSupplier;
+import kotlin.Unit;
 
 /**
  * Applies the sound settings to the players: equalizer, effects, speed and pitch, and loudness. It
@@ -174,14 +183,42 @@ public final class SoundFx {
             }
             SilenceSkippingAudioProcessor silence =
                     new SilenceSkippingAudioProcessor(1000000L, 0f, 250000L, 0, (short) 48);
-            // The bit-perfect widening step comes after the speed step, which accepts 16-bit
-            // samples only; it is inactive unless a wider bit-perfect USB mixer is in use.
-            return new ChainWithLastStep(
-                    new SpeedChain(new AudioProcessor[] {pcmTap, sound, filter, visualizer}, silence, sound::goOn),
-                    new BitPerfectWidener());
+            return new SpeedChain(new AudioProcessor[] {pcmTap, sound, filter, visualizer}, silence, sound::goOn);
         } catch (Throwable error) {
             return new DefaultAudioSink.DefaultAudioProcessorChain(filter, visualizer);
         }
+    }
+
+    /** The parts of [chain] that only listen, for sound that goes to a DAC and not through the chain. */
+    public static SoundTaps tapsOf(AudioProcessorChain chain) {
+        List<AudioProcessor> listening = new ArrayList<>();
+        PlaybackStart.DirectPcmTap copy = null;
+        for (AudioProcessor part : chain.getAudioProcessors()) {
+            if (part instanceof PlaybackStart.DirectPcmTap) copy = (PlaybackStart.DirectPcmTap) part;
+            if (part == copy || part instanceof BeatVisualizerAudioProcessor) listening.add(part);
+        }
+        PlaybackStart.DirectPcmTap tap = copy;
+        return new SoundTaps(listening, () -> {
+            // A copy with a part of the song in it twice would be wrong.
+            if (tap != null) tap.abortCapture();
+            return Unit.INSTANCE;
+        });
+    }
+
+    /**
+     * Whether the song on the player of [chain] has an effect of its own or is sung to, which only the
+     * chain can play. The settings for all songs, such as the equalizer, are left out on a DAC instead.
+     */
+    public static BooleanSupplier ownEffectOf(AudioProcessorChain chain) {
+        for (AudioProcessor part : chain.getAudioProcessors()) {
+            if (part instanceof SoundProcessor) return ((SoundProcessor) part)::hasOwnEffect;
+        }
+        return () -> false;
+    }
+
+    /** The volume that the sleep timer has left, from 0 to 1. */
+    public static double masterVolume() {
+        return master;
     }
 
     /** Takes [player] into care, with the parts that {@link #chain} made for it. */
@@ -329,6 +366,11 @@ public final class SoundFx {
         poke();
     }
 
+    /** Refreshes playback speed, pitch, and skip silence when entering or leaving a room. */
+    public static void refreshRoomMode() {
+        poke();
+    }
+
     /** Runs {@link #tick} soon. */
     static void poke() {
         try {
@@ -401,11 +443,16 @@ public final class SoundFx {
 
     /** Sets speed, pitch and the skipping of silence on the thread of [player]. */
     private static void apply(ExoPlayer player, float chosenSpeed, float pitch, boolean skip) {
+        // In a room, user speed, nightcore pitch and skip silence rest so everyone stays together,
+        // while equaliser and other local effects remain active. Drift tempo still applies on top.
+        float baseSpeed = RoomGate.suppressesSpeedAndSkipSilence() ? 1f : chosenSpeed;
+        float basePitch = RoomGate.suppressesSpeedAndSkipSilence() ? 1f : pitch;
+        boolean baseSkip = !RoomGate.suppressesSpeedAndSkipSilence() && skip;
         // Tempo match changes the speed only; the pitch stays where the sound settings put it.
-        float speed = chosenSpeed * tempoOf(player);
+        float speed = baseSpeed * tempoOf(player);
         Runnable set = () -> {
             try {
-                setPlayback(player, speed, pitch, skip);
+                setPlayback(player, speed, basePitch, baseSkip);
             } catch (Throwable ignored) {
             }
         };
@@ -490,15 +537,30 @@ public final class SoundFx {
     /** Looks for another output a moment after a device came or went. */
     private static final class RouteWatch extends AudioDeviceCallback {
         private static final long SETTLE_MS = 600;
+        private static final AudioDeviceInfo[] NONE = {};
+
+        /** Android names the devices that are there already once at the beginning. */
+        private boolean begun;
 
         @Override
         public void onAudioDevicesAdded(AudioDeviceInfo[] added) {
+            if (begun) expect(added);
+            begun = true;
             later();
         }
 
         @Override
         public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) {
+            expect(NONE);
             later();
+        }
+
+        /** A device with a volume limit is not louder than that for a moment. */
+        private static void expect(AudioDeviceInfo[] added) {
+            Context c = context();
+            if (c == null) return;
+            SoundRoute next = SoundRoute.detect(c);
+            DeviceLevel.expect(c, next.key, next.kind, added);
         }
 
         private static void later() {
@@ -512,6 +574,7 @@ public final class SoundFx {
         Context c = context();
         if (c == null) return;
         SoundRoute next = SoundRoute.detect(c);
+        DeviceLevel.follow(c, next.key, next.kind);
         if (next.key.equals(route.key)) return;
         route = next;
         reload(c);
@@ -547,8 +610,10 @@ public final class SoundFx {
         if (c == null) return;
         SharedPreferences prefs = prefs(c);
         config = SoundConfig.of(c, SavedEqualizers.profile(c));
+        DeviceLevel.follow(c, route.key, route.kind);
         curveMode = Math.max(0, Math.min(2, prefs.getInt("xf_curve", 0)));
         trim = prefs.getBoolean("trim", false);
+        com.music.spotui.audio.PauseFade.load(c);
         Automix.refresh(c);
         Transitions.refresh(c);
         SpeedsAndEffects.read(c);
@@ -650,6 +715,8 @@ public final class SoundFx {
                 .edit()
                 .putInt("crossfade_duration_ms", 0)
                 .apply();
+        DacOutput.init(c);
+        DeviceChoices.clearLimits(c);
         reload(c);
     }
 
@@ -660,16 +727,40 @@ public final class SoundFx {
         if (ms <= 0 || state == null || c == null) return ms;
         SongsModel current = PlayingSong.inQueue(state, 0);
         SongsModel next = PlayingSong.inQueue(state, 1);
-        // Spoken word (podcast episodes and audiobook chapters) never overlaps the next item.
-        if (spoken(current) || spoken(next)) return 0;
-        // The sleep timer stops the music at the end of this song, so the next one is not blended
-        // into it.
-        if (Tune.sleepMode == Tune.SLEEP_SONG) return 0;
+        if (staysApart(state, current, next)) return 0;
         SharedPreferences prefs = prefs(c);
         if (prefs.getBoolean("xf_shuffle_only", false) && !state.getShuffle().getValue()) return 0;
         boolean keepsAlbums = prefs.getBoolean("xf_album", false);
         if (keepsAlbums && sameAlbum(SongTag.of(current), SongTag.of(next))) return 0;
         return ms;
+    }
+
+    private static boolean staysApart(CurrentSongState state, SongsModel current, SongsModel next) {
+        // Spoken word (podcast episodes and audiobook chapters) never overlaps the next item.
+        return spoken(current) || spoken(next)
+                // A DAC gets each song as it is, and has room for one at a time.
+                || DacOutput.needsDecodedAudio()
+                // The sleep timer stops the music at the end of this song, so the next one is not
+                // blended into it.
+                || Tune.stopsAfter(state)
+                // A song of which a part is repeated does not end.
+                || AbLoops.holdsSong()
+                // Crossfade and Automix transitions rest while listening together.
+                || RoomGate.suppressesTransitions();
+    }
+
+    /** Whether [next] may begin with the sample after the last one of the current song. */
+    static boolean mayFollow(Context c, CurrentSongState state, SongsModel next) {
+        return !staysApart(state, PlayingSong.inQueue(state, 0), next)
+                // A song with a start of its own is not heard from its beginning.
+                && Tune.trim(c, SongTag.trackOf(SongTag.of(next)))[0] == 0;
+    }
+
+    /** Whether [next] comes after [song] on the same album and is not blended into it. */
+    static boolean runsOn(Context c, SongsModel song, SongsModel next) {
+        boolean blends = SettingsPrefKt.getCrossfadeMs(c) > 0 || Automix.metering;
+        return !spoken(song) && sameAlbum(SongTag.of(song), SongTag.of(next))
+                && (!blends || prefs(c).getBoolean("xf_album", false));
     }
 
     private static boolean sameAlbum(SongTag a, SongTag b) {

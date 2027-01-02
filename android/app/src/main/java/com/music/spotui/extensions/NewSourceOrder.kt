@@ -23,8 +23,27 @@ internal class NewSourceOrder(private val preferences: ExtensionPreferences) {
     fun place(orders: ProviderOrderingStore, installed: InstalledBundle) {
         val id = installed.manifest.id
         if (id == ProviderDefaults.JIOSAAVN_ID) placeInSavedOrders(orders, id)
+        if (id == ProviderDefaults.STASH_ID) placeAfterAk1ra(orders, id)
         if (id == ProviderDefaults.SPOTIFLAC_ID && "download" in installed.manifest.capabilities) {
             placeFirstForLosslessDownloads(orders, id)
+        }
+    }
+
+    /**
+     * Puts a newly installed [id] directly below Ak1ra in every saved play and download order that
+     * does not list it yet. An order that lists [id] or has it among its removed sources is left as
+     * the listener arranged it.
+     */
+    private fun placeAfterAk1ra(orders: ProviderOrderingStore, id: String) {
+        for (capability in listOf(ProviderCapability.STREAM, ProviderCapability.DOWNLOAD)) {
+            val changed = orders.placeNewProvider(
+                capability = capability,
+                providerId = id,
+                after = ProviderDefaults.AK1RA_ID,
+                before = "",
+                qualityTiers = PROVIDER_QUALITY_TIERS,
+            )
+            if (changed > 0) Log.i(TAG, "Placed $id below Ak1ra in $changed saved ${capability.name} orders")
         }
     }
 

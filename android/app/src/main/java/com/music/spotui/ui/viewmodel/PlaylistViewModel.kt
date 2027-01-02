@@ -22,6 +22,7 @@ import com.music.spotui.di.CurrentSongState
 import com.music.spotui.di.PlaybackTransitionGuard
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.di.SpotifyPlaybackContext
+import com.music.spotui.play.OfferedQueue
 import com.music.spotui.ui.repository.AppRepository
 import com.music.spotui.ui.screens.PlaylistSortField
 import com.music.spotui.ui.screens.PlaylistSortStore
@@ -69,6 +70,9 @@ class PlaylistViewModel @Inject constructor(
     val rowsArriving: StateFlow<Boolean> = _rowsArriving
 
     val queue: State<List<SongsModel>> get() = currentSongState.queue
+
+    /** The songs of the list that was just made the queue that will leave it, see [CurrentSongState.leftOut]. */
+    val leftOut: Set<String> get() = currentSongState.leftOut
 
     private var playlistKey: String? = null
     private var playlistRefreshJob: Job? = null
@@ -125,7 +129,7 @@ class PlaylistViewModel @Inject constructor(
 
     /** Pause/resume global playback (the header play button stays visible while playing). */
     fun setPlaying(playing: Boolean) {
-        if (playing) SongPlayer.play() else SongPlayer.pause()
+        if (playing) SongPlayer.playByListener() else SongPlayer.pauseByListener()
     }
 
     fun updateSongState(coverUri: String, title: String, singer: String, playingState: Boolean, songId: Int, songIndex: Int = 0, album: String = "") {
@@ -217,6 +221,7 @@ class PlaylistViewModel @Inject constructor(
             }
             _rowsArriving.value = false
             _readingSongs.value = false
+            (_songs.value as? Response.Success)?.data?.let { OfferedQueue.prepare(repository.appContext, SpotifyPlaybackContext.playlist(playlistId), it) }
         }
     }
 

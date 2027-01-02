@@ -45,6 +45,18 @@ class SleepTimerSongEndTest {
     }
 
     @Test
+    fun aPlayerElsewhereIsPausedBeforeItGoesOnByItself() {
+        assertFalse(SleepTimer.endsNow(SleepTimer.END_OF_SONG, 700, false))
+        assertTrue(SleepTimer.endsNow(SleepTimer.END_OF_SONG, 650, false))
+        assertFalse("the phone plays the song to its end", SleepTimer.endsNow(SleepTimer.END_OF_SONG, 0, true))
+        for (here in listOf(true, false)) {
+            assertFalse(SleepTimer.endsNow(SleepTimer.MINUTES, 1, here))
+            assertTrue(SleepTimer.endsNow(SleepTimer.MINUTES, 0, here))
+            assertFalse(SleepTimer.endsNow(SleepTimer.OFF, 0, here))
+        }
+    }
+
+    @Test
     fun aSongOfUnknownLengthEndsWithTheChange() {
         end.seen(-1, true, 1_000)
         assertTrue(end.reached(2_000))

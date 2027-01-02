@@ -48,6 +48,8 @@ import com.music.spotui.R
 import com.music.spotui.additions.EngineMark
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.downloads.SourceLineMarks
+import com.music.spotui.hide.HiddenMark
+import com.music.spotui.hide.rememberHiddenFade
 import com.music.spotui.playlistedit.AddedBy
 import com.music.spotui.playlistedit.AddedByLine
 import com.music.spotui.stream.Lang
@@ -82,7 +84,7 @@ internal fun PreloadTrackRowArtwork(listState: LazyListState, songs: List<SongsM
 /**
  * The track row shared by the Liked Songs and Playlist pages. It shows the cover, the
  * playing-aware title and the artist line, and the dots menu. Tapping the row calls [onPlay], long-press and the dots call [onMenu], and the
- * swipe to the right calls [onQueue]. [showSavedIn] adds the heart control the
+ * swipe to the right calls [onQueue]. [showSavedIn] adds the save mark the
  * Playlist page shows before the dots; the Liked Songs page does not show it.
  *
  * [detail], when given, is a third line under the artists, such as a download's source and quality.
@@ -94,6 +96,8 @@ internal fun PreloadTrackRowArtwork(listState: LazyListState, songs: List<SongsM
  * In a page's Select mode [selected] is not null: a check box slides in before the cover as
  * [selectReveal] goes from 0 to 1 (read while laying out, so the slide recomposes nothing), and a
  * tap or a long press on the row calls [onSelect] instead of playing it.
+ *
+ * A song that is [hidden] in the list is faded and has a mark before the dots, which calls [onShow].
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -116,7 +120,10 @@ internal fun TrackListRow(
     prefetch: Boolean = true,
     showCover: Boolean = true,
     addedHere: Boolean = false,
+    hidden: Boolean = false,
+    onShow: () -> Unit = {},
 ) {
+    val fade = rememberHiddenFade(hidden)
     if (prefetch) {
         DisposableEffect(song) {
             NativePrefetch.row(song)
@@ -165,13 +172,15 @@ internal fun TrackListRow(
                 modifier = Modifier
                     .size(TrackRowCoverSize)
                     .clip(LookUi.round(5f))
-                    .offlineUnavailableContent(offlineUnavailable),
+                    .then(fade.content)
+                    .offlineUnavailableContent(offlineUnavailable && !hidden),
             )
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .padding(start = if (showCover) 13.dp else 0.dp, end = 8.dp)
-                    .offlineUnavailableContent(offlineUnavailable),
+                    .then(fade.content)
+                    .offlineUnavailableContent(offlineUnavailable && !hidden),
             ) {
                 BeatReactiveTrackTitle(
                     text = song.title,
@@ -215,7 +224,9 @@ internal fun TrackListRow(
                 isDownloaded = isDownloaded,
                 modifier = Modifier.padding(end = 4.dp),
             )
-            if (showSavedIn) {
+            if (hidden) {
+                HiddenMark(song.title, fade, onShow)
+            } else if (showSavedIn) {
                 SavedInTrackControl(song, LocalContext.current)
             }
             Icon(

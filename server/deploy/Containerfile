@@ -1,0 +1,31 @@
+# Spotishit - an open music player framework.
+# Copyright (C) 2026 Spotishit contributors. Portions are derived from the
+# upstream projects listed in NOTICE.md, whose authors retain their copyright.
+#
+# This file is part of Spotishit and is distributed under the terms of the
+# GNU Affero General Public License version 3. See LICENSE and NOTICE.md in
+# the project root. Spotishit is not affiliated with, endorsed by, or
+# sponsored by any music streaming service.
+
+# The program alone, without a shell or any other file. Built from the folder `server`:
+#   podman build --tag localhost/together --file deploy/Containerfile .
+# The digest names one exact image, whatever the tag points to later. With another version of Rust,
+# both change: podman image inspect --format '{{.Digest}}' docker.io/library/rust:<version>-alpine
+FROM docker.io/library/rust:1.100.1-alpine@sha256:1906bb6dd3d6de828a5b0707f06fb35c1f1de4e79c3bceb0193df54e7caa6d32 AS build
+# protoc for the messages, in the version that Alpine offers. Alpine removes older versions, so
+# naming one would only make the build fail later. apk checks the signature.
+RUN apk add --no-cache protobuf-dev protoc
+WORKDIR /build
+COPY Cargo.toml Cargo.lock build.rs ./
+COPY proto proto
+COPY src src
+# The toolchain is the one of this image, so rust-toolchain.toml stays outside.
+# Cargo.lock holds the hash of every library. What they run while they are built has no network.
+RUN cargo fetch --locked
+RUN --network=none cargo build --release --locked --offline && install -Dm755 target/release/metroserver /out/together
+
+FROM scratch
+COPY LICENSE /LICENSE
+COPY --from=build /out/together /together
+USER 65532:65532
+ENTRYPOINT ["/together"]

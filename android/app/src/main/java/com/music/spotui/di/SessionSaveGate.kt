@@ -35,6 +35,14 @@ internal class SessionSaveGate {
         return true
     }
 
+    /** Forgets the newest request, because the stored session is about to be removed. */
+    fun forgetRequest() = requested.set(null)
+
+    /** Writer thread: records that the stored session was removed. */
+    fun forgetWritten() {
+        written = null
+    }
+
     /** Writer thread: whether the newest request [signature] differs from the written state. */
     fun needsWrite(signature: Any): Boolean = signature != written
 

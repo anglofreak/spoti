@@ -94,8 +94,6 @@ public final class PlaybackStart {
     private static final long MIN_WAV_CACHE_BYTES = 128L * 1024L;
     private static final long MIN_DIRECT_CACHE_BYTES = 32L * 1024L;
     private static final long TRACK_LICENSE_REFUSAL_TTL_MS = 5L * 60L * 1000L;
-    private static final long LICENSE_CLUSTER_WINDOW_MS = 60L * 1000L;
-    private static final int LICENSE_CLUSTER_THRESHOLD = 3;
     private static final long[] BACKOFF_STEPS_MS = {15_000L, 30_000L, 60_000L, 120_000L, 300_000L};
     private static final long[] HTTP_429_BACKOFF_STEPS_MS = {60_000L, 120_000L, 180_000L, 240_000L, 300_000L};
     private static final int MAX_CLAIMED_DIRECT_TOKENS = 32;
@@ -113,7 +111,6 @@ public final class PlaybackStart {
     private static final Set<String> WARM_HIT_QUERIES = Collections.newSetFromMap(com.music.spotui.cache.RecentMap.threadSafe(RECENT_START_QUERIES));
     private static final Set<String> RATE_LIMIT_QUERIES = Collections.newSetFromMap(com.music.spotui.cache.RecentMap.threadSafe(RECENT_START_QUERIES));
     private static final Map<String, Long> TRACK_LICENSE_REFUSALS = new ConcurrentHashMap<>();
-    private static final Map<String, Long> RECENT_LICENSE_REFUSAL_TRACKS = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, AtomicLong> AUDIT_COUNTS = new ConcurrentHashMap<>();
     private static final Object DIRECT_BEGIN_LOCK = new Object();
     private static final LinkedHashMap<String, Boolean> ATTEMPTED_DIRECT_TOKENS = new LinkedHashMap<>(16, 0.75f, true);
@@ -423,6 +420,7 @@ public final class PlaybackStart {
                     return true;
                 }
                 TRACK_LICENSE_REFUSALS.remove(key, trackUntil);
+                if (query != null && !query.isEmpty()) RATE_LIMIT_QUERIES.remove(query);
             }
         }
         return false;
@@ -507,32 +505,28 @@ public final class PlaybackStart {
                 || normalizedReason.contains("rate limit");
         long now = elapsedMs();
         String trackKey = canonicalSessionKey(query);
-        if (!is429 && !trackKey.isEmpty()) {
-            // Repeated refusals of different tracks on this device mean the license service does
-            // not accept its DRM module; the verdict lets routing skip Direct here.
-            DirectDeviceVerdict.noteRefusal(context, trackKey, reason);
-            // Isolate single-track license refusals (such as HTTP 403) so they do not block Direct
-            // for other tracks or pause extension prefetch. Escalate to global backoff only when
-            // multiple distinct tracks fail consecutively in a short window.
-            TRACK_LICENSE_REFUSALS.put(trackKey, now + TRACK_LICENSE_REFUSAL_TTL_MS);
-            RECENT_LICENSE_REFUSAL_TRACKS.entrySet().removeIf(e -> now - e.getValue() > LICENSE_CLUSTER_WINDOW_MS);
-            RECENT_LICENSE_REFUSAL_TRACKS.put(trackKey, now);
-            if (RECENT_LICENSE_REFUSAL_TRACKS.size() < LICENSE_CLUSTER_THRESHOLD) {
-                httpRateLimited = false;
-                lastBackoffReason = reason == null ? "license-refused" : reason;
-                auditEvent("direct_track_license_refused");
-                String msg = "Direct track license refusal isolated for " + trackKey
-                        + " (cluster=" + RECENT_LICENSE_REFUSAL_TRACKS.size() + "/" + LICENSE_CLUSTER_THRESHOLD + ")"
-                        + " reason=" + lastBackoffReason;
-                safeLogWarn(msg);
-                if (context != null) {
-                    try {
-                        ProtectedDiagnostics.record(context.getApplicationContext(), msg);
-                    } catch (Throwable ignored) {
-                    }
-                }
-                return;
+        if (!is429 && DirectDeviceVerdict.isDeviceRefusal(reason)) {
+            // A license refusal (HTTP 403) is about this track and this run, not a rate limit:
+            // keep the track selected for a few minutes, mark Direct declined for this run, and
+            // leave other tracks, extension prefetch and accounts alone.
+            DirectDeviceVerdict.noteRefusal(context, trackKey.isEmpty() ? query : trackKey, reason);
+            if (!trackKey.isEmpty()) {
+                TRACK_LICENSE_REFUSALS.put(trackKey, now + TRACK_LICENSE_REFUSAL_TTL_MS);
             }
+            httpRateLimited = false;
+            lastBackoffReason = reason == null ? "license-refused" : reason;
+            auditEvent("direct_track_license_refused");
+            String msg = "Direct track license refusal isolated for "
+                    + (trackKey.isEmpty() ? query : trackKey)
+                    + " (no global backoff) reason=" + lastBackoffReason;
+            safeLogWarn(msg);
+            if (context != null) {
+                try {
+                    ProtectedDiagnostics.record(context.getApplicationContext(), msg);
+                } catch (Throwable ignored) {
+                }
+            }
+            return;
         }
         int level = Math.min(backoffLevel + 1, BACKOFF_STEPS_MS.length);
         backoffLevel = level;
@@ -599,12 +593,12 @@ public final class PlaybackStart {
 
     public static synchronized void resetBackoffOnSuccess(Context context, String query) {
         observedLicenseRetryUntil = 0L;
-        RECENT_LICENSE_REFUSAL_TRACKS.clear();
         if (query != null) {
             RATE_LIMIT_QUERIES.remove(query);
             String key = canonicalSessionKey(query);
             if (!key.isEmpty()) TRACK_LICENSE_REFUSALS.remove(key);
         } else {
+            RATE_LIMIT_QUERIES.clear();
             TRACK_LICENSE_REFUSALS.clear();
         }
         if (backoffLevel > 0 || backoffUntilElapsedMs > 0L) {
@@ -2148,7 +2142,8 @@ public final class PlaybackStart {
                     for (int i = 0; i < samples; i++) {
                         float f = view.getFloat();
                         if (Float.isNaN(f)) f = 0f;
-                        int s = Math.round(Math.max(-1f, Math.min(1f, f)) * 32767f);
+                        // 32768 is what 16-bit sound was divided by when it became floating point.
+                        int s = Math.max(-32768, Math.min(32767, Math.round(f * 32768f)));
                         out[idx++] = (byte) (s & 0xff);
                         out[idx++] = (byte) ((s >> 8) & 0xff);
                     }

@@ -141,6 +141,13 @@ final class SoundProcessor extends BaseAudioProcessor {
         ownConfig = value;
     }
 
+    /** Whether the song on this processor's player has an effect, such as slowed or reverb, or is sung to. */
+    boolean hasOwnEffect() {
+        SoundEffect songFx = ownFx;
+        SoundEffect effect = songFx != null ? songFx : SoundFx.fx;
+        return effect.changesSound() || effect.changesSpeed() || Karaoke.stageFor(this) != null;
+    }
+
     /**
      * Says that the next flush only sets another speed or pitch. The player plays out what its steps
      * hold before that, so the next samples follow the last ones, and the equalizer, the reverb, the
@@ -463,7 +470,8 @@ final class SoundProcessor extends BaseAudioProcessor {
 
     /** The volume that the listener chose for the song [tag], as a factor. */
     private static double chosenGain(SongTag tag) {
-        return Math.pow(10, SoundFx.trackGainDb(tag.track) / 20);
+        float db = SoundFx.trackGainDb(tag.track);
+        return db <= Tune.MUTED ? 0 : Math.pow(10, db / 20);
     }
 
     /**

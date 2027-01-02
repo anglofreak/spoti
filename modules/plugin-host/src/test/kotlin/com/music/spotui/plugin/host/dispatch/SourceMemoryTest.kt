@@ -89,6 +89,42 @@ class SourceMemoryTest {
         assertEquals("requests before the first pause", SourceMemory.SERVER_FAILURE_STREAK, asked)
     }
 
+    /** A source whose copy of the song is at hand refused it: that passes sooner than a real refusal. */
+    @Test
+    fun aRefusalOfAKeptSongIsShort() {
+        val memory = started()
+        memory.refuse("a", "kept")
+        memory.refuse("a", "missing")
+        memory.noteHadTrack("a", track("kept"))
+        now += SourceFailures.TRACK_MISS_COOLDOWN_MS + 1L
+        assertEquals(0L, memory.unavailableRemainingMs("a", track("kept"), TIER))
+        assertTrue(memory.unavailableRemainingMs("a", track("missing"), TIER) > 0L)
+    }
+
+    /** A service that finds the song and has no free server for it may have one in a moment. */
+    @Test
+    fun aServiceWithoutAFreeServerIsAskedAgain() {
+        val memory = started()
+        val busy = PluginError(PluginContract.ErrorCode.ERROR_NOT_FOUND, "no available instance", userMessage = "One doesn't have this track")
+        val answer = PluginHostError.PluginReported("one", busy)
+        memory.noteExtensionOutcome("one", track("first"), TIER, PluginHostResult.Failure(answer))
+        assertFalse(memory.isKnownUnavailable("one", track("first")))
+        assertFalse(answer.tellsNoFile)
+        assertEquals("One could not be reached", SourceFailures.pinnedFailureMessage("One", answer))
+    }
+
+    /** Refusals from before they were told apart are asked for again; what else was kept stays. */
+    @Test
+    fun olderRefusalsAreAskedForAgain() {
+        unavailable.parentFile!!.mkdirs()
+        val until = now + 60_000L
+        val song = "spotify:track:${"good".padEnd(22, 'x')}|$TIER"
+        unavailable.writeText("S\tone\t$now\n$until\ttwo|$song\n")
+        val memory = started()
+        assertFalse(memory.isKnownUnavailable("two", track("good")))
+        assertTrue(memory.servedRecently("one"))
+    }
+
     @Test
     fun recordsEndWithTheirTime() {
         val memory = started()
@@ -105,7 +141,7 @@ class SourceMemoryTest {
         val until = now + 60_000L
         val song = "spotify:track:${"good".padEnd(22, 'x')}|$TIER"
         misses.writeText("\nno time\nx\tone|spotify:track:a|$TIER\n$until\tone|$song\n")
-        unavailable.writeText("W\n$until\nW\tx\ty\nS\tone\tx\n$until\ttwo|$song\n")
+        unavailable.writeText("V\t2\nW\n$until\nW\tx\ty\nS\tone\tx\n$until\ttwo|$song\n")
         val memory = started()
         assertTrue(memory.isKnownUnavailable("one", track("good")))
         assertTrue(memory.isKnownUnavailable("two", track("good")))

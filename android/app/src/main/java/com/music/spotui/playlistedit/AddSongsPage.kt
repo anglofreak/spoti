@@ -106,11 +106,13 @@ import com.music.spotui.ui.components.glassTint
 import com.music.spotui.ui.components.rememberGlassArea
 import com.music.spotui.ui.components.rememberGlassBackdrop
 import com.music.spotui.ui.create.EdgeToEdgeWindow
+import com.music.spotui.ui.navigation.PageInOwnWindow
 import com.music.spotui.ui.theme.AppBackground
 import com.music.spotui.ui.theme.AppSans
 import com.music.spotui.ui.theme.ZiroRed
 import com.music.spotui.ui.theme.ZiroTextPrimary
 import com.music.spotui.ui.theme.ZiroTextSecondary
+import com.music.spotui.ui.window.DialogBarSignsOver
 import com.music.spotui.ui.window.insideWindow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -219,6 +221,7 @@ internal fun AddSongsPage(target: PlaylistEdit.Target, engines: EngineSearch = r
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         EdgeToEdgeWindow(resize = true)
+        DialogBarSignsOver(AppBackground)
         CoversWindowsBelow()
         QuietDialogWindow()
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -233,55 +236,59 @@ internal fun AddSongsPage(target: PlaylistEdit.Target, engines: EngineSearch = r
                 .background(AppBackground)
                 .graphicsLayer { alpha = appear.value },
         ) {
-            Column(Modifier.fillMaxSize().insideWindow()) {
-                EditPageTopBar(title = Lang.t(if (PlaylistEdit.isLiked(target)) "Add to Liked Songs" else "Add to this playlist"), onBack = { finish() })
-                SearchProgressLine(running = searching && search.isBusy(query))
-                Box(Modifier.weight(1f).fillMaxWidth().imePadding()) {
-                    val engineChips = searching && !engines.extensionsOpen
-                    val chips = !engineChips || engines.chips.isNotEmpty()
-                    val top = animateDpAsState(if (chips) chipsHeight() else 0.dp, tween(CHIPS_MS), label = "chips height")
-                    val padding = remember(navBottom) { PaddingValues(bottom = navBottom + 72.dp) }
-                    val shown = (browser?.engine?.id ?: if (searching) engines.chosen else source.name) + if (searching) ":search" else ""
-                    // Each list keeps its own scroll position object, so switching starts at the top.
-                    Box(Modifier.fillMaxSize().glassBackdrop(backdrop).startsAt(top)) {
-                        key(shown) {
-                            when {
-                                browser?.engine?.id == PhoneMusic.ID && !phoneReadable -> LocalPermissionCard(Modifier.padding(padding))
-                                searching -> FoundSongs(search, query, padding, browser, marked = engineChips && engines.chosen == EngineSearch.ALL, added, ::toggle)
-                                browser != null -> ExtensionShelf(browser, padding, added::stateOf, ::toggle)
-                                else -> OfferedSongs(lists, source, padding, added, ::toggle)
+            PageInOwnWindow {
+                Box(Modifier.fillMaxSize()) {
+                    Column(Modifier.fillMaxSize().insideWindow()) {
+                        EditPageTopBar(title = Lang.t(if (PlaylistEdit.isLiked(target)) "Add to Liked Songs" else "Add to this playlist"), onBack = { finish() })
+                        SearchProgressLine(running = searching && search.isBusy(query))
+                        Box(Modifier.weight(1f).fillMaxWidth().imePadding()) {
+                            val engineChips = searching && !engines.extensionsOpen
+                            val chips = !engineChips || engines.chips.isNotEmpty()
+                            val top = animateDpAsState(if (chips) chipsHeight() else 0.dp, tween(CHIPS_MS), label = "chips height")
+                            val padding = remember(navBottom) { PaddingValues(bottom = navBottom + 72.dp) }
+                            val shown = (browser?.engine?.id ?: if (searching) engines.chosen else source.name) + if (searching) ":search" else ""
+                            // Each list keeps its own scroll position object, so switching starts at the top.
+                            Box(Modifier.fillMaxSize().glassBackdrop(backdrop).startsAt(top)) {
+                                key(shown) {
+                                    when {
+                                        browser?.engine?.id == PhoneMusic.ID && !phoneReadable -> LocalPermissionCard(Modifier.padding(padding))
+                                        searching -> FoundSongs(search, query, padding, browser, marked = engineChips && engines.chosen == EngineSearch.ALL, added, ::toggle)
+                                        browser != null -> ExtensionShelf(browser, padding, added::stateOf, ::toggle)
+                                        else -> OfferedSongs(lists, source, padding, added, ::toggle)
+                                    }
+                                }
+                            }
+                            // The chips stand above the list and are read out before it.
+                            val first = Modifier.semantics {
+                                isTraversalGroup = true
+                                traversalIndex = -1f
+                            }
+                            androidx.compose.animation.AnimatedVisibility(chips, first, enter = fadeIn(tween(160)), exit = fadeOut(tween(90))) {
+                                if (engineChips && engines.chips.isNotEmpty()) {
+                                    EngineChips(engines)
+                                } else {
+                                    // Liked Songs offers no list of its own songs to add to itself.
+                                    val sources = if (PlaylistEdit.isLiked(target)) AddSource.entries - AddSource.LIKED else AddSource.entries
+                                    SourceChips(sources, source, ::choose, engines)
+                                }
                             }
                         }
                     }
-                    // The chips stand above the list and are read out before it.
-                    val first = Modifier.semantics {
-                        isTraversalGroup = true
-                        traversalIndex = -1f
-                    }
-                    androidx.compose.animation.AnimatedVisibility(chips, first, enter = fadeIn(tween(160)), exit = fadeOut(tween(90))) {
-                        if (engineChips && engines.chips.isNotEmpty()) {
-                            EngineChips(engines)
-                        } else {
-                            // Liked Songs offers no list of its own songs to add to itself.
-                            val sources = if (PlaylistEdit.isLiked(target)) AddSource.entries - AddSource.LIKED else AddSource.entries
-                            SourceChips(sources, source, ::choose, engines)
-                        }
-                    }
+                    // The field floats over the list as a pane of glass, with no strip behind it.
+                    AddSearchField(
+                        focusRequester = searchFocus,
+                        query = query,
+                        onChange = { query = it },
+                        onSearch = { keyboard?.hide() },
+                        glass = rememberGlassArea(backdrop),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .imePadding()
+                            .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                    )
                 }
             }
-            // The field floats over the list as a pane of glass, with no strip behind it.
-            AddSearchField(
-                focusRequester = searchFocus,
-                query = query,
-                onChange = { query = it },
-                onSearch = { keyboard?.hide() },
-                glass = rememberGlassArea(backdrop),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .imePadding()
-                    .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
-            )
         }
         noted?.let { song ->
             OutsideSongSheet(song) {
@@ -363,7 +370,7 @@ private fun Modifier.startsAt(top: State<Dp>): Modifier = this
  * while text is entered.
  */
 @Composable
-private fun AddSearchField(
+internal fun AddSearchField(
     focusRequester: FocusRequester,
     query: String,
     onChange: (String) -> Unit,

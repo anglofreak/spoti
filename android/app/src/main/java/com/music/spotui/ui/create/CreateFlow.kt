@@ -12,7 +12,11 @@
 package com.music.spotui.ui.create
 
 import android.view.WindowManager
+import androidx.compose.foundation.layout.widthIn
 import com.music.spotui.stream.Lang
+import com.music.spotui.ui.smart.CardGlyph
+import com.music.spotui.ui.smart.SmartFlow
+import com.music.spotui.ui.smart.SmartGlyphs
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -32,20 +36,27 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -90,6 +101,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.navigation.NavController
 import com.metrolist.spotify.Spotify
 import com.music.spotui.data.api.SpotifyTokenProvider
+import com.music.spotui.playlistedit.PrivatePlaylist
 import com.music.spotui.stream.HomeGlow
 import com.music.spotui.ui.components.CoversWindowsBelow
 import com.music.spotui.ui.navigation.playlistRoute
@@ -98,6 +110,7 @@ import com.music.spotui.ui.theme.AppTitle
 import com.music.spotui.ui.theme.ZiroRed
 import com.music.spotui.ui.window.DialogNavigationButtonsOver
 import com.music.spotui.ui.window.insideWindow
+import com.music.spotui.ui.window.windowLayout
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -155,11 +168,15 @@ object CreateFlow {
 /** Draws whichever part of the create flow is open. Placed once at the root of the app. */
 @Composable
 fun CreateFlowHost(navController: NavController) {
+    val pickedFor = LocalContext.current
     // The system file picker for "Import from file". Several providers label CSV files as plain
     // text or as a generic binary type, so those types are offered too.
     val pickFile = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
-    ) { uri -> if (uri != null) CreateFlow.importUri = uri }
+    ) { uri ->
+        // A file with rules makes a smart playlist; every other one is a list of songs.
+        if (uri != null) SmartFlow.open(pickedFor, uri, CreateFlow.folder.orEmpty(), navController) { CreateFlow.importUri = uri }
+    }
     if (CreateFlow.menu) {
         CreateMenu(
             onPlaylist = {
@@ -174,11 +191,19 @@ fun CreateFlowHost(navController: NavController) {
                 CreateFlow.menu = false
                 CreateFlow.ai = true
             },
+            onSmart = {
+                CreateFlow.menu = false
+                SmartFlow.choose(CreateFlow.folder)
+            },
             onImport = {
                 CreateFlow.menu = false
                 runCatching { pickFile.launch(ImportMimeTypes) }.onFailure {
                     com.music.spotui.update.AppNotice.error(Lang.t("No file picker available"))
                 }
+            },
+            onJam = {
+                CreateFlow.menu = false
+                com.music.spotui.room.RoomUi.show(pickedFor)
             },
             onDismiss = { CreateFlow.menu = false },
         )
@@ -235,7 +260,7 @@ fun CreateFlowHost(navController: NavController) {
 
 // ── Shared look ────────────────────────────────────────────────────────
 
-private val CardColor = Color(0xFF262626)
+internal val CardColor = Color(0xFF262626)
 private val RowIconColor = Color(0xFF3A3A3A)
 private val Muted = Color(0xFFB3B3B3)
 
@@ -247,7 +272,13 @@ private val ImportMimeTypes = arrayOf(
     "text/plain",
     "application/csv",
     "application/vnd.ms-excel",
+    "audio/x-mpegurl",
+    "audio/mpegurl",
+    "application/vnd.apple.mpegurl",
+    "application/x-mpegurl",
     "application/octet-stream",
+    // The rules of a smart playlist.
+    "application/json",
 )
 
 /** Makes a full-screen dialog window draw edge to edge without the platform dim. Its bottom has the colour [bottom]. */
@@ -280,7 +311,8 @@ internal fun glowColor(): Color {
 
 /**
  * Floating bottom card dialog that slides up over the active screen and closes smoothly when
- * dismissed or when [closeAndRun] is invoked by a child row.
+ * dismissed or when [closeAndRun] is invoked by a child row. In a low window it is as narrow as
+ * Spotify's own and ends below the status bar.
  */
 @Composable
 internal fun BottomCardDialog(
@@ -307,6 +339,7 @@ internal fun BottomCardDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         EdgeToEdgeWindow(resize = false, bottom = containerColor)
+        val low = windowLayout().lowLandscape
         Box(
             Modifier
                 .fillMaxSize()
@@ -324,15 +357,17 @@ internal fun BottomCardDialog(
                 Column(
                     Modifier
                         .insideWindow()
+                        .then(if (low) Modifier.statusBarsPadding().widthIn(max = LowCardWidth) else Modifier)
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(start = 12.dp, end = 12.dp, bottom = 14.dp)
+                        .padding(start = 12.dp, end = 12.dp, bottom = if (low) 6.dp else 14.dp)
                         .shadow(shadowElevation, RoundedCornerShape(22.dp), ambientColor = Color.Black, spotColor = Color.Black)
                         .clip(RoundedCornerShape(22.dp))
                         .background(containerColor)
                         .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(22.dp))
                         // Taps on the card itself do not close it.
                         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                        .then(if (low) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                         .padding(vertical = 10.dp),
                 ) {
                     content(::close)
@@ -342,12 +377,15 @@ internal fun BottomCardDialog(
     }
 }
 
+/** The width of the card in a low window. */
+private val LowCardWidth = 456.dp
+
 /**
  * The overlay shown by the add button: a card at the bottom of the screen with the ways to
  * create a playlist. The page behind stays as it is; a tap anywhere outside the card closes it.
  */
 @Composable
-private fun CreateMenu(onPlaylist: () -> Unit, onFolder: () -> Unit, onAi: () -> Unit, onImport: () -> Unit, onDismiss: () -> Unit) {
+private fun CreateMenu(onPlaylist: () -> Unit, onFolder: () -> Unit, onAi: () -> Unit, onSmart: () -> Unit, onImport: () -> Unit, onJam: () -> Unit, onDismiss: () -> Unit) {
     BottomCardDialog(containerColor = CardColor, shadowElevation = 28.dp, onDismiss = onDismiss) { close ->
         MenuRow(
             title = "Playlist",
@@ -376,15 +414,35 @@ private fun CreateMenu(onPlaylist: () -> Unit, onFolder: () -> Unit, onAi: () ->
             onClick = { close(onAi) },
         )
         MenuRow(
+            title = Lang.t("Smart playlist"),
+            subtitle = Lang.t("A playlist that follows your rules"),
+            icon = { CardGlyph(SmartGlyphs.Smart) },
+            onClick = { close(onSmart) },
+        )
+        MenuRow(
             title = Lang.t("Import from file"),
             subtitle = Lang.t("Turn a CSV export from another service into a playlist"),
             icon = { ImportGlyph(Modifier.size(28.dp)) },
             onClick = { close(onImport) },
         )
+        MenuRow(
+            title = Lang.t("Listen together"),
+            subtitle = Lang.t("Listen together from anywhere"),
+            icon = {
+                androidx.compose.material3.Icon(
+                    com.music.spotui.ui.components.MenuGlyphs.Jam,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(28.dp),
+                )
+            },
+            onClick = { close(onJam) },
+        )
     }
 }
+
 @Composable
-private fun MenuRow(
+internal fun MenuRow(
     title: String,
     subtitle: String,
     icon: @Composable () -> Unit,
@@ -392,31 +450,33 @@ private fun MenuRow(
     badge: Boolean = false,
     iconBackground: Boolean = true,
 ) {
+    // A low window has room for all rows when each takes less.
+    val low = windowLayout().lowLandscape
     Row(
         Modifier
             .fillMaxWidth()
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(horizontal = if (low) 16.dp else 20.dp, vertical = if (low) 8.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             Modifier
-                .size(64.dp)
+                .size(if (low) 48.dp else 64.dp)
                 .clip(CircleShape)
                 .background(if (iconBackground) RowIconColor else Color.Transparent),
             contentAlignment = Alignment.Center,
         ) { icon() }
-        Spacer(Modifier.width(18.dp))
+        Spacer(Modifier.width(if (low) 14.dp else 18.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text(title, color = Color.White, fontSize = if (low) 16.sp else 20.sp, fontWeight = FontWeight.Bold)
                 if (badge) {
                     Spacer(Modifier.width(9.dp))
                     AiBadge()
                 }
             }
-            Spacer(Modifier.height(3.dp))
-            Text(subtitle, color = Muted, fontSize = 15.sp, lineHeight = 19.sp)
+            Spacer(Modifier.height(if (low) 1.dp else 3.dp))
+            Text(subtitle, color = Muted, fontSize = if (low) 13.sp else 15.sp, lineHeight = if (low) 16.sp else 19.sp)
         }
     }
 }
@@ -512,7 +572,7 @@ private fun NoteGlyph(modifier: Modifier) {
  * suggested name is selected and the keyboard opens at once, so typing replaces it.
  */
 @Composable
-internal fun NamePlaylistScreen(initial: String, onCreated: (String, String) -> Unit, onDismiss: () -> Unit) {
+internal fun NamePlaylistScreen(initial: String, onCreated: (String, String) -> Unit, onDismiss: () -> Unit, own: Boolean = false) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
@@ -524,7 +584,9 @@ internal fun NamePlaylistScreen(initial: String, onCreated: (String, String) -> 
     val glow = glowColor()
     val appear by animateFloatAsState(if (shown) 1f else 0f, tween(260), label = "name-appear")
 
-    LaunchedEffect(Unit) {
+    // The name keeps its focus when the phone is turned, which places it anew.
+    val low = windowLayout().lowLandscape
+    LaunchedEffect(low) {
         shown = true
         delay(120)
         focus.requestFocus()
@@ -537,12 +599,12 @@ internal fun NamePlaylistScreen(initial: String, onCreated: (String, String) -> 
         creating = true
         error = null
         scope.launch {
-            val id = runCatching {
+            val id = if (own) PrivatePlaylist.create(context, name) else runCatching {
                 check(SpotifyTokenProvider.ensureToken(context.applicationContext)) { "signed out" }
                 Spotify.createPlaylist(name).getOrThrow().id
-            }.getOrNull()
+            }.getOrNull()?.takeIf { it.isNotBlank() }
             creating = false
-            if (id.isNullOrBlank()) {
+            if (id == null) {
                 error = "Couldn't create the playlist. Check your connection and try again."
             } else {
                 keyboard?.hide()
@@ -574,16 +636,7 @@ internal fun NamePlaylistScreen(initial: String, onCreated: (String, String) -> 
                     ),
                 ),
         ) {
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .insideWindow()
-                    .statusBarsPadding()
-                    .imePadding()
-                    .padding(horizontal = 32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
+            val title = @Composable {
                 Text(
                     "Give your playlist a name",
                     color = Color.White.copy(alpha = appear),
@@ -591,72 +644,77 @@ internal fun NamePlaylistScreen(initial: String, onCreated: (String, String) -> 
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center,
                 )
-                Spacer(Modifier.height(34.dp))
-                BasicTextField(
-                    value = value,
-                    onValueChange = { if (it.text.length <= 100) value = it },
-                    enabled = !creating,
-                    singleLine = true,
-                    cursorBrush = SolidColor(Color.White),
-                    textStyle = TextStyle(
-                        color = Color.White,
-                        fontFamily = AppTitle,
-                        fontSize = 36.sp,
-                        fontWeight = FontWeight.Black,
-                        textAlign = TextAlign.Center,
-                    ),
-                    keyboardOptions = KeyboardOptions(
-                        capitalization = KeyboardCapitalization.Sentences,
-                        imeAction = ImeAction.Done,
-                    ),
-                    keyboardActions = KeyboardActions(onDone = { create() }),
-                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
-                    decorationBox = { inner ->
-                        Column {
-                            Box(Modifier.fillMaxWidth().padding(bottom = 10.dp), contentAlignment = Alignment.Center) { inner() }
-                            Box(Modifier.fillMaxWidth().height(1.5.dp).background(Color.White.copy(alpha = 0.45f)))
-                        }
-                    },
-                )
-                AnimatedVisibility(visible = error != null) {
-                    Text(
-                        error.orEmpty(),
-                        color = Color(0xFFFFB4BC),
-                        fontSize = 14.sp,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(top = 14.dp),
-                    )
-                }
-                Spacer(Modifier.height(36.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(50))
-                            .border(1.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(50))
-                            .clickable(enabled = !creating, role = Role.Button) {
-                                keyboard?.hide()
-                                onDismiss()
+            }
+            val field = @Composable {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    BasicTextField(
+                        value = value,
+                        onValueChange = { if (it.text.length <= 100) value = it },
+                        enabled = !creating,
+                        singleLine = true,
+                        cursorBrush = SolidColor(Color.White),
+                        textStyle = TextStyle(
+                            color = Color.White,
+                            fontFamily = AppTitle,
+                            fontSize = 36.sp,
+                            fontWeight = FontWeight.Black,
+                            textAlign = TextAlign.Center,
+                        ),
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Sentences,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { create() }),
+                        modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                        decorationBox = { inner ->
+                            Column {
+                                Box(Modifier.fillMaxWidth().padding(bottom = 10.dp), contentAlignment = Alignment.Center) { inner() }
+                                Box(Modifier.fillMaxWidth().height(1.5.dp).background(Color.White.copy(alpha = 0.45f)))
                             }
-                            .padding(horizontal = 30.dp, vertical = 14.dp),
-                    ) {
-                        Text("Cancel", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    }
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(ZiroRed)
-                            .clickable(enabled = !creating, role = Role.Button) { create() }
-                            .padding(horizontal = 30.dp, vertical = 14.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (creating) {
-                            CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.4.dp)
-                        } else {
-                            Text("Create", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        }
+                        },
+                    )
+                    AnimatedVisibility(visible = error != null) {
+                        Text(
+                            error.orEmpty(),
+                            color = Color(0xFFFFB4BC),
+                            fontSize = 14.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(top = 14.dp),
+                        )
                     }
                 }
-                Spacer(Modifier.height(18.dp))
+            }
+            val cancel = @Composable {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .border(1.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(50))
+                        .clickable(enabled = !creating, role = Role.Button) {
+                            keyboard?.hide()
+                            onDismiss()
+                        }
+                        .padding(horizontal = 30.dp, vertical = 14.dp),
+                ) {
+                    Text("Cancel", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            val make = @Composable {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(ZiroRed)
+                        .clickable(enabled = !creating, role = Role.Button) { create() }
+                        .padding(horizontal = 30.dp, vertical = 14.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (creating) {
+                        CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.4.dp)
+                    } else {
+                        Text("Create", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            val design = @Composable {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
@@ -672,6 +730,51 @@ internal fun NamePlaylistScreen(initial: String, onCreated: (String, String) -> 
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                     )
+                }
+            }
+            // Beside the keyboard a low window has room for the title and the name only, so the
+            // buttons stand at both ends of the title there.
+            if (low) {
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
+                        .imePadding()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        cancel()
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { title() }
+                        make()
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    field()
+                    Spacer(Modifier.height(16.dp))
+                    design()
+                }
+            } else {
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .insideWindow()
+                        .statusBarsPadding()
+                        .imePadding()
+                        .padding(horizontal = 32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    title()
+                    Spacer(Modifier.height(34.dp))
+                    field()
+                    Spacer(Modifier.height(36.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        cancel()
+                        make()
+                    }
+                    Spacer(Modifier.height(18.dp))
+                    design()
                 }
             }
         }

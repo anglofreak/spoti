@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
+import com.music.spotui.stream.Lang
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -53,6 +54,13 @@ import kotlin.math.roundToInt
  */
 fun Modifier.scrollingText(text: String, rounds: Int, restMs: Long = 1_200L): Modifier =
     this then ScrollingTextElement(text, rounds, restMs)
+
+/**
+ * Lets a [name] of one line that ends in "…" be read as a whole while [now]: it is moved through its
+ * place [rounds] times, as [scrollingText] does. At other times the line is left as it is.
+ */
+fun Modifier.readWhole(name: String, now: Boolean, rounds: Int = 3): Modifier =
+    if (now) redrawnAlone(room = 4.dp).scrollingText(Lang.name(name), rounds) else this
 
 private data class ScrollingTextElement(val text: String, val rounds: Int, val restMs: Long) :
     ModifierNodeElement<ScrollingTextNode>() {
@@ -120,7 +128,8 @@ private class ScrollingTextNode(private var what: ScrollingTextElement) : Modifi
     override fun ContentDrawScope.draw() {
         if (width <= room) return drawContent()
         val (first, second) = scrolledPlaces(moved, width, room, rtl)
-        clipRect {
+        // A node that measures and draws draws in the size of its content, which is the whole line here.
+        clipRect(right = room.toFloat()) {
             if (first < room && first + width > 0) translate(left = first.toFloat()) { this@draw.drawContent() }
             if (second < room && second + width > 0) translate(left = second.toFloat()) { this@draw.drawContent() }
         }

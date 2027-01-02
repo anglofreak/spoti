@@ -460,7 +460,7 @@ private fun PromptStage(
                 Spacer(Modifier.height(16.dp))
                 OptionLabel("Mix")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Chip("My favourites", selected = mix == AiMix.FAVOURITES) { onMix(AiMix.FAVOURITES) }
+                    Chip("My favorites", selected = mix == AiMix.FAVOURITES) { onMix(AiMix.FAVOURITES) }
                     Chip("Balanced", selected = mix == AiMix.BALANCED) { onMix(AiMix.BALANCED) }
                     Chip("Discover", selected = mix == AiMix.DISCOVER) { onMix(AiMix.DISCOVER) }
                 }

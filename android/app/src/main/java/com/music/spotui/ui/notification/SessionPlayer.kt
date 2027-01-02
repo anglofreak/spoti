@@ -22,6 +22,8 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.exoplayer.ExoPlayer
+import com.music.spotui.audio.OutputVolume
+import com.music.spotui.audio.PauseFade
 import com.music.spotui.auto.CarArtwork
 import com.music.spotui.auto.CarQueue
 import com.music.spotui.cast.SpeakerCast
@@ -78,14 +80,26 @@ internal class SessionPlayer(base: Player, private val service: PlaybackService)
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-            delegate.onPlayWhenReadyChanged(getPlayWhenReady(), reason)
+            val reported = getPlayWhenReady()
+            if (fadePauseToldReady && !reported) {
+                if (!playWhenReady) fadePauseToldReady = false
+                return
+            }
+            fadePauseToldReady = false
+            delegate.onPlayWhenReadyChanged(reported, reason)
         }
 
         // Delegation leaves out the methods that Java interfaces have a body for, which are all
         // of this one, so each event the session needs has its method here. Without these three
         // the position on the lock screen ran on while a call held the audio, or at another speed.
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            delegate.onIsPlayingChanged(isPlaying())
+            val reported = isPlaying()
+            if (fadePauseToldPlaying && !reported) {
+                if (!wrappedPlayer.playWhenReady) fadePauseToldPlaying = false
+                return
+            }
+            fadePauseToldPlaying = false
+            delegate.onIsPlayingChanged(reported)
         }
 
         override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
@@ -336,7 +350,7 @@ internal class SessionPlayer(base: Player, private val service: PlaybackService)
     // playback service stays in the foreground while it plays, and volume keys reach it.
 
     override fun isPlaying(): Boolean =
-        SpeakerCast.isPlaying() ?: super.isPlaying()
+        SpeakerCast.isPlaying() ?: (super.isPlaying() && !PauseFade.toPause(wrappedPlayer))
 
     override fun getCurrentPosition(): Long =
         SpeakerCast.positionMs()
@@ -350,26 +364,26 @@ internal class SessionPlayer(base: Player, private val service: PlaybackService)
         SpeakerCast.positionMs() ?: super.getBufferedPosition()
 
     override fun getDeviceInfo(): DeviceInfo =
-        if (SpeakerCast.active) {
-            DeviceInfo.Builder(DeviceInfo.PLAYBACK_TYPE_REMOTE).setMinVolume(0).setMaxVolume(CAST_VOLUME_STEPS).build()
+        if (OutputVolume.isActive) {
+            DeviceInfo.Builder(DeviceInfo.PLAYBACK_TYPE_REMOTE).setMinVolume(0).setMaxVolume(OutputVolume.steps).build()
         } else {
             super.getDeviceInfo()
         }
 
     override fun getDeviceVolume(): Int =
-        if (SpeakerCast.active) {
-            SpeakerCast.volumeSteps(CAST_VOLUME_STEPS)
+        if (OutputVolume.isActive) {
+            OutputVolume.step
         } else {
             super.getDeviceVolume()
         }
 
     override fun isDeviceMuted(): Boolean =
-        if (SpeakerCast.active) false else super.isDeviceMuted()
+        if (OutputVolume.isActive) false else super.isDeviceMuted()
 
     @Deprecated("Deprecated in Player")
     override fun setDeviceVolume(volume: Int) {
-        if (SpeakerCast.active) {
-            SpeakerCast.setVolume(volume / CAST_VOLUME_STEPS.toFloat())
+        if (OutputVolume.isActive) {
+            OutputVolume.setStep(volume)
         } else {
             @Suppress("DEPRECATION")
             super.setDeviceVolume(volume)
@@ -377,8 +391,8 @@ internal class SessionPlayer(base: Player, private val service: PlaybackService)
     }
 
     override fun setDeviceVolume(volume: Int, flags: Int) {
-        if (SpeakerCast.active) {
-            SpeakerCast.setVolume(volume / CAST_VOLUME_STEPS.toFloat())
+        if (OutputVolume.isActive) {
+            OutputVolume.setStep(volume)
         } else {
             super.setDeviceVolume(volume, flags)
         }
@@ -387,21 +401,21 @@ internal class SessionPlayer(base: Player, private val service: PlaybackService)
     @Deprecated("Deprecated in Player")
     override fun increaseDeviceVolume() {
         @Suppress("DEPRECATION")
-        if (!SpeakerCast.adjustVolume(true)) super.increaseDeviceVolume()
+        if (!OutputVolume.adjust(true)) super.increaseDeviceVolume()
     }
 
     override fun increaseDeviceVolume(flags: Int) {
-        if (!SpeakerCast.adjustVolume(true)) super.increaseDeviceVolume(flags)
+        if (!OutputVolume.adjust(true)) super.increaseDeviceVolume(flags)
     }
 
     @Deprecated("Deprecated in Player")
     override fun decreaseDeviceVolume() {
         @Suppress("DEPRECATION")
-        if (!SpeakerCast.adjustVolume(false)) super.decreaseDeviceVolume()
+        if (!OutputVolume.adjust(false)) super.decreaseDeviceVolume()
     }
 
     override fun decreaseDeviceVolume(flags: Int) {
-        if (!SpeakerCast.adjustVolume(false)) super.decreaseDeviceVolume(flags)
+        if (!OutputVolume.adjust(false)) super.decreaseDeviceVolume(flags)
     }
 
     /** Tells the session that the Cast speaker's state, the output or its volume changed. */
@@ -419,6 +433,34 @@ internal class SessionPlayer(base: Player, private val service: PlaybackService)
             listener.onPlaybackStateChanged(playbackState)
             listener.onPlayWhenReadyChanged(playWhenReady, Player.PLAY_WHEN_READY_CHANGE_REASON_REMOTE)
             listener.onIsPlayingChanged(playing)
+        }
+    }
+
+    private var fadePauseToldReady = false
+    private var fadePauseToldPlaying = false
+
+    /** Tells the session that a pause was decided, or taken back, while the player still fades (see [PauseFade]). */
+    fun pauseReported() = onMain {
+        val playWhenReady = getPlayWhenReady()
+        val playing = isPlaying()
+        val toPause = PauseFade.toPause(wrappedPlayer)
+        fadePauseToldReady = toPause && !playWhenReady
+        fadePauseToldPlaying = toPause && !playing
+        sessionListeners.forEach { listener ->
+            listener.onPlayWhenReadyChanged(playWhenReady, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+            listener.onIsPlayingChanged(playing)
+        }
+    }
+
+    /** Tells the session that the volume of the output changed, or whose volume the keys change. */
+    fun volumeChanged() = onMain {
+        val info = getDeviceInfo()
+        val volume = getDeviceVolume()
+        val commands = getAvailableCommands()
+        sessionListeners.forEach { listener ->
+            listener.onAvailableCommandsChanged(commands)
+            listener.onDeviceInfoChanged(info)
+            listener.onDeviceVolumeChanged(volume, false)
         }
     }
 
@@ -543,7 +585,7 @@ internal class SessionPlayer(base: Player, private val service: PlaybackService)
 
     override fun getPlayWhenReady(): Boolean {
         SpeakerCast.isPlaying()?.let { return it }
-        return showsStart() || super.getPlayWhenReady()
+        return showsStart() || (super.getPlayWhenReady() && !PauseFade.toPause(wrappedPlayer))
     }
 
     override fun hasNextMediaItem(): Boolean = true
@@ -566,6 +608,7 @@ internal class SessionPlayer(base: Player, private val service: PlaybackService)
         }
         if (SongPlayer.forwardSeekToRemote(positionMs)) return
         ResumePoint.noteSeek()
+        com.music.spotui.abloop.AbLoops.sought(positionMs)
         if (SongPlayer.seekDirect(positionMs)) return
         local()
     }
@@ -633,26 +676,26 @@ internal class SessionPlayer(base: Player, private val service: PlaybackService)
 
     override fun getAvailableCommands(): Player.Commands {
         val base = augmentSessionAvailableCommands(super.getAvailableCommands())
-        if (!SpeakerCast.active) return base
-        return base.buildUpon().apply { for (command in CAST_VOLUME_COMMANDS) add(command) }.build()
+        if (!OutputVolume.isActive) return base
+        return base.buildUpon().apply { for (command in OUTPUT_VOLUME_COMMANDS) add(command) }.build()
     }
 
     override fun isCommandAvailable(command: Int): Boolean =
         isForcedSessionTransportCommand(command) ||
-            (SpeakerCast.active && command in CAST_VOLUME_COMMANDS) ||
+            (OutputVolume.isActive && command in OUTPUT_VOLUME_COMMANDS) ||
             super.isCommandAvailable(command)
 
     override fun play() {
-        if (!service.showingWeb) SongPlayer.play() else super.play()
+        if (!service.showingWeb) SongPlayer.playByListener() else super.play()
     }
 
     override fun pause() {
-        if (!service.showingWeb) SongPlayer.pause() else super.pause()
+        if (!service.showingWeb) SongPlayer.pauseByListener() else super.pause()
     }
 
     override fun setPlayWhenReady(playWhenReady: Boolean) {
         if (!service.showingWeb) {
-            if (playWhenReady) SongPlayer.play() else SongPlayer.pause()
+            if (playWhenReady) SongPlayer.playByListener() else SongPlayer.pauseByListener()
         } else {
             super.setPlayWhenReady(playWhenReady)
         }

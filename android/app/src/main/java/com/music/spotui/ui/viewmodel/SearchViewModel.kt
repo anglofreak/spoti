@@ -22,6 +22,7 @@ import com.music.spotui.data.entity.SearchResults
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.di.CurrentSongState
 import com.music.spotui.play.ListEnd
+import com.music.spotui.stream.PlaybackQueue
 import com.music.spotui.ui.repository.AppRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -89,6 +90,11 @@ class SearchViewModel @Inject constructor(
         ListEnd.repository = repository
         currentSongState.replaceQueueByUser(listOf(song))
         ListEnd.startRadio(currentSongState, song)
+    }
+
+    /** Appends [song] to the queue ("Add to queue"). */
+    fun addToQueue(song: SongsModel) {
+        PlaybackQueue.enqueue(currentSongState, song)
     }
 
     fun updateSongState(coverUri: String, title: String, singer: String, playingState: Boolean, songId: Int, songIndex: Int = 0, album: String = "") {

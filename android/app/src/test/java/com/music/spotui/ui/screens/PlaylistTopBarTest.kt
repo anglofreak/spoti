@@ -11,10 +11,10 @@
 package com.music.spotui.ui.screens
 
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import com.music.spotui.di.CoverPaletteColors
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -37,9 +37,6 @@ class PlaylistTopBarTest {
         playCenter = Offset(330f, 600f)
         playRadius = 29f
     }
-
-    @After
-    fun clearFind() = PlaylistFindState.set(false)
 
     @Test
     fun aPinnedCoverShrinksBetweenThePinLineAndTheContentThenStopsAtItsSmallestSize() {
@@ -103,9 +100,22 @@ class PlaylistTopBarTest {
     }
 
     @Test
+    fun thePlayControlKeepsItsSideWhenThePhoneIsTurned() {
+        val bar = collapse(CollapseStyle.PIN).apply { playWidth = 360f }
+        assertEquals(330f, bar.playX(360), 0f)
+        assertEquals(530f, bar.playX(560), 0f)
+        // In a language written from the right it stands at the left.
+        bar.playCenter = Offset(30f, 600f)
+        assertEquals(30f, bar.playX(560), 0f)
+        // The header may be out of the list by then, and the page may have been left in between.
+        val again = collapse(CollapseStyle.PIN).apply { restoreAnchors(collapse(CollapseStyle.PIN).apply { playWidth = 360f }.savedAnchors()) }
+        assertEquals(530f, again.playX(560), 0f)
+    }
+
+    @Test
     fun theFindFieldHoldsTheBarBack() {
         val bar = collapse(CollapseStyle.PIN)
-        PlaylistFindState.set(true)
+        bar.find.focused = true
         assertEquals(0f, bar.backdrop(-400f), 0.001f)
         assertEquals(0f, bar.titleAlpha(-500f), 0.001f)
         assertNull(bar.playY(-500f))
@@ -135,18 +145,23 @@ class PlaylistTopBarTest {
         assertTrue(bar.toolsPinned(Float.NEGATIVE_INFINITY))
         // With the find row open, or the find field in use, the chips stay in the header.
         assertTrue(!bar.toolsPinned(40f))
-        PlaylistFindState.set(true)
+        bar.find.query = mutableStateOf("a")
         assertTrue(!bar.toolsPinned(-600f))
     }
 
     @Test
-    fun thePlaylistSortSheetOffersFiveChoicesAndKeepsAChosenDuration() {
+    fun thePlaylistSortSheetOffersItsChoicesAndKeepsAChosenDuration() {
         val custom = PlaylistSort(PlaylistSortField.CUSTOM)
         assertEquals(
-            listOf(PlaylistSortField.CUSTOM, PlaylistSortField.ADDED, PlaylistSortField.TITLE, PlaylistSortField.ARTIST, PlaylistSortField.ALBUM),
+            listOf(
+                PlaylistSortField.CUSTOM, PlaylistSortField.ADDED, PlaylistSortField.TITLE, PlaylistSortField.ARTIST, PlaylistSortField.ALBUM,
+                PlaylistSortField.MOST_PLAYED, PlaylistSortField.LEAST_PLAYED,
+            ),
             sortSheetFields(album = false, current = custom),
         )
         assertTrue(PlaylistSortField.DURATION in sortSheetFields(album = false, current = PlaylistSort(PlaylistSortField.DURATION)))
-        assertEquals(playlistSortFields(true), sortSheetFields(album = true, current = custom))
+        val counted = listOf(PlaylistSortField.MOST_PLAYED, PlaylistSortField.LEAST_PLAYED)
+        assertEquals(playlistSortFields(true) + counted, sortSheetFields(album = true, current = custom))
+        assertTrue("only while a tempo is known", PlaylistSortField.BPM in sortSheetFields(album = false, current = custom, tempos = true))
     }
 }

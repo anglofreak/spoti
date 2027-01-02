@@ -556,7 +556,7 @@ private fun CoverChoiceSheet(onPhoto: () -> Unit, onDesign: () -> Unit, onDismis
             modifier = Modifier.padding(start = 22.dp, top = 6.dp, bottom = 4.dp),
         )
         CoverChoiceRow(CoverIcons.Image, Lang.t("Choose photo"), Lang.t("Pick a picture from your phone")) { close(onPhoto) }
-        CoverChoiceRow(CoverIcons.Sticker, Lang.t("Create cover art"), Lang.t("Design one with colours, text, pictures and stickers")) { close(onDesign) }
+        CoverChoiceRow(CoverIcons.Sticker, Lang.t("Create cover art"), Lang.t("Design one with colors, text, pictures and stickers")) { close(onDesign) }
     }
 }
 

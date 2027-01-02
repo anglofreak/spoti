@@ -194,7 +194,7 @@ class OrpheonUncertainMissTest {
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(status).message("answer")
                 .body("{}".toResponseBody()).build()
         }.build()
-        OrpheonEngine::class.java.getDeclaredField("httpClient").apply { isAccessible = true }.set(engines.last(), client)
+        OrpheonEngine::class.java.getDeclaredField("httpClient\$delegate").apply { isAccessible = true }.set(engines.last(), lazyOf(client))
     }
 
     /**

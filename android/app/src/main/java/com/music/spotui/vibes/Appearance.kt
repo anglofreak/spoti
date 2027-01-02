@@ -44,6 +44,8 @@ internal data class AppearanceSnapshot(
     val pages: PageStyle = PageStyle(),
     /** Whether Your Library is shown as a grid. */
     val grid: Boolean = false,
+    /** Whether Now Playing shows the lyrics under the cover. */
+    val lyricLine: Boolean = false,
 ) : java.io.Serializable
 
 /** Reads, changes and restores the appearance stores for the Customize editor. */
@@ -66,8 +68,9 @@ internal object Appearance {
             seek = SeekStudio.state(context),
             home = com.music.spotui.home.HomeModules.let { it.init(context); it.state.value.encode() },
             fonts = AppFonts.let { it.load(context); it.choice },
-            pages = PageStyles.let { it.load(context); it.current },
+            pages = PageStyles.let { it.load(context); it.saved },
             grid = PageStyles.grid,
+            lyricLine = PageStyles.lyricLine,
         )
     }
 
@@ -91,8 +94,9 @@ internal object Appearance {
         glow.apply()
         SeekStudio.restore(context, snapshot.seek)
         if (AppFonts.choice != snapshot.fonts) AppFonts.save(context, snapshot.fonts)
-        if (PageStyles.current != snapshot.pages) PageStyles.save(context, snapshot.pages)
+        if (PageStyles.saved != snapshot.pages) PageStyles.save(context, snapshot.pages)
         if (PageStyles.grid != snapshot.grid) PageStyles.setGrid(context, snapshot.grid)
+        if (PageStyles.lyricLine != snapshot.lyricLine) PageStyles.setLyricLine(context, snapshot.lyricLine)
         if (snapshot.home.isNotEmpty() && com.music.spotui.home.HomeModules.state.value.encode() != snapshot.home) {
             com.music.spotui.home.HomeModules.restore(context, snapshot.home)
         }
@@ -102,7 +106,8 @@ internal object Appearance {
      * Puts the whole look back to how a new install starts: seasonal decorations and no falling
      * effects, Midnight Iris without black mode, the default style, the default Home glow and the
      * default seek bar, Montserrat, and the standard Library and Now Playing. Vibrate on taps, the
-     * order of Home and the grid or list of Your Library are the listener's own and are kept.
+     * order of Home, the grid or list of Your Library and the lyrics under the cover are the listener's
+     * own and are kept.
      */
     fun resetAll(context: Context) {
         Vibes.save(context, VibeSettings(haptics = Vibes.saved.haptics))
@@ -126,7 +131,7 @@ internal object Appearance {
     }
 
     /** Name given to colours made from one picked colour. */
-    const val OWN_COLOURS = "Your colour"
+    const val OWN_COLOURS = "Your color"
 
     /** A full colour theme grown from one [seed] colour, with the editor's balanced settings. */
     fun grow(seed: Int): String = ThemeStore.encode(ColourMatch.around(seed))

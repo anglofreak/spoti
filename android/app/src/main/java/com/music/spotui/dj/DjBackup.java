@@ -25,6 +25,7 @@ public final class DjBackup {
     private static final String[] TEXTS = {"base", "model", "fastModel", "ttsVoice", "ttsModel", "nickname"};
     private static final String[] SWITCHES = {"breakMode", "voice", "modelsPinned", "explicit", "aiCurate"};
     private static final String[] NUMBERS = {"talk", "voiceEngine", "localVoice"};
+    private static final String RATE = "rate";
 
     private DjBackup() { }
 
@@ -34,6 +35,8 @@ public final class DjBackup {
         for (String[] names : new String[][] {TEXTS, SWITCHES, NUMBERS}) {
             for (String name : names) choices.putOpt(name, settings.chosen(name));
         }
+        // A plain Float would be written with the digits that its conversion adds.
+        if (settings.chosen(RATE) != null) choices.put(RATE, Math.round(settings.speechRate() * 100) / 100.0);
         return new JSONObject().put(CHOICES, choices).put(KEY, settings.key()).put(TTS_KEY, settings.ttsKey());
     }
 
@@ -49,15 +52,26 @@ public final class DjBackup {
     /** Applies [saved]. A key the listener already typed in on this phone stays. */
     public static void apply(Context context, JSONObject saved) {
         DjSettings settings = new DjSettings(context);
-        JSONObject choices = saved.optJSONObject(CHOICES);
-        if (choices != null) {
-            for (String name : TEXTS) if (choices.has(name)) settings.put(name, choices.optString(name));
-            for (String name : SWITCHES) if (choices.has(name)) settings.put(name, choices.optBoolean(name));
-            for (String name : NUMBERS) if (choices.has(name)) settings.put(name, choices.optInt(name));
-        }
+        choose(settings, saved.optJSONObject(CHOICES));
         String key = saved.optString(KEY);
         if (!settings.hasKey() && !key.isEmpty()) settings.setKey(key);
         String ttsKey = saved.optString(TTS_KEY);
         if (!settings.hasTtsKey() && !ttsKey.isEmpty()) settings.setTtsKey(ttsKey);
+    }
+
+    private static void choose(DjSettings settings, JSONObject choices) {
+        if (choices == null) return;
+        for (String name : TEXTS) if (choices.has(name)) settings.put(name, choices.optString(name));
+        for (String name : SWITCHES) if (choices.has(name)) settings.put(name, choices.optBoolean(name));
+        for (String name : NUMBERS) if (choices.has(name)) settings.put(name, choices.optInt(name));
+        if (choices.has(RATE)) settings.put(RATE, (float) Math.max(0.7, Math.min(1.5, choices.optDouble(RATE, 1.05))));
+    }
+
+    /** Takes what the listener changed on a linked computer, in the form of [collect]. A key counts there even when it is empty. */
+    static void change(Context context, JSONObject changed) {
+        DjSettings settings = new DjSettings(context);
+        choose(settings, changed.optJSONObject(CHOICES));
+        if (changed.has(KEY)) settings.setKey(changed.optString(KEY));
+        if (changed.has(TTS_KEY)) settings.setTtsKey(changed.optString(TTS_KEY));
     }
 }

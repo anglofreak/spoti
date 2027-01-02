@@ -188,6 +188,7 @@ object LockGlowPublisher {
     /** The decoded session cover of [key] is ready; the wallpaper uses the same image. */
     fun cover(context: Context, key: String, bytes: ByteArray?) {
         if (bytes == null || bytes.isEmpty()) return
+        SessionCover.set(key, bytes)
         main.post {
             if (!enabled() || writtenCover == key) return@post
             writtenCover = key

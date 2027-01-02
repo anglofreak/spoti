@@ -11,6 +11,7 @@
 package com.music.spotui.stream
 
 import android.content.Context
+import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
 import com.music.spotui.cache.CachedSong
@@ -28,6 +29,7 @@ import com.music.spotui.drive.DrivePlayback
 import com.music.spotui.drive.DriveSongs
 import com.music.spotui.drive.DriveStreams
 import com.music.spotui.local.PlaylistFiles
+import com.music.spotui.play.PrivateSession
 import com.music.spotui.plugin.api.PluginContract
 import com.music.spotui.plugin.api.v1.PlaybackSnapshot
 import com.music.spotui.plugin.api.v1.TrackDescriptor
@@ -40,6 +42,7 @@ import com.music.spotui.plugin.host.dispatch.DownloadStep
 import com.music.spotui.plugin.host.dispatch.PluginDispatcher
 import com.music.spotui.plugin.host.dispatch.tellsNoFile
 import com.music.spotui.plugin.host.registry.ProviderDefaults
+import com.music.spotui.replay.PlaybackObserver
 import com.music.spotui.update.NetworkNotice
 import java.io.File
 import java.io.IOException
@@ -106,6 +109,24 @@ class PluginProviderBridge(private val host: PluginHost) : ProviderBridge {
         }
     }
 
+    /**
+     * Connects the extensions that observe playback once for each song that plays. They subscribe when
+     * they start, and one that has no other use would otherwise never be started.
+     */
+    fun wakeObservers() = PlaybackObserver.addListener(object : PlaybackObserver.Listener {
+        private var wokenFor: String? = null
+
+        override fun onSample(song: SongsModel, positionMs: Long, durationMs: Long) {
+            if (song.url == wokenFor || PrivateSession.active()) return
+            wokenFor = song.url
+            jobs.launch { host.bindingManager.startObservers(host.catalog.plugins.value) }
+        }
+
+        override fun onStopped() {
+            wokenFor = null
+        }
+    })
+
     /** Reports the playback to the subscribed observers, each second while a song plays. */
     private suspend fun reportPlayback() {
         var lastTrackId: String? = null
@@ -128,26 +149,29 @@ class PluginProviderBridge(private val host: PluginHost) : ProviderBridge {
         }
     }
 
-    private fun currentPlaybackSnapshot(): PlaybackSnapshot {
-        val song = PlaybackQueue.snapshot(null).current as? SongsModel
+    internal fun currentPlaybackSnapshot(): PlaybackSnapshot {
+        // In Incognito extensions are told that nothing plays.
+        val song = if (PrivateSession.active()) null else PlaybackQueue.snapshot(null).current as? SongsModel
+        if (song == null) return PlaybackSnapshot(timestampElapsedMs = SystemClock.elapsedRealtime())
         val provider = SongPlayer.currentSource
         val playing = SongPlayer.isPlaying() || SpotifyWebPlayer.isPlaying
         return PlaybackSnapshot(
-            state = when {
-                song == null -> PluginContract.PlaybackState.IDLE
-                playing -> PluginContract.PlaybackState.PLAYING
-                else -> PluginContract.PlaybackState.PAUSED
-            },
-            track = song?.let { PluginRoutes.descriptor(it, PluginContract.Quality.HIGH, pinned = false) },
+            state = if (playing) PluginContract.PlaybackState.PLAYING else PluginContract.PlaybackState.PAUSED,
+            track = PluginRoutes.descriptor(song, PluginContract.Quality.HIGH, pinned = false).copy(extras = coverOf(song)),
             positionMs = SongPlayer.getCurrentPosition().coerceAtLeast(0L),
-            durationMs = song?.durationMs?.toLong()?.coerceAtLeast(0L) ?: 0L,
+            durationMs = song.durationMs.toLong().coerceAtLeast(0L),
             activeProviderId = provider.lowercase(),
             providerLabel = provider,
-            reportableToExternalSync = song?.spotifyTrackId?.isNotBlank() == true &&
+            reportableToExternalSync = song.spotifyTrackId.isNotBlank() &&
                 !provider.equals("Spotify web", ignoreCase = true),
-            queueUris = listOfNotNull(song?.url),
+            queueUris = listOf(song.url),
             timestampElapsedMs = SystemClock.elapsedRealtime(),
         )
+    }
+
+    /** The address of the cover. A picture that lies on the phone cannot be read by extensions. */
+    private fun coverOf(song: SongsModel) = Bundle().apply {
+        if (song.coverUri.startsWith("https:")) putString(PluginContract.ExtraKeys.ALBUM_ART_URL, song.coverUri)
     }
 
     /**
@@ -333,7 +357,7 @@ class PluginProviderBridge(private val host: PluginHost) : ProviderBridge {
      * source that takes no requests at the moment. ALAC is already stored as FLAC. The file belongs to
      * the caller. A failure names its reason. A search that goes on after it was stopped passes the
      * [earlier] answers, which are completed here. A song that is asked for [alone] stands before those
-     * of lists.
+     * of lists. A recording that the listener picked for the song is its [match].
      */
     internal suspend fun fetchFile(
         context: Context,
@@ -346,13 +370,21 @@ class PluginProviderBridge(private val host: PluginHost) : ProviderBridge {
         step: (DownloadStep) -> Unit = {},
         earlier: EarlierAnswers = EarlierAnswers(),
         alone: Boolean = false,
+        match: SongsModel? = null,
         progress: (came: Long, all: Long) -> Unit,
     ): Result<DownloadOutcome> {
         val host = PluginRoutes.host() ?: return Result.failure(IOException(DownloadRules.message(DownloadRules.Failure.UNAVAILABLE)))
         val appContext = context.applicationContext
         sweepStaleStaging(appContext)
         val refused = PluginRoutes.savingSourceIds().filterNotTo(HashSet(), accepts) + ProviderDefaults.DIRECT_ID
-        val request = FileRequest(song, host, PluginRoutes.descriptor(song, tier, pinned = false), tier, losslessOnly, refused, only, waits, step, progress, earlier, alone)
+        if (match != null && com.music.spotui.library.ServerLibrary.isServer(match.url)) {
+            return com.music.spotui.library.ServerDownload.fetch(match, stagingFolder(appContext), tier, progress).map { asFlac(it, song).outcome }
+        }
+        val asked = match ?: song
+        val request = FileRequest(
+            song, host, PluginRoutes.descriptor(asked, tier, pinned = false), tier, losslessOnly, refused,
+            only ?: match?.let { com.music.spotui.additions.EngineSongs.sourceOf(it.url) }, waits, step, progress, earlier, alone, asked,
+        )
         return when (val result = fetch(appContext, request)) {
             is DownloadResult.Fetched -> Result.success(asFlac(result.outcome, song).outcome)
             is DownloadResult.Failed -> Result.failure(if (result.nobodyHasIt) NobodyHasSong() else IOException(result.message))
@@ -360,7 +392,10 @@ class PluginProviderBridge(private val host: PluginHost) : ProviderBridge {
         }
     }
 
-    /** What is asked for a file of one song; the sources [refused] are left out, and all but [only] one when it is given. */
+    /**
+     * What is asked for a file of one song; the sources [refused] are left out, and all but [only] one when
+     * it is given. [asked] is the song itself, or the recording that the listener picked for it.
+     */
     private class FileRequest(
         val song: SongsModel,
         val host: PluginHost,
@@ -374,6 +409,7 @@ class PluginProviderBridge(private val host: PluginHost) : ProviderBridge {
         val progress: (came: Long, all: Long) -> Unit = { came, all -> SongPlayer.updateDownloadProgress(song.url, came, all) },
         val answers: EarlierAnswers = EarlierAnswers(),
         val alone: Boolean = false,
+        val asked: SongsModel = song,
     )
 
     /** Runs one download request of the phone: the song from Drive or a source, and its save. */
@@ -385,6 +421,7 @@ class PluginProviderBridge(private val host: PluginHost) : ProviderBridge {
         tier: String,
         losslessOnly: Boolean,
     ): DownloadResult {
+        PluginRoutes.matchFor(model.url)?.takeUnless { losslessOnly }?.let { return fromMatch(appContext, model, it, host, tier) }
         val identity = runCatching { PluginRoutes.resolveIdentity(track) }.getOrNull()
         val bestIsrc = identity?.isrc?.takeIf { it.isNotBlank() } ?: track.isrc
         // A download again (the song menu or its Sources sheet) always transfers a new file, even
@@ -406,6 +443,18 @@ class PluginProviderBridge(private val host: PluginHost) : ProviderBridge {
             if (ready != null && keep(appContext, model, ready) == DownloadResult.Saved) return DownloadResult.Saved
         }
         val result = fetch(appContext, request, earlier = cached.takeIf { best })
+        return if (result is DownloadResult.Fetched) keep(appContext, model, result.outcome) else result
+    }
+
+    /** Downloads the recording [match], which the listener picked, as the file of [model]. */
+    private suspend fun fromMatch(appContext: Context, model: SongsModel, match: SongsModel, host: PluginHost, tier: String): DownloadResult {
+        Log.i(TAG, "download of '${model.title}' takes the recording picked for it: ${match.url}")
+        if (com.music.spotui.library.ServerLibrary.isServer(match.url)) return fromServer(appContext, model, stagingFolder(appContext), tier, match)
+        val request = FileRequest(
+            model, host, PluginRoutes.descriptor(match, tier, pinned = false), tier, losslessOnly = false,
+            only = com.music.spotui.additions.EngineSongs.sourceOf(match.url), alone = true, asked = match,
+        )
+        val result = fetch(appContext, request)
         return if (result is DownloadResult.Fetched) keep(appContext, model, result.outcome) else result
     }
 
@@ -438,11 +487,11 @@ class PluginProviderBridge(private val host: PluginHost) : ProviderBridge {
         val track = request.track
         val tier = request.tier
         val losslessOnly = request.losslessOnly
-        val chosen = if (losslessOnly) null else request.only ?: PluginRoutes.downloadOnlyFor(model.url)
+        val chosen = if (losslessOnly) null else request.only ?: PluginRoutes.downloadOnlyFor(request.asked.url)
         if (chosen != null) Log.i(TAG, "download of '${model.title}' asks only $chosen")
         val expectedMs = expectedMs(request)
         val sources = PluginRoutes.downloadSourceIds(tier)
-        val unplayable = PluginRoutes.unplayableExclusions(model)
+        val unplayable = PluginRoutes.unplayableExclusions(request.asked)
         if (unplayable.isNotEmpty()) {
             Log.i(TAG, "'${model.title}' is not playable in the catalog; its download leaves out the catalog sources")
         }
@@ -603,9 +652,9 @@ class PluginProviderBridge(private val host: PluginHost) : ProviderBridge {
         return null
     }
 
-    /** Downloads a song of a library extension, which only that extension can name a file for. */
-    private suspend fun fromServer(appContext: Context, model: SongsModel, staging: File, tier: String): DownloadResult =
-        com.music.spotui.library.ServerDownload.fetch(model, staging, tier) { written, total ->
+    /** Downloads the [song] of a library extension, which only that extension can name a file for, as the file of [model]. */
+    private suspend fun fromServer(appContext: Context, model: SongsModel, staging: File, tier: String, song: SongsModel = model): DownloadResult =
+        com.music.spotui.library.ServerDownload.fetch(song, staging, tier) { written, total ->
             SongPlayer.updateDownloadProgress(model.url, written, total)
         }.fold(
             onSuccess = { keep(appContext, model, it) },
@@ -867,10 +916,10 @@ class PluginProviderBridge(private val host: PluginHost) : ProviderBridge {
                 val key = if (row.providerId.startsWith(com.music.spotui.orpheon.OrpheonRuntime.PROVIDER_PREFIX)) {
                     val provider = com.music.spotui.orpheon.OrpheonRuntime.streamProvider(row.providerId) ?: continue
                     val descriptor = PluginRoutes.descriptor(song, tier, pinned = false)
-                    com.music.spotui.cache.PlaybackCache.extensionKey(row.providerId, tier, canonicalTrack, provider.assetKey(descriptor))
+                    com.music.spotui.cache.PlaybackCache.extensionKey(row.providerId, tier, canonicalTrack, provider.assetKey(descriptor), explicit = song.explicit)
                 } else {
                     val asset = com.music.spotui.cache.PlaybackCache.externalAssetKey(row.providerId, tier, spotifyId)
-                    com.music.spotui.cache.PlaybackCache.extensionKey(row.providerId, tier, canonicalTrack, asset)
+                    com.music.spotui.cache.PlaybackCache.extensionKey(row.providerId, tier, canonicalTrack, asset, explicit = song.explicit)
                 }
                 if (com.music.spotui.cache.PlaybackCache.isFullyCached(context, key)) return true
             }

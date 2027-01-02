@@ -28,6 +28,7 @@ public class HiddenPagesTest {
         volatile long own = 80 * 1024;
         volatile long code = 60 * 1024;
         volatile boolean shown;
+        volatile boolean feeds;
         volatile long now = 1_000L;
         volatile boolean allowed;
         volatile int passes;
@@ -68,6 +69,11 @@ public class HiddenPagesTest {
         @Override
         public boolean appShown() {
             return shown;
+        }
+
+        @Override
+        public boolean feedsSound() {
+            return feeds;
         }
 
         @Override
@@ -141,6 +147,53 @@ public class HiddenPagesTest {
         pages.compressAgain();
         assertEquals(1, memory.passes);
         assertFalse(pages.codeIsBack());
+    }
+
+    @Test
+    public void nothingIsCompressedWhileTheSoundNeedsTheApp() {
+        memory.feeds = true;
+        pages.compress();
+        for (int i = 0; i < 5; i++) compressAgainAt(80 * 1024 + i * HiddenPages.WORTH_KIB);
+        assertEquals(0, memory.passes);
+        assertFalse(memory.allowed);
+        assertEquals("The code pages go as before", NativeMemory.ALL_FILES_AND_CLASSES, pages.releasableFiles());
+
+        // Paused, or played by the phone's audio chip: now the first pass is made up for.
+        memory.feeds = false;
+        pages.compressAgain();
+        assertEquals(1, memory.passes);
+        assertEquals(20 * 1024, memory.own);
+        compressAgainAt(20 * 1024 + HiddenPages.WORTH_KIB - 1);
+        assertEquals("It is over then", 1, memory.passes);
+    }
+
+    @Test
+    public void aSongThatStartsEndsThePass() {
+        memory.duringPass = () -> {
+            memory.feeds = true;
+            pages.soundNeeded();
+        };
+        pages.compress();
+        assertFalse(memory.allowed);
+        assertEquals("The memory stays as it is", 80 * 1024, memory.own);
+
+        memory.duringPass = () -> {};
+        memory.feeds = false;
+        pages.compressAgain();
+        assertEquals("Not straight away", 1, memory.passes);
+        compressAgainAt(80 * 1024);
+        assertEquals("The first pass is made up for", 20 * 1024, memory.own);
+    }
+
+    @Test
+    public void whatALongSongLeftBehindGoesOnceItIsPaused() {
+        pages.compress();
+        memory.feeds = true;
+        for (int i = 0; i < 5; i++) compressAgainAt(60 * 1024);
+        assertEquals(1, memory.passes);
+        memory.feeds = false;
+        compressAgainAt(60 * 1024);
+        assertEquals(2, memory.passes);
     }
 
     @Test

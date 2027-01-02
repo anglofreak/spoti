@@ -26,11 +26,14 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.metrolist.music.utils.YTPlayerUtils
+import com.metrolist.spotify.models.SpotifyEpisodeVideo
 import com.music.spotui.cache.BackgroundBudget
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.net.DataMode
 import com.music.spotui.plugin.host.media.RangedReadDataSource
 import com.music.spotui.plugin.host.media.StreamHeads
+import com.music.spotui.podcast.EpisodeVideos
+import com.music.spotui.podcast.watch.EpisodeWatching
 import com.music.spotui.update.AppNotice
 import com.music.spotui.youtube.YouTubeTrackMatch
 import java.io.File
@@ -100,11 +103,17 @@ object MusicVideoMode {
         else -> METERED_HEIGHT
     }
 
+    /** The narrowest picture that fills a TV's screen without losing most of itself. */
+    private const val NARROWEST_BEHIND = 1.2f
+
     /** How long resolved streams are used before they are asked for again. */
     private const val STREAMS_TTL_MS = 60L * 60 * 1000
 
     /** Shortest time between two requests for new addresses of the video that plays. */
     private const val RENEW_AGAIN_MS = 60_000L
+
+    /** A failure this soon after new addresses came belongs to a request that was made with the old ones. */
+    private const val SAME_RENEWAL_MS = 10_000L
 
     /** Lookups kept in memory. */
     private const val MAX_LOOKUPS = 8
@@ -116,9 +125,13 @@ object MusicVideoMode {
 
     /**
      * What video mode is doing: finding the video, showing its picture while the song still sounds,
-     * blending to its sound, playing it, or blending back.
+     * blending to its sound, playing it, or blending back. [BEHIND] is the picture alone, which
+     * follows the song to its end (see [showBehind]).
      */
-    enum class Phase { FINDING, FOUND, STARTING, ON, LEAVING }
+    enum class Phase { FINDING, FOUND, STARTING, ON, LEAVING, BEHIND }
+
+    /** The phases in which the player still plays the song itself, so that ending them needs no blend. */
+    private val SONG_ONLY = setOf(Phase.FINDING, Phase.FOUND, Phase.BEHIND)
 
     /** What the Now Playing menu can say about a song's music video. */
     enum class Availability { FINDING, READY, NONE }
@@ -135,22 +148,31 @@ object MusicVideoMode {
         val timing: VersionTiming = VersionTiming(0L, trackDurationMs, videoDurationMs, measured = false),
         val title: String = "",
         val artist: String = "",
+        /** The podcast episode that plays with the sound of its own video [episode], and whether its picture is [hidden]. */
+        val episodeId: String = "",
+        val episode: SpotifyEpisodeVideo? = null,
+        val hidden: Boolean = false,
     ) {
         /** Whether what sounds is on the song's timeline: it is the song itself, or a video that runs as it does. */
         val sameTimeline: Boolean
-            get() = phase == Phase.FOUND || timing.sameTimeline
+            get() = phase == Phase.FOUND || phase == Phase.BEHIND || timing.sameTimeline
 
         /** Whether the song still sounds, so the picture follows the song's matching moment. */
         val songSounds: Boolean
-            get() = phase == Phase.FOUND || phase == Phase.STARTING
+            get() = phase == Phase.FOUND || phase == Phase.STARTING || phase == Phase.BEHIND
 
         /** Whether the picture is shown: from the moment the video is found until its sound has blended away. */
         val showsPicture: Boolean
-            get() = streams != null && phase != Phase.FINDING
+            get() = phase != Phase.FINDING && (streams != null || episode != null && !hidden)
+
+        /** Whether this is the video of the song [trackId] or of the episode [episode]. */
+        fun belongsTo(trackId: String, episode: String?): Boolean =
+            if (episode != null) episodeId == episode else trackId.isNotBlank() && this.trackId == trackId
 
         /** The picture's width divided by its height, 16:9 when unknown. */
         val aspect: Float
             get() {
+                episode?.sizes?.firstOrNull { it.width > 0 && it.height > 0 }?.let { return it.width.toFloat() / it.height }
                 val format = streams?.videoFormat
                 val w = format?.width ?: 0
                 val h = format?.height ?: 0
@@ -195,7 +217,7 @@ object MusicVideoMode {
      * switch can start at once. The alignment is measured too on unmetered networks.
      */
     fun prefetch(context: Context, target: YouTubeTrackMatch.Target) {
-        if (target.trackId.isBlank() || target.title.isBlank() || casting()) return
+        if (target.trackId.isBlank() || target.title.isBlank() || casting() || com.music.spotui.room.RoomGate.active) return
         val app = context.applicationContext
         scope.launch {
             Log.i(TAG, "looking for the video of ${target.trackId}")
@@ -236,6 +258,7 @@ object MusicVideoMode {
     @JvmStatic
     fun failed(query: String, reachedMs: Long): Long {
         val current = active
+        current?.episodeId?.takeIf { it.isNotEmpty() }?.let(EpisodeWatching::failed)
         end()
         AppNotice.error("The video couldn't be played")
         if (current == null || current.query != query) return reachedMs.coerceAtLeast(0L)
@@ -252,6 +275,7 @@ object MusicVideoMode {
      */
     suspend fun renew(context: Context, query: String): Boolean = withContext(Dispatchers.Main.immediate) {
         val current = active?.takeIf { it.query == query } ?: return@withContext false
+        if (current.episode != null) return@withContext renewEpisode(context, current)
         val old = current.streams ?: return@withContext false
         val target = YouTubeTrackMatch.Target(current.trackId, current.title, current.artist, current.trackDurationMs)
         val known = synchronized(lookups) { lookups[current.trackId] }?.streams
@@ -267,6 +291,22 @@ object MusicVideoMode {
         true
     }
 
+    private val renewingEpisode = Mutex()
+
+    /** The picture and the sound of an episode have the same addresses, so what one of them renewed serves the other. */
+    private suspend fun renewEpisode(context: Context, current: Active): Boolean = renewingEpisode.withLock {
+        if (active?.let { it.query == current.query && it.episode !== current.episode } == true) return true
+        val since = System.currentTimeMillis() - (renewed?.takeIf { it.first == current.query }?.second ?: 0L)
+        if (since < SAME_RENEWAL_MS) return true
+        if (since < RENEW_AGAIN_MS) return false
+        EpisodeVideos.forget(current.episodeId)
+        val video = withTimeoutOrNull(RESOLVE_TIMEOUT_MS) { EpisodeVideos.find(context.applicationContext, current.episodeId) } ?: return false
+        val shown = active?.takeIf { it.query == current.query && it.episode === current.episode } ?: return false
+        renewed = current.query to System.currentTimeMillis()
+        active = shown.copy(episode = video)
+        true
+    }
+
     /** Whether the media server refused one of the addresses of [streams]. */
     private fun refused(streams: YTPlayerUtils.VideoPlaybackData): Boolean =
         RangedReadDataSource.wasRefused(streams.audioUrl) || RangedReadDataSource.wasRefused(streams.videoUrl) ||
@@ -277,7 +317,8 @@ object MusicVideoMode {
      * the video plays or could not be found; the song keeps playing meanwhile.
      */
     suspend fun switchOn(context: Context, query: String, target: YouTubeTrackMatch.Target) {
-        if (query.isBlank() || active?.query == query) return
+        // A video has a time of its own, which the others in a Jam do not hear.
+        if (query.isBlank() || active?.query == query || com.music.spotui.room.RoomGate.active) return
         val app = context.applicationContext
         // While a TV or a speaker plays the music, the video has no picture to show here.
         if (casting()) {
@@ -327,6 +368,70 @@ object MusicVideoMode {
         }
     }
 
+    /**
+     * Shows the picture of [target]'s music video while the song playing as [query] keeps sounding,
+     * as the TV does behind Now Playing. False when there is no wide picture that lines up with the
+     * song: without the video's own sound, a picture at another moment would be seen as a fault.
+     */
+    suspend fun showBehind(context: Context, query: String, target: YouTubeTrackMatch.Target): Boolean {
+        if (query.isBlank() || target.trackId.isBlank() || target.title.isBlank() || active != null) return false
+        val app = context.applicationContext
+        val found = withTimeoutOrNull(RESOLVE_TIMEOUT_MS) { lookup(app, target, measured = true) } ?: return false
+        val checked = playable(app, target, found) ?: return false
+        val timing = checked.timing ?: withTimeoutOrNull(MEASURE_WAIT_MS) { measure(app, target, checked) } ?: return false
+        if (!timing.measured && !timing.sameTimeline) return false
+        if (active != null || SongPlayer.currentRequest != query) return false
+        val behind = Active(Phase.FINDING, query, target.trackId, "", target.durationMs, 0L, title = target.title, artist = target.artist)
+            .of(checked, target, leftAt = 0L)
+            .copy(phase = Phase.BEHIND)
+        if (behind.aspect < NARROWEST_BEHIND) return false
+        Log.i(TAG, "picture of ${behind.videoId} behind ${target.trackId}")
+        active = behind
+        return true
+    }
+
+    /**
+     * The episode [episodeId] plays as [query] with the sound of its [video]. While that sound is being blended in,
+     * the picture follows what still sounds.
+     */
+    fun episodeStarted(query: String, episodeId: String, video: SpotifyEpisodeVideo, title: String, artist: String) {
+        val before = active?.takeIf { it.query == query && it.episodeId == episodeId }
+        val length = video.endMs - video.startMs
+        takeovers = 0
+        active = Active(
+            if (SongPlayer.blending) Phase.STARTING else Phase.ON, query, trackId = "", videoId = "episode:$episodeId",
+            length, length, timing = VersionTiming(0L, length, length, measured = true), title = title, artist = artist,
+            episodeId = episodeId, episode = video, hidden = before?.hidden == true,
+        )
+    }
+
+    /** The sound of the video of the episode [query] has taken over. */
+    fun episodeSounds(query: String) {
+        active?.takeIf { it.episode != null && it.query == query && it.phase == Phase.STARTING }?.let { active = it.copy(phase = Phase.ON) }
+    }
+
+    /** Shows or hides the picture of the episode that plays as [query]; false when its video does not play. */
+    fun showEpisode(query: String, shown: Boolean): Boolean {
+        val now = active?.takeIf { it.episode != null && it.query == query } ?: return false
+        if (now.hidden == shown) active = now.copy(hidden = !shown)
+        return true
+    }
+
+    /** No size of the picture of [current] can be shown: the episode is heard with its cover. */
+    internal fun pictureFailed(current: Active) {
+        if (active === current && current.episode != null) active = current.copy(hidden = true)
+    }
+
+    /** The episode that was watched plays from another source. */
+    fun endEpisode() {
+        if (active?.episode != null) end()
+    }
+
+    /** Ends what [showBehind] began. */
+    fun endBehind() {
+        if (active?.phase == Phase.BEHIND) end()
+    }
+
     /** This mode with the video of [lookup] found, for a switch made at [leftAt] of the song. */
     private fun Active.of(lookup: Lookup, target: YouTubeTrackMatch.Target, leftAt: Long): Active {
         val videoMs = lookup.videoMs(target)
@@ -368,7 +473,7 @@ object MusicVideoMode {
     fun switchOff(context: Context, query: String) {
         val current = active?.takeIf { it.query == query } ?: return
         if (current.phase == Phase.LEAVING) return
-        if (current.phase == Phase.FINDING || current.phase == Phase.FOUND || SongPlayer.currentRequest != query) {
+        if (current.phase in SONG_ONLY || SongPlayer.currentRequest != query) {
             end()
             return
         }
@@ -385,7 +490,7 @@ object MusicVideoMode {
     /** Whether a paired TV or a Cast speaker is the output. */
     fun casting(): Boolean = com.music.spotui.tvsync.TvCast.active || com.music.spotui.cast.SpeakerCast.active
 
-    private fun end() {
+    internal fun end() {
         active = null
         takeovers = 0
     }

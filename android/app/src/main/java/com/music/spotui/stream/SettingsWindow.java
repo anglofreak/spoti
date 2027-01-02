@@ -20,13 +20,17 @@ import android.graphics.drawable.ColorDrawable;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
 import androidx.core.view.WindowCompat;
 import com.bumptech.glide.Glide;
+import com.music.spotui.audio.OutputVolumeNotice;
 import com.music.spotui.lyrics.CoveredTrim;
+import com.music.spotui.ui.HiddenUiRelease;
 import com.music.spotui.update.AppNotice;
+import java.util.function.BooleanSupplier;
 
 /**
  * The window of Settings: opaque and as large as the screen, over the window of the activity.
@@ -61,6 +65,9 @@ final class SettingsWindow {
     /** Runs when Settings closes for another screen of the app, to which Back returns. */
     private final Runnable keepPlace;
 
+    /** Whether the page opens again as it is now, with nothing typed that is saved nowhere. */
+    private final BooleanSupplier settled;
+
     private final Runnable coverHost = this::coverHost;
     private final Runnable trimCovered = this::trimCovered;
 
@@ -84,12 +91,18 @@ final class SettingsWindow {
     private Runnable pendingClose;
 
     SettingsWindow(
-            Context context, View root, View title, Runnable back, Runnable keepPlace) {
+            Context context,
+            View root,
+            View title,
+            Runnable back,
+            Runnable keepPlace,
+            BooleanSupplier settled) {
         this.context = context;
         this.root = root;
         this.title = title;
         this.back = back;
         this.keepPlace = keepPlace;
+        this.settled = settled;
     }
 
     void show() {
@@ -98,10 +111,27 @@ final class SettingsWindow {
             public void onBackPressed() {
                 back.run();
             }
+
+            public boolean dispatchKeyEvent(KeyEvent event) {
+                // At Escape Android closes a dialog without asking it, which would leave the empty
+                // screen of Settings behind. The key leads back like the arrow of the page.
+                if (event.getKeyCode() == KeyEvent.KEYCODE_ESCAPE) {
+                    if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) back.run();
+                    return true;
+                }
+                return OutputVolumeNotice.onKey(getWindow(), event) || super.dispatchKeyEvent(event);
+            }
         };
-        dialog.setOnDismissListener(d -> {
-            if (!closing) keepPlace.run();
-            uncoverNow();
+        // Android takes the window away without a word when it ends the activity, so what is done
+        // at the end hangs on the page itself and not on the dialog.
+        root.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            public void onViewAttachedToWindow(View view) {}
+
+            public void onViewDetachedFromWindow(View view) {
+                root.removeOnAttachStateChangeListener(this);
+                if (!closing) keepPlace.run();
+                uncoverNow();
+            }
         });
         dialog.setContentView(root);
         dialog.setCanceledOnTouchOutside(false);
@@ -120,6 +150,7 @@ final class SettingsWindow {
         dialog.show();
         window.setLayout(-1, -1);
         root.requestApplyInsets();
+        HiddenUiRelease.opensAgain(window.getDecorView(), settled);
         AppNotice.useHeader(title);
         scheduleCover();
     }

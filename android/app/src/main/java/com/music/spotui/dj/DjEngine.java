@@ -22,7 +22,10 @@ import com.music.spotui.data.preferences.HistoryEntry;
 import com.music.spotui.data.preferences.ListeningHistoryPrefKt;
 import com.music.spotui.di.CurrentSongState;
 import com.music.spotui.di.SongPlayer;
+import com.music.spotui.library.AiArtists;
+import com.music.spotui.library.Offered;
 import com.music.spotui.play.LocalShuffle;
+import com.music.spotui.play.Reason;
 import com.music.spotui.stream.Lang;
 import com.music.spotui.stream.PlaybackQueue;
 import com.music.spotui.threads.Workers;
@@ -41,6 +44,7 @@ import java.util.Set;
 import java.util.TimeZone;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 final class DjEngine {
@@ -258,7 +262,7 @@ final class DjEngine {
             return work.submit(() -> {
                 load();
                 return taste(false);
-            }).get(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+            }).get(timeoutMs, TimeUnit.MILLISECONDS);
         } catch (Throwable error) {
             return null;
         }
@@ -360,7 +364,7 @@ final class DjEngine {
     }
 
     /** Returns the latest catalog entry for [track], preferring any newly merged cover URL. */
-    private DjTrack latestTrack(DjTrack track) {
+    DjTrack latestTrack(DjTrack track) {
         if (track == null) {
             return null;
         }
@@ -695,6 +699,10 @@ final class DjEngine {
     }
 
     private void curate(DjMood forMood) {
+        curate(forMood, session.notes);
+    }
+
+    private void curate(DjMood forMood, List<String> notes) {
         DjLlm llm = new DjLlm(settings);
         if (!settings.aiCurate() || !llm.usable()) {
             return;
@@ -718,7 +726,7 @@ final class DjEngine {
             }
         }
         try {
-            List<DjLlm.Suggestion> list = llm.curate(t.summary(session.notes), forMood, avoid.subList(0, Math.min(25, avoid.size())), 16);
+            List<DjLlm.Suggestion> list = llm.curate(t.summary(notes), forMood, avoid.subList(0, Math.min(25, avoid.size())), 16);
             int found = 0;
             for (DjLlm.Suggestion s : list) {
                 DjTrack hit = resolve(s.artist, s.title);
@@ -795,6 +803,9 @@ final class DjEngine {
         SongPlayer.INSTANCE.playSong(song.getUrl(), context);
     }
 
+    /** How often a set is planned again because songs of it are not chosen for the listener. */
+    private static final int PLANS = 5;
+
     private DjPlanner planner() {
         return new DjPlanner(taste(false), new HashMap<String, DjFeatures>(features), bandit, random);
     }
@@ -810,18 +821,10 @@ final class DjEngine {
             if (gen != generation.get()) {
                 break;
             }
-            List<DjPlanner.Candidate> candidates = new ArrayList<DjPlanner.Candidate>();
-            boolean explicitOk = settings.explicitOk();
-            for (DjPlanner.Candidate c : pool.values()) {
-                if (explicitOk || !c.track.explicit) {
-                    candidates.add(c);
-                }
-            }
-            DjPlanner.Segment seg = planner.plan(candidates, mood, session, i == 0 ? avoidLane : -1);
+            DjPlanner.Segment seg = planOne(planner, mood, session, i == 0 ? avoidLane : -1);
             if (seg.picks.isEmpty()) {
                 break;
             }
-            planner.commit(seg, session);
             int number = ++segments;
             for (int k = 0; k < seg.picks.size(); k++) {
                 out.add(new Planned(seg.picks.get(k), number, k == 0));
@@ -829,6 +832,148 @@ final class DjEngine {
             }
         }
         return out;
+    }
+
+    /** The next set for [session] out of everything the DJ knows. */
+    private DjPlanner.Segment planOne(DjPlanner planner, DjMood mood, DjPlanner.Session session, int avoidLane) {
+        List<DjPlanner.Candidate> candidates = new ArrayList<DjPlanner.Candidate>();
+        boolean explicitOk = settings.explicitOk();
+        for (DjPlanner.Candidate c : pool.values()) {
+            if (explicitOk || !c.track.explicit) {
+                candidates.add(c);
+            }
+        }
+        DjPlanner.Segment seg = planOffered(planner, candidates, mood, session, avoidLane);
+        if (!seg.picks.isEmpty()) {
+            planner.commit(seg, session);
+        }
+        return seg;
+    }
+
+    /**
+     * The next set without songs of artists that are not chosen for the listener ([Offered]). The DJ
+     * keeps its songs with names only, so the artists of the songs it picked, and of others in the same
+     * request, are looked up when they are not known yet, and it picks again without those that stay out. When no song is left at all,
+     * the set is made of all of them.
+     */
+    private DjPlanner.Segment planOffered(
+            DjPlanner planner, List<DjPlanner.Candidate> candidates, DjMood mood, DjPlanner.Session session, int avoidLane) {
+        if (!AiArtists.isOn(context)) {
+            return planner.plan(candidates, mood, session, avoidLane);
+        }
+        List<String> ids = new ArrayList<String>();
+        for (DjPlanner.Candidate c : candidates) {
+            ids.add(c.track.sid);
+        }
+        List<DjPlanner.Candidate> all = new ArrayList<DjPlanner.Candidate>(candidates);
+        Set<String> out = Offered.leftOut(context, ids);
+        for (int attempt = 0; ; attempt++) {
+            final Set<String> gone = out;
+            candidates.removeIf(c -> gone.contains(c.track.sid));
+            DjPlanner.Segment seg = planner.plan(candidates, mood, session, avoidLane);
+            if (candidates.isEmpty() && !all.isEmpty()) {
+                return planner.plan(all, mood, session, avoidLane);
+            }
+            List<String> picked = new ArrayList<String>();
+            for (DjPlanner.Pick pick : seg.picks) {
+                picked.add(pick.track.sid);
+            }
+            Offered.learnBlocking(context, picked, ids);
+            out = Offered.leftOut(context, ids);
+            if (Collections.disjoint(out, picked)) {
+                return seg;
+            }
+            if (attempt == PLANS) {
+                final Set<String> last = out;
+                seg.picks.removeIf(pick -> last.contains(pick.track.sid));
+                return seg;
+            }
+        }
+    }
+
+    /** Collects the songs a session begins with. */
+    private void gather() {
+        load();
+        boolean empty = pool.size() < 30;
+        seedLocal();
+        refreshSources(pool.size() < 80, true);
+        if (empty && liked.isEmpty()) {
+            if (starting) {
+                status("Reading your Liked Songs…");
+            }
+            refreshLiked(true);
+        }
+        if (pool.size() < 8) {
+            refreshSources(true, false);
+        }
+    }
+
+    /**
+     * The sets of the DJ on another device of the listener. They have a mood and a session of their own,
+     * so the DJ on this phone goes on undisturbed, and share what the DJ knows about the listener.
+     */
+    static final class Course {
+        final DjMood mood;
+        final DjPlanner.Session session = new DjPlanner.Session();
+        int sets;
+
+        Course(DjMood mood) {
+            this.mood = mood;
+        }
+    }
+
+    /** The songs of the next set of [course]; an empty list when nothing fits. Not on the main thread. */
+    List<Planned> nextSet(final Course course, final int avoidLane) throws Exception {
+        return work.submit(() -> {
+            if (course.sets == 0) {
+                gather();
+                net.execute(() -> enrich(course.mood, course.session.notes));
+            }
+            course.session.consecutiveSkips = 0;
+            List<Planned> out = new ArrayList<Planned>();
+            DjPlanner.Segment seg = planOne(planner(), course.mood, course.session, avoidLane);
+            if (!seg.picks.isEmpty()) {
+                course.sets++;
+            }
+            for (DjPlanner.Pick pick : seg.picks) {
+                out.add(new Planned(pick, course.sets, out.isEmpty()));
+            }
+            return out;
+        }).get(40, TimeUnit.SECONDS);
+    }
+
+    /** Writes what the DJ says before [set] and, with [aloud], speaks it into a file. Not on the main thread. */
+    void announce(final Course course, final List<Planned> set, final boolean hello, final boolean aloud) throws Exception {
+        final Planned first = set.get(0);
+        voiceExec.submit(() -> {
+            first.line = lineFor(set, hello, course.mood, course.session.notes);
+            first.caption = DjLlm.stripDirections(first.line);
+            if (aloud) {
+                renderVoice(first);
+            }
+        }).get(40, TimeUnit.SECONDS);
+    }
+
+    /** Learns from a song of [course] that was heard for [playedMs]. */
+    void heard(final Course course, final DjTrack track, final int lane, final long playedMs) {
+        final long start = System.currentTimeMillis() - playedMs;
+        work.execute(() -> {
+            load();
+            learn(course.session, course.mood, track, lane, new DjPlay(start, track.sid, track.durMs, playedMs,
+                    track.title, track.artist, track.album, DjPlay.SOURCE_DJ, DjPlanner.LANE_KEYS[lane]), true);
+            changed();
+        });
+    }
+
+    /** Learns that the listener wants more or less of [track], which plays in [course]. */
+    void thumb(final Course course, final DjTrack track, final int lane, final boolean up) {
+        final DjThumb th = new DjThumb(System.currentTimeMillis(), track.sid, track.artist, up);
+        work.execute(() -> {
+            load();
+            thumbs.add(th);
+            learnThumb(course.session, course.mood, track, lane, th);
+            changed();
+        });
     }
 
     void start(final DjMood requested) {
@@ -843,20 +988,10 @@ final class DjEngine {
         status("Warming up the decks…");
         work.execute(() -> {
             try {
-                load();
                 if (gen != generation.get()) {
                     return;
                 }
-                boolean empty = pool.size() < 30;
-                seedLocal();
-                refreshSources(pool.size() < 80, true);
-                if (empty && liked.isEmpty()) {
-                    status("Reading your Liked Songs…");
-                    refreshLiked(true);
-                }
-                if (pool.size() < 8) {
-                    refreshSources(true, false);
-                }
+                gather();
                 session = new DjPlanner.Session();
                 segments = 0;
                 dealt.clear();
@@ -908,6 +1043,7 @@ final class DjEngine {
                 throw new IllegalStateException("nothing planned");
             }
             state.replaceQueueByUser(models, null);
+            note(state, snapshot);
             adopt(state);
             active = true;
             starting = false;
@@ -921,6 +1057,15 @@ final class DjEngine {
             this.error = String.valueOf(error);
             status("DJ couldn't take over the player");
         }
+    }
+
+    /** Lets the queue know why the DJ chose its songs. */
+    private static void note(CurrentSongState state, List<Planned> songs) {
+        Map<Integer, List<Reason>> why = new HashMap<Integer, List<Reason>>();
+        for (Planned p : songs) {
+            why.put(DjSource.stableId(p.pick.track.sid), p.pick.why);
+        }
+        state.noteReasons(why);
     }
 
     /** Tells the hook and the shuffle that the list playing is the DJ's own. */
@@ -1026,13 +1171,7 @@ final class DjEngine {
         changed();
         final int gen = generation.get();
         work.execute(() -> {
-            DjStore.append(store.file("thumbs.tsv"), th.line());
-            if (up && !liked.contains(track.sid)) {
-                candidate(track, DjPlanner.SRC_HISTORY, 0.6, "");
-            }
-            DjPlanner.thumb(session, bandit, p == null ? DjPlanner.MOOD : p.pick.lane, taste(false).part, track, up, features.get(track.sid), mood);
-            taste = null;
-            saveState();
+            learnThumb(session, mood, track, p == null ? DjPlanner.MOOD : p.pick.lane, th);
             if (!active) {
                 return;
             }
@@ -1061,6 +1200,19 @@ final class DjEngine {
                 }
             }
         });
+    }
+
+    private void learnThumb(DjPlanner.Session session, DjMood mood, DjTrack track, int lane, DjThumb th) {
+        if (com.music.spotui.play.PrivateSession.active() || com.music.spotui.hide.TasteProfile.songExcluded(track.sid)) {
+            return;
+        }
+        DjStore.append(store.file("thumbs.tsv"), th.line());
+        if (th.up && !liked.contains(track.sid)) {
+            candidate(track, DjPlanner.SRC_HISTORY, 0.6, "");
+        }
+        DjPlanner.thumb(session, bandit, lane, taste(false).part, track, th.up, features.get(track.sid), mood);
+        taste = null;
+        saveState();
     }
 
     int currentThumb() {
@@ -1187,6 +1339,7 @@ final class DjEngine {
             for (Planned p : fresh) {
                 next.add(DjSource.toModel(latestTrack(p.pick.track)));
             }
+            note(state, fresh);
             PlaybackQueue.setList(state, next, null, index, null);
             adopt(state);
             if (replace && !fresh.isEmpty()) {
@@ -1521,11 +1674,20 @@ final class DjEngine {
             }
         }
         DjPlay outcome = new DjPlay(start, t.sid, t.durMs, played, t.title, t.artist, t.album, DjPlay.SOURCE_DJ, DjPlanner.LANE_KEYS[p.pick.lane]);
-        if (played < 3000 || !(last != null && last.sid.equals(t.sid))) {
+        learn(session, mood, t, p.pick.lane, outcome, played < 3000 || !(last != null && last.sid.equals(t.sid)));
+        changed();
+        return session.consecutiveSkips >= 2;
+    }
+
+    /** Takes into account how a song was received. [record] keeps it, for a play the history does not have. */
+    private void learn(DjPlanner.Session session, DjMood mood, DjTrack t, int lane, DjPlay outcome, boolean record) {
+        if (com.music.spotui.play.PrivateSession.active() || com.music.spotui.hide.TasteProfile.songExcluded(t.sid)) {
+            return;
+        }
+        if (record) {
             store.recordDjPlay(outcome);
         }
-        DjFeatures f = features.get(t.sid);
-        DjPlanner.learn(session, bandit, p.pick.lane, taste(false).part, outcome, f, mood);
+        DjPlanner.learn(session, bandit, lane, taste(false).part, outcome, features.get(t.sid), mood);
         if (outcome.skip()) {
             session.note("skipped " + t.leadDisplay());
         } else if (outcome.completed() && random.nextDouble() < 0.3) {
@@ -1533,15 +1695,16 @@ final class DjEngine {
         }
         taste = null;
         saveState();
-        changed();
-        return session.consecutiveSkips >= 2;
     }
 
     private void enrich(int gen) {
+        if (gen == generation.get()) {
+            enrich(mood, session.notes);
+        }
+    }
+
+    private void enrich(DjMood mood, List<String> notes) {
         try {
-            if (gen != generation.get()) {
-                return;
-            }
             refreshLiked(false);
             refreshSources(true, false);
             lastRefresh = System.currentTimeMillis();
@@ -1549,7 +1712,7 @@ final class DjEngine {
                 lastTagRun = System.currentTimeMillis();
                 tagFeatures(4);
             }
-            curate(mood);
+            curate(mood, notes);
             saveAll();
             changed();
         } catch (Throwable error) {
@@ -1594,8 +1757,6 @@ final class DjEngine {
         final boolean greet = welcome;
         final Planned firstItem = items.get(0);
         voiceExec.execute(() -> {
-            DjLlm llm = new DjLlm(settings);
-            String profile = null;
             for (Planned p : speakers) {
                 if (gen != generation.get()) {
                     p.voiceState = 3;
@@ -1603,23 +1764,10 @@ final class DjEngine {
                 }
                 try {
                     List<Planned> group = group(items, p.segment);
-                    boolean hello = greet && p == firstItem;
-                    String line = p.line;
-                    if (line.length() == 0 && llm.usable()) {
-                        try {
-                            if (profile == null) {
-                                profile = taste(false).summary(session.notes);
-                            }
-                            line = llm.narrate(profile, moment(group, hello, p.reasonForTalk), false);
-                        } catch (Throwable error) {
-                            Log.w(TAG, "narrate failed " + error);
-                        }
+                    if (p.line.length() == 0) {
+                        p.line = lineFor(group, greet && p == firstItem, mood, session.notes);
                     }
-                    if (line.length() == 0) {
-                        line = template(group, hello);
-                    }
-                    p.line = line;
-                    p.caption = DjLlm.stripDirections(line);
+                    p.caption = DjLlm.stripDirections(p.line);
                     if (talks()) {
                         renderVoice(p);
                     }
@@ -1634,6 +1782,22 @@ final class DjEngine {
             }
             changed();
         });
+    }
+
+    /** What the DJ says before [group]: written for the moment by the language model, else one of its own lines. */
+    private String lineFor(List<Planned> group, boolean hello, DjMood mood, List<String> notes) {
+        DjLlm llm = new DjLlm(settings);
+        if (llm.usable()) {
+            try {
+                String line = llm.narrate(taste(false).summary(notes), moment(group, hello, group.get(0).reasonForTalk, mood), false);
+                if (line.length() > 0) {
+                    return line;
+                }
+            } catch (Throwable error) {
+                Log.w(TAG, "narrate failed " + error);
+            }
+        }
+        return template(group, hello, mood);
     }
 
     private void renderVoice(Planned p) {
@@ -1682,7 +1846,7 @@ final class DjEngine {
         return space > 0 ? name.substring(0, space) : name;
     }
 
-    private String moment(List<Planned> group, boolean welcome, String why) {
+    private String moment(List<Planned> group, boolean welcome, String why, DjMood mood) {
         StringBuilder out = new StringBuilder();
         DjTaste t = taste(false);
         String name = listenerName();
@@ -1706,6 +1870,10 @@ final class DjEngine {
     }
 
     private String template(List<Planned> group, boolean welcome) {
+        return template(group, welcome, mood);
+    }
+
+    private String template(List<Planned> group, boolean welcome, DjMood mood) {
         DjPlanner.Pick first = group.get(0).pick;
         DjTrack track = first.track;
         String song = track.title;
@@ -1793,7 +1961,7 @@ final class DjEngine {
         if (t == null) {
             return out;
         }
-        out.put("Plays analysed", String.valueOf(t.totalPlays));
+        out.put("Plays analyzed", String.valueOf(t.totalPlays));
         out.put("Liked songs", String.valueOf(liked.size()));
         out.put("Songs in the DJ's crate", String.valueOf(pool.size()));
         out.put("Songs with AI sound profiles", String.valueOf(features.size()));

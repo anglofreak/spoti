@@ -12,6 +12,8 @@
 package com.music.spotui.lyrics.studio
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -59,6 +61,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -101,6 +104,7 @@ import com.music.spotui.stream.Lang
 import com.music.spotui.stream.LyricsMoreSources
 import com.music.spotui.stream.SettingsGlyphs
 import com.music.spotui.ui.components.rememberSecondTap
+import com.music.spotui.ui.theme.AppFonts
 import com.music.spotui.ui.theme.AppSans
 import com.music.spotui.ui.window.DialogNavigationButtonsOver
 import com.music.spotui.vibes.BarButton
@@ -110,10 +114,15 @@ import com.music.spotui.vibes.Kit
 import com.music.spotui.vibes.KitSliderTrack
 import com.music.spotui.vibes.KitSwitch
 import com.music.spotui.vibes.KitText
+import com.music.spotui.vibes.PartColourRow
 import com.music.spotui.vibes.Segmented
 import com.music.spotui.vibes.drawChevron
+import com.music.spotui.vibes.drawPlus
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 /*
@@ -131,16 +140,17 @@ import org.json.JSONObject
 private enum class SheetPage(val title: String, val glyph: String) {
     HOME("Lyrics", "lyrics"),
     TEXT("Text", "textsize"),
-    COLOUR("Colours", "palette"),
+    COLOUR("Colors", "palette"),
     MOTION("Motion", "glow"),
+    PAGE("Title and controls", "playback"),
     LAYOUT("Layout", "layout"),
-    BEHAVIOUR("Behaviour", "tap"),
+    BEHAVIOUR("Behavior", "tap"),
     TIMING("Timing", "clock"),
     SOURCES("Sources", "cloud"),
 }
 
 /** The pages that have options for the Classic style too. */
-private val CLASSIC_PAGES = setOf(SheetPage.HOME, SheetPage.TIMING, SheetPage.SOURCES)
+private val CLASSIC_PAGES = setOf(SheetPage.HOME, SheetPage.PAGE, SheetPage.TIMING, SheetPage.SOURCES)
 
 /** The page the sheet showed last, kept while the app runs, so it opens where the listener left it. */
 private var lastPage = SheetPage.HOME
@@ -198,6 +208,7 @@ internal fun LyricsSheet(state: StudioUiState, clock: LyricsClock, actions: Stud
                     SheetPage.TEXT -> TextPage(state.config, actions)
                     SheetPage.COLOUR -> ColourPage(state, actions)
                     SheetPage.MOTION -> MotionPage(state.config, actions)
+                    SheetPage.PAGE -> TitlePage(state, actions)
                     SheetPage.LAYOUT -> LayoutPage(state.config, actions)
                     SheetPage.BEHAVIOUR -> BehaviourPage(state.config, actions)
                     SheetPage.TIMING -> TimingPage(state, clock, actions, studio)
@@ -271,14 +282,15 @@ private fun HomePage(
     SheetHeader("Customize")
     SheetGroup {
         val pages = listOf(
-            SheetPage.TEXT to "${lyricFontName(config.font)} · ${config.sizePercent} %",
+            SheetPage.TEXT to "${lyricFontName(config.font, config.fontAdded)} · ${config.sizePercent} %",
             SheetPage.COLOUR to Lang.t(StudioPrefs.HIGHLIGHT_NAMES.pick(config.highlight)),
             SheetPage.MOTION to Lang.t(StudioPrefs.SWEEP_NAMES.pick(config.sweep)),
+            SheetPage.PAGE to lyricFontName(config.pageFont, config.pageFontAdded),
             SheetPage.LAYOUT to Lang.t(StudioPrefs.POSITION_NAMES.pick(config.position)),
             SheetPage.BEHAVIOUR to "",
             SheetPage.TIMING to timingSummary(state),
             SheetPage.SOURCES to state.timing.source,
-        ).filter { (target, _) -> studio || target in CLASSIC_PAGES }
+        ).filter { (target, _) -> (studio || target in CLASSIC_PAGES) && (state.framed || target != SheetPage.PAGE) }
         pages.forEachIndexed { index, (target, value) ->
             if (index > 0) ItemDivider(inset = ICON_INSET)
             LinkItem(target.glyph, target.title, value) { open(target) }
@@ -376,7 +388,7 @@ private fun signedMs(ms: Int): String = if (ms > 0) "+$ms ms" else if (ms < 0) "
 @Composable
 private fun LivePreview(config: StudioConfig, accent: Color?) {
     val lyrics = LocalStudioFont.current
-    val font = remember(config.font, lyrics) { lyricFontFamily(config.font, lyrics) }
+    val font = remember(config.font, config.fontAdded, lyrics) { lyricFontFamily(config.font, lyrics, config.fontAdded) }
     val highlight = studioHighlight(config, accent)
     val unsung = StudioPrefs.UNSUNG_ALPHA[config.unsung.coerceIn(0, StudioPrefs.UNSUNG_ALPHA.lastIndex)]
     val other = floatArrayOf(0.22f, 0.34f, 0.5f)[config.dim.coerceIn(0, 2)]
@@ -488,7 +500,7 @@ private fun QuickLooks(state: StudioUiState, actions: StudioActions) {
     }
     SheetFooter(
         if (selected >= 0) StudioPrefs.LOOKS[selected].hint
-        else "Your own mix. Each look sets the text, colours and motion at once; fine-tune them on the pages below.",
+        else "Your own mix. Each look sets the text, colors and motion at once; fine-tune them on the pages below.",
     )
 }
 
@@ -538,24 +550,76 @@ private fun TextPage(config: StudioConfig, actions: StudioActions) {
         }
     }
     SheetHeader("Font")
-    FontTiles(config.font) { actions.saveSetting("font", it) }
+    FontTiles(config.font, config.fontAdded, "font", StudioPrefs.KEY_FONT_ADDED, actions)
     SheetGap()
-    SheetGroup { BoldItem(config, actions) }
+    SheetGroup {
+        BoldItem(config, actions)
+        if (config.font == StudioPrefs.FONT_ADDED) {
+            ItemDivider()
+            RemoveFontItem(config.fontAdded, "font", actions)
+        }
+    }
     SheetHeader("Letters and lines")
     SheetGroup {
+        AlignmentItem(config, actions)
+        ItemDivider()
         ChoiceItem("Letter case", StudioPrefs.CASE_NAMES.toList(), config.letterCase) { actions.saveSetting("letter_case", it) }
         ItemDivider()
         ChoiceItem("Letter spacing", StudioPrefs.TRACKING_NAMES.toList(), config.tracking) { actions.saveSetting("tracking", it) }
         ItemDivider()
         SpacingItem(config, actions)
-        ItemDivider()
-        AlignmentItem(config, actions)
     }
     SheetGap()
     SheetGroup {
         SwitchItem("Text shadow", "Keeps words readable over bright covers", config.shadow) { actions.saveSetting("shadow", it) }
         ItemDivider()
         RomanizedItem(config, actions)
+    }
+}
+
+/** Deletes the font file [added], which the option [key] uses. */
+@Composable
+private fun RemoveFontItem(added: String, key: String, actions: StudioActions) {
+    val context = LocalContext.current
+    val font = AppFonts.font(added)
+    ActionItem(Lang.format("Remove {}", font.name), color = Kit.Danger) {
+        actions.saveSetting(key, StudioPrefs.FONT_LYRICS)
+        AppFonts.remove(context, font)
+    }
+}
+
+/** The font and the colour of the song's title and the controls around the lyrics, in either style. */
+@Composable
+private fun TitlePage(state: StudioUiState, actions: StudioActions) {
+    val config = state.config
+    SheetHeader("Font")
+    FontTiles(config.pageFont, config.pageFontAdded, "page_font", StudioPrefs.KEY_PAGE_FONT_ADDED, actions)
+    SheetHeader("Color")
+    // The colour before a finger came down on the picker, while it is still there.
+    var before by remember { mutableStateOf<Int?>(null) }
+    fun show(colour: Int) {
+        state.config = state.config.copy(pageColour = colour)
+    }
+    PartColourRow(
+        config.pageColour, state.accent, fill = Kit.Group, typing = Modifier,
+        onTry = { colour ->
+            if (colour != null) {
+                if (before == null) before = config.pageColour
+                show(colour)
+            } else {
+                before?.let(::show)
+                before = null
+            }
+        },
+        onPick = { colour ->
+            before = null
+            show(colour)
+            actions.saveSetting("page_colour", colour)
+        },
+    )
+    if (config.pageFont == StudioPrefs.FONT_ADDED) {
+        SheetGap()
+        SheetGroup { RemoveFontItem(config.pageFontAdded, "page_font", actions) }
     }
 }
 
@@ -571,7 +635,7 @@ private fun SpacingItem(config: StudioConfig, actions: StudioActions) =
 
 @Composable
 private fun AlignmentItem(config: StudioConfig, actions: StudioActions) =
-    ChoiceItem("Alignment", listOf("Left", "Centre", "Right"), config.align) { actions.saveSetting("align", it) }
+    ChoiceItem("Alignment", listOf("Left", "Center", "Right"), config.align) { actions.saveSetting("align", it) }
 
 @Composable
 private fun RomanizedItem(config: StudioConfig, actions: StudioActions) =
@@ -591,25 +655,58 @@ private fun BlurItem(config: StudioConfig, actions: StudioActions) =
 private fun SmoothItem(config: StudioConfig, actions: StudioActions) =
     SwitchItem("Smooth scrolling", null, config.smooth) { actions.saveSetting("smooth_scroll", it) }
 
-/** The fonts as "Aa" tiles drawn in each font. */
+/**
+ * The fonts as "Aa" tiles drawn in each font: those of the app, the files the listener added here
+ * or in Customize, and a tile that adds one. The choice [font] is stored under [key] and the added
+ * font it stands for, [fontAdded], under [addedKey].
+ */
 @Composable
-private fun FontTiles(selected: Int, onPick: (Int) -> Unit) {
+private fun FontTiles(font: Int, fontAdded: String, key: String, addedKey: String, actions: StudioActions) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val lyrics = LocalStudioFont.current
-    ChoiceRow(StudioPrefs.FONT_NAMES.indices.toList(), initial = selected) { index ->
+    fun pick(added: String) {
+        actions.saveSetting(addedKey, added)
+        actions.saveSetting(key, StudioPrefs.FONT_ADDED)
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val file = withContext(Dispatchers.IO) { AppFonts.add(context, uri) }
+            if (file == null) actions.note("Not a font file") else pick(file.id)
+        }
+    }
+    // A choice of its own is its number, an added font its id, and null adds one.
+    val tiles: List<Any?> = StudioPrefs.FONT_NAMES.indices.toList() + AppFonts.added.map { it.id } + null
+    val selected: Any = if (font == StudioPrefs.FONT_ADDED) fontAdded else font
+    ChoiceRow(tiles, initial = tiles.indexOf(selected).coerceAtLeast(0)) { tile ->
+        val added = tile as? String ?: ""
+        val choice = tile as? Int ?: StudioPrefs.FONT_ADDED
         ChoiceTile(
-            lyricFontName(index),
-            selected == index,
-            onClick = { if (index != selected) onPick(index) },
+            if (tile == null) Lang.t("Add") else lyricFontName(choice, added),
+            tile == selected,
+            onClick = {
+                when (tile) {
+                    selected -> Unit
+                    null -> runCatching { picker.launch(AppFonts.FILE_TYPES) }.onFailure { actions.note("Could not open the file picker") }
+                    is Int -> actions.saveSetting(key, tile)
+                    else -> pick(added)
+                }
+            },
             width = 72.dp,
             height = 58.dp,
             corner = 12.dp,
             fill = Kit.Group,
         ) {
-            Text(
-                "Aa",
-                color = Kit.Text,
-                style = TextStyle(fontFamily = lyricFontFamily(index, lyrics), fontWeight = FontWeight.Bold, fontSize = 22.sp),
-            )
+            if (tile == null) {
+                Canvas(Modifier.size(20.dp)) { drawPlus(Kit.Text) }
+            } else {
+                Text(
+                    "Aa",
+                    color = Kit.Text,
+                    style = TextStyle(fontFamily = lyricFontFamily(choice, lyrics, added), fontWeight = FontWeight.Bold, fontSize = 22.sp),
+                )
+            }
         }
     }
 }
@@ -848,8 +945,8 @@ private fun TimingPage(state: StudioUiState, clock: LyricsClock, actions: Studio
 private fun SourcesPage(state: StudioUiState, actions: StudioActions) {
     val track = state.trackId
     val timing = state.timing
-    var serializedStatus by remember(track) { mutableStateOf(actions.ttmlStatus()) }
-    LaunchedEffect(track) {
+    var serializedStatus by remember(track, state.title) { mutableStateOf(actions.ttmlStatus()) }
+    LaunchedEffect(track, state.title) {
         while (true) {
             com.music.spotui.ui.components.visibleDelay(500L)
             serializedStatus = actions.ttmlStatus()
@@ -873,7 +970,7 @@ private fun SourcesPage(state: StudioUiState, actions: StudioActions) {
             ItemDivider()
         }
         val imported = status.optBoolean("imported")
-        val enabled = track.isNotEmpty() && status.optBoolean("available") && !status.optBoolean("busy")
+        val enabled = status.optBoolean("available") && !status.optBoolean("busy")
         ActionItem(if (imported) "Replace TTML" else "Import TTML", enabled = enabled, onClick = actions::importTtml)
         if (imported) {
             ItemDivider()

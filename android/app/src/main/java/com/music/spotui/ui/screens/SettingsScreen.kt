@@ -25,6 +25,7 @@ import com.music.spotui.stream.SettingsHome
 import com.music.spotui.ui.navigation.Routes
 import com.music.spotui.ui.navigation.bottomChromeInset
 import com.music.spotui.update.AppNotice
+import com.music.spotui.ui.SpotifyAgain
 import com.music.spotui.webengine.SiteCookies
 
 /** Settings. The page itself is built by [SettingsHome]. */
@@ -39,8 +40,6 @@ fun SettingsScreen(navController: NavController) {
     )
 }
 
-/** The sites that keep a Spotify sign-in in the app's web views. */
-private val SPOTIFY_HOSTS = listOf("open.spotify.com", "accounts.spotify.com", "www.spotify.com")
 
 /**
  * Logs the account out ([SpotifySession.logOut]) and opens the login page, leaving nothing to go
@@ -55,7 +54,7 @@ private fun logOut(context: Context, nav: NavController) {
         return
     }
     SongPlayer.pause()
-    SiteCookies.forget(SPOTIFY_HOSTS)
+    SiteCookies.forget(SpotifyAgain.HOSTS)
     nav.navigate(Routes.Login.route) {
         popUpTo(nav.graph.id) { inclusive = true }
     }

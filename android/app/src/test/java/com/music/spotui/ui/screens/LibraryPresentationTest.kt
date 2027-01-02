@@ -13,7 +13,9 @@ package com.music.spotui.ui.screens
 
 import com.music.spotui.data.entity.ArtistsModel
 import com.music.spotui.data.entity.LibraryEntry
+import com.music.spotui.library.FolderTree
 import com.music.spotui.library.LibraryFolder
+import com.metrolist.spotify.SpotifyFolders
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -41,7 +43,7 @@ class LibraryPresentationTest {
 
     @Test
     fun labelsMatchShippedText() {
-        assertEquals(listOf("All", "Playlists", "Albums", "Artists", "Podcasts", "Local"), LibraryFilter.entries.map { it.label })
+        assertEquals(listOf("All", "Playlists", "Albums", "Artists", "Podcasts", "Downloaded", "Local"), LibraryFilter.entries.map { it.label })
         assertEquals(listOf("Recents", "Recently updated", "Alphabetical", "Creator", "Custom order"), LibrarySortOrder.entries.map { it.label })
         assertEquals(listOf("All playlists", "By you", "By Spotify", "Folders"), PlaylistOwnerFilter.entries.map { it.label })
     }
@@ -62,6 +64,18 @@ class LibraryPresentationTest {
         val items = buildLibraryUiItems(entries, listOf(artist("Band")), LibraryFilter.PLAYLISTS, "", LibrarySortOrder.RECENTS)
 
         assertEquals(listOf("Mix"), titles(items))
+    }
+
+    @Test
+    fun downloadedFilterKeepsWhatIsOnThePhone() {
+        val entries = listOf(liked, downloads, playlist("p1", "Mix", "Playlist • Ana"), playlist("p2", "Away", "Playlist • Ana"), album("a1", "Album", "Band"))
+        val tree = FolderTree.build(listOf(SpotifyFolders.startUri("f1", "Folder"), "spotify:playlist:p1", SpotifyFolders.endUri("f1")))
+
+        val items = buildLibraryUiItems(entries, listOf(artist("Band")), LibraryFilter.DOWNLOADED, "", LibrarySortOrder.RECENTS, tree = tree, downloaded = setOf("p1", "a1"))
+
+        assertEquals(listOf("Downloads", "Mix", "Album"), titles(items))
+        // A list counts once all of its songs are there, and not while nothing is known of them.
+        assertEquals(setOf("whole"), wholeLists(mapOf("whole" to listOf("1", "2"), "part" to listOf("1", "3"), "unknown" to emptyList()), setOf("1", "2")))
     }
 
     @Test

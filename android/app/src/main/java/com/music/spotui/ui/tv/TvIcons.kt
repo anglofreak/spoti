@@ -136,6 +136,14 @@ object TvIcons {
         }
     }
 
+    /** A screen with a play sign, for the music video. */
+    val Video: ImageVector by lazy {
+        stroked("TvVideo") {
+            box(3f, 5f, 21f, 19f)
+            polygon(10.2f, 9f, 15.2f, 12f, 10.2f, 15f)
+        }
+    }
+
     val Phone: ImageVector by lazy {
         stroked("TvPhone") {
             box(7f, 3f, 17f, 21f)
@@ -263,23 +271,21 @@ object TvGlyphs {
 
     private val repeatOff by lazy { stroked("TvRepeatGlyph") { repeatLoop() } }
 
-    private val repeatOnce by lazy {
-        stroked("TvRepeatOnceGlyph") {
+    private val repeatTrack by lazy {
+        stroked("TvRepeatTrackGlyph") {
             repeatLoop()
-            // The number 1 inside the loop.
+            // The number 1 inside the loop: the song repeats until repeat is changed.
             line(10.5f, 11f, 12.5f, 9.8f, 12.5f, 14.2f)
         }
     }
 
-    private val repeatTrack by lazy {
-        stroked("TvRepeatTrackGlyph") {
+    private val repeatOnce by lazy {
+        stroked("TvRepeatOnceGlyph") {
             repeatLoop()
-            // An infinity sign inside the loop: the song repeats until repeat is changed.
-            moveTo(12f, 12f)
-            curveTo(10.6f, 10.3f, 8.6f, 10.3f, 8.6f, 12f)
-            curveTo(8.6f, 13.7f, 10.6f, 13.7f, 12f, 12f)
-            curveTo(13.4f, 10.3f, 15.4f, 10.3f, 15.4f, 12f)
-            curveTo(15.4f, 13.7f, 13.4f, 13.7f, 12f, 12f)
+            // "+1" inside the loop: the song plays one more time, then repeat is off.
+            line(9.2f, 10.5f, 9.2f, 13.7f)
+            line(7.6f, 12.1f, 10.8f, 12.1f)
+            line(13.4f, 10.8f, 15f, 9.8f, 15f, 14.2f)
         }
     }
 

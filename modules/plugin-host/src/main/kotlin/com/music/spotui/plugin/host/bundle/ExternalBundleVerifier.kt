@@ -77,7 +77,7 @@ object ExternalBundleVerifier {
 
     /** What a listener reads about a bundle that [BundleVerifier] refused for [reasonCode]. */
     internal fun refusalFor(reasonCode: String): String = when (reasonCode) {
-        "incompatible_api" -> "Needs a newer Spoti"
+        "incompatible_api" -> "Needs a newer Spotishit"
         "missing_signature", "invalid_signer", "untrusted_signer" -> REFUSED_UNTRUSTED_MESSAGE
         "missing_file" -> "Extension file could not be read."
         else -> "This extension file is damaged"

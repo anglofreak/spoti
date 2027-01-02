@@ -21,6 +21,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -68,7 +69,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
@@ -77,7 +77,8 @@ import androidx.compose.ui.unit.sp
 import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
 import com.bumptech.glide.integration.compose.GlideImage
 import com.music.spotui.stream.Lang
-import com.music.spotui.ui.theme.ZiroSurface
+import com.music.spotui.ui.artist.RowPress
+import com.music.spotui.ui.theme.MenuSurface
 import com.music.spotui.ui.theme.ZiroSurfaceRaised
 import com.music.spotui.ui.theme.ZiroTextPrimary
 import com.music.spotui.ui.theme.ZiroTextSecondary
@@ -104,6 +105,9 @@ data class MenuOption(
 
 /** The shape of the option sheets: 16 dp top corners, as measured on the official app's. */
 val MenuSheetShape: Shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+
+/** How much a menu darkens the page behind it. */
+internal val MenuScrim = Color.Black.copy(alpha = 0.7f)
 
 /** The grabber at the top of the option sheets: a short grey bar 10 dp below the edge and [below] above the content. */
 @Composable
@@ -143,7 +147,8 @@ fun OptionsMenuSheet(
 ) {
     AppModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = ZiroSurface,
+        containerColor = MenuSurface,
+        scrimColor = MenuScrim,
         shape = MenuSheetShape,
         dragHandle = { MenuSheetHandle() },
     ) {
@@ -237,7 +242,7 @@ private fun ExpandingMenuBody(header: @Composable () -> Unit, content: @Composab
             .scrollable(rememberScrollableState { 0f }, Orientation.Vertical),
     ) {
         header()
-        HorizontalDivider(color = ZiroSurfaceRaised)
+        HorizontalDivider(color = ZiroTextPrimary.copy(alpha = 0.14f))
         Column(
             Modifier
                 .fillMaxWidth()
@@ -284,16 +289,23 @@ fun MenuSheetHeader(
             }
         }
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
-            Text(Lang.name(title), color = ZiroTextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                Lang.name(title),
+                color = ZiroTextPrimary,
+                fontSize = 16.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.readWhole(title, now = true),
+            )
             if (subtitle.isNotBlank()) {
-                Text(subtitle, color = ZiroTextSecondary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = subtitleModifier)
+                Text(subtitle, color = ZiroTextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = subtitleModifier)
             }
         }
         if (trailing != null) trailing()
     }
 }
 
-/** A row of an option sheet: a 24 dp grey mark and the label, 56 dp tall. */
+/** A row of an option sheet: a 24 dp grey mark and the label, 56 dp tall, or taller when large text needs more lines. */
 @Composable
 fun MenuOptionRow(
     icon: ImageVector,
@@ -307,14 +319,15 @@ fun MenuOptionRow(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .height(56.dp)
-            .then(if (enabled) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
-            .padding(horizontal = 16.dp)
+            .heightIn(min = 56.dp)
+            .then(if (enabled) Modifier.clickable(remember { MutableInteractionSource() }, RowPress, role = Role.Button, onClick = onClick) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 6.dp)
             .alpha(if (enabled) 1f else 0.4f),
     ) {
-        Icon(icon, contentDescription = null, tint = tint ?: ZiroTextSecondary, modifier = Modifier.size(24.dp))
+        val colour = if (MenuGlyphs.ownColours(icon)) Color.Unspecified else tint ?: ZiroTextSecondary
+        Icon(icon, contentDescription = null, tint = colour, modifier = Modifier.size(24.dp))
         Spacer(Modifier.width(12.dp))
-        Text(label, color = ZiroTextPrimary, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(label, color = ZiroTextPrimary, fontSize = 16.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (trailing != null) trailing()
     }
 }

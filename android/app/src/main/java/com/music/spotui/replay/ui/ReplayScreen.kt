@@ -53,6 +53,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -72,6 +76,7 @@ import com.music.spotui.replay.compat.ROW_ART_PX
 import com.music.spotui.replay.compat.Song
 import com.music.spotui.replay.compat.artworkAt
 import com.music.spotui.replay.stats.ArtistFacts
+import com.music.spotui.replay.stats.LostMemories
 import com.music.spotui.replay.stats.ReplayPeriod
 import com.music.spotui.replay.stats.ReplaySummary
 import com.music.spotui.replay.stats.SpotifyTop
@@ -82,6 +87,8 @@ import com.music.spotui.replay.compat.rememberArtworkColors
 import com.music.spotui.replay.compat.AccentRed
 import com.music.spotui.stream.Lang
 import com.music.spotui.ui.window.acrossPage
+import com.music.spotui.ui.window.backgroundToEdge
+import com.music.spotui.ui.window.toWindowEdge
 import com.music.spotui.ui.window.pagePadding
 
 /** Whether the Replay page is being shown in dark mode (vs light). */
@@ -126,6 +133,12 @@ fun ReplayScreen(
     /** Plays a song from the "On Spotify" chart, with the rest of that chart queued after it. */
     onPlaySpotifySong: (List<Song>, Song) -> Unit = { _, _ -> },
     listState: LazyListState = rememberLazyListState(),
+    /** The large title of the page, and where it ends in the first row, in pixels. */
+    titleModifier: Modifier = Modifier,
+    onTitleEnd: (Int) -> Unit = {},
+    memories: List<LostMemories.Memory> = emptyList(),
+    onOpenMemory: (LostMemories.Memory) -> Unit = {},
+    onPlayMemory: (LostMemories.Memory) -> Unit = {},
 ) {
     val context = LocalContext.current
     val summary = state.summary
@@ -148,7 +161,7 @@ fun ReplayScreen(
     }
 
     Box(modifier.fillMaxSize()) {
-        MeshGradientBackground(palette = palette, trackKey = leadArtwork, animated = false)
+        MeshGradientBackground(palette = palette, modifier = Modifier.toWindowEdge(), trackKey = leadArtwork, animated = false)
         // The mesh is built to sit behind a player, where the only thing over it
         // is a handful of large controls. A page of ranked lists needs a good
         // deal more separation than that, so most of it is put back under ink.
@@ -156,7 +169,7 @@ fun ReplayScreen(
         Box(
             Modifier
                 .fillMaxSize()
-                .background(
+                .backgroundToEdge(
                     Brush.verticalGradient(
                         if (dark) listOf(
                             Color.Black.copy(alpha = 0.30f),
@@ -174,12 +187,16 @@ fun ReplayScreen(
         val textColor = if (dark) Color.White else Color.Black
         val textVariant = if (dark) Color.White.copy(alpha = 0.55f) else Color.Black.copy(alpha = 0.55f)
 
+        // The rows end at the bar above them, which shows the title of the page on the page's own colours.
+        val barEnd = contentPadding.calculateTopPadding()
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().drawWithContent {
+                clipRect(left = -size.width, top = barEnd.toPx(), right = size.width * 2) { this@drawWithContent.drawContent() }
+            },
             contentPadding = contentPadding,
         ) {
-            item("heading") { Heading(state, onPeriodChange, dark) }
+            item("heading") { Heading(state, onPeriodChange, dark, titleModifier, onTitleEnd) }
             if (state.importing) {
                 item("importing") {
                     Note(
@@ -198,6 +215,7 @@ fun ReplayScreen(
                 }
                 summary == null || summary.isEmpty -> {
                     item("empty") { EmptyReplay(state.period, dark) }
+                    memoriesSection(memories, dark, onOpenMemory, onPlayMemory)
                     state.spotifyTop?.let { top ->
                         spotifySection(top, dark, onPlaySpotifySong, onOpenArtist)
                     }
@@ -280,6 +298,7 @@ fun ReplayScreen(
                         }
                     }
                     item("habits-gap") { Spacer(Modifier.height(20.dp)) }
+                    memoriesSection(memories, dark, onOpenMemory, onPlayMemory)
                     state.spotifyTop?.let { top ->
                         spotifySection(top, dark, onPlaySpotifySong, onOpenArtist)
                     }
@@ -301,7 +320,7 @@ fun ReplayScreen(
 // ── Heading ─────────────────────────────────────────────────────────────────
 
 @Composable
-private fun Heading(state: ReplayState, onPeriodChange: (ReplayPeriod) -> Unit, dark: Boolean) {
+private fun Heading(state: ReplayState, onPeriodChange: (ReplayPeriod) -> Unit, dark: Boolean, titleModifier: Modifier, onTitleEnd: (Int) -> Unit) {
     val context = LocalContext.current
     val textColor = if (dark) Color.White else Color.Black
     Column(Modifier.padding(horizontal = PAGE_GUTTER + 4.dp)) {
@@ -311,6 +330,7 @@ private fun Heading(state: ReplayState, onPeriodChange: (ReplayPeriod) -> Unit, 
             style = MaterialTheme.typography.displayLarge,
             fontWeight = FontWeight.W800,
             color = textColor,
+            modifier = Modifier.onPlaced { onTitleEnd(it.positionInParent().y.toInt() + it.size.height) }.then(titleModifier),
         )
         Text(
             text = state.summary?.localizedLabel(context) ?: state.period.localizedChip(context),
@@ -469,6 +489,21 @@ private fun LazyListScope.chart(
         ReplayChartRow(row, circular, dark) { onClick(row.rank - 1) }
     }
     item("$key-gap") { Spacer(Modifier.height(20.dp)) }
+}
+
+/** The songs of these days in earlier years, one row for each year. It is absent when there are none. */
+private fun LazyListScope.memoriesSection(
+    memories: List<LostMemories.Memory>,
+    dark: Boolean,
+    onOpen: (LostMemories.Memory) -> Unit,
+    onPlay: (LostMemories.Memory) -> Unit,
+) {
+    if (memories.isEmpty()) return
+    item("memories-title") { SectionTitle(Lang.t("Lost Memories"), dark) }
+    items(memories, key = { "memory-${it.years}" }) { memory ->
+        MemoryRow(memory, dark, onOpen = { onOpen(memory) }, onPlay = { onPlay(memory) })
+    }
+    item("memories-gap") { Spacer(Modifier.height(20.dp)) }
 }
 
 /**

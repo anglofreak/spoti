@@ -12,7 +12,7 @@ package com.music.spotui.ui.extensions
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -357,6 +357,7 @@ internal fun ExtensionPill(
 internal fun Modifier.quietClick(
     enabled: Boolean = true,
     role: Role? = null,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ): Modifier = composed {
     val source = remember { MutableInteractionSource() }
@@ -374,11 +375,12 @@ internal fun Modifier.quietClick(
             scaleY = scale
             alpha = 1f - 0.18f * press
         }
-        .clickable(
+        .combinedClickable(
             interactionSource = source,
             indication = null,
             enabled = enabled,
             role = role,
+            onLongClick = onLongClick,
         ) {
             storeTick(view)
             onClick()
@@ -457,8 +459,10 @@ internal fun ExtensionIcon(
             .clip(shape),
         contentAlignment = Alignment.Center,
     ) {
+        // Some icons have round corners of their own, in which only their own colours look right.
+        if (!iconUrl.isNullOrBlank()) ExtensionHaze(iconUrl, brand, Modifier.size(size))
         Canvas(modifier = Modifier.size(size)) {
-            drawIconBackground(brand, 0f)
+            if (iconUrl.isNullOrBlank()) drawIconBackground(brand, 0f)
             if (glyph != ExtensionGlyph.None) drawGlyph(glyph)
         }
         if (glyph == ExtensionGlyph.None) {

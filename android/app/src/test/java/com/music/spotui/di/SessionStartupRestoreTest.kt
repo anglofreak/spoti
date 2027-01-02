@@ -507,6 +507,45 @@ class SessionStartupRestoreTest {
         assertEquals(queue[6].id, state.songId.value)
     }
 
+    /** Log out and Unpair on a TV: the song, its list and its position belong to the person who left. */
+    @Test
+    fun theLastSongIsForgottenWithItsListAndPosition() {
+        val queue = songs(30)
+        assertTrue(saveLastPlayback(context, queue[5], queue, 5, "playlist", PLAYLIST))
+        assertTrue(com.music.spotui.data.preferences.saveLastPosition(context, queue[5].url, 90_000L))
+        val state = restore()
+        assertEquals(PLAYLIST, state.playingFrom?.id)
+        SongPlayer.bindState(state)
+        try {
+            select(state, queue[6], 6)
+            SessionStartup.forget(context)
+            assertEquals("", state.title.value)
+            assertEquals("", state.album.value)
+            assertNull(state.playingFrom)
+            assertTrue(state.queue.value.isEmpty())
+            assertNull(restorePoint().query)
+            // A position that is reported late has no song any more.
+            state.persistPosition(queue[6].url, 50_000L)
+            drain(state)
+        } finally {
+            SongPlayer::class.java.getDeclaredField("boundState").apply { isAccessible = true }.set(null, null)
+        }
+        assertNull(loadLastPlaybackSession(context))
+        assertEquals(0, queueDir.listFiles()!!.size)
+        val next = restore()
+        assertEquals("", next.title.value)
+        assertEquals(SessionStartup.EmptyQueuePlay.NOTHING_STORED, SessionStartup.playWithEmptyQueue(context, next))
+
+        // The next person's song is stored, also when it is the same one.
+        state.replaceQueueByUser(queue, SpotifyPlaybackContext.from("playlist", PLAYLIST))
+        select(state, queue[6], 6)
+        drain(state)
+        val again = restore()
+        assertEquals(queue[6].title, again.title.value)
+        assertEquals(0L, restorePoint().positionMs)
+        assertEquals(PLAYLIST, again.playingFrom?.id)
+    }
+
     private fun restorePoint(): RestorePoint =
         SongPlayer::class.java.getDeclaredField("restorePoint").apply { isAccessible = true }.get(null) as RestorePoint
 

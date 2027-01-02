@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -56,7 +57,9 @@ import com.music.spotui.stream.Lang
 import com.music.spotui.stream.LookUi
 import com.music.spotui.ui.DateText
 import com.music.spotui.ui.components.AppModalBottomSheet
+import com.music.spotui.ui.components.CardText
 import com.music.spotui.ui.components.LeanArtwork
+import com.music.spotui.ui.components.tallestText
 import com.music.spotui.ui.theme.AppPalette
 import com.music.spotui.ui.theme.ZiroSurface
 import com.music.spotui.ui.theme.ZiroTextPrimary
@@ -236,9 +239,12 @@ internal fun ReleaseRow(
             )
         }
         Spacer(Modifier.height(10.dp))
+        val textHeight = tallestText(releases, 150.dp) {
+            listOf(CardText(Lang.name(it.name), 13f, 17f, weight = FontWeight.Medium), CardText(detail(it), 12f, atMost = 1))
+        }
         LazyRow(
-            modifier = Modifier.acrossPage(),
-            contentPadding = pagePadding(side = 16.dp),
+            modifier = Modifier.acrossPage(toEdge = true),
+            contentPadding = pagePadding(side = 16.dp, toEdge = true),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             items(releases, key = { it.id }) { release ->
@@ -256,23 +262,25 @@ internal fun ReleaseRow(
                         failure = placeholder(com.music.spotui.ui.components.ArtworkSkeleton.failed),
                         requestBuilderTransform = LeanArtwork.transform,
                     )
-                    Text(
-                        Lang.name(release.name),
-                        color = ZiroTextPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 2,
-                        lineHeight = 17.sp,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
-                    Text(
-                        detail(release),
-                        color = ZiroTextSecondary,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
+                    Column(Modifier.heightIn(min = 10.dp + textHeight)) {
+                        Text(
+                            Lang.name(release.name),
+                            color = ZiroTextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 2,
+                            lineHeight = 17.sp,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                        Text(
+                            detail(release),
+                            color = ZiroTextSecondary,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
                 }
             }
         }

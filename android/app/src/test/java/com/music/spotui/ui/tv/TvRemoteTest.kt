@@ -78,6 +78,12 @@ import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.di.CurrentSongState
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.extensions.ExtensionEvent
+import com.music.spotui.room.RoomAddress
+import com.music.spotui.room.RoomGate
+import com.music.spotui.room.RoomSession
+import com.music.spotui.room.RoomState
+import com.music.spotui.room.RoomWords
+import com.music.spotui.room.UserInfo
 import com.music.spotui.tvsync.PairedPhone
 import com.music.spotui.tvsync.PhoneDownloadCatalog
 import com.music.spotui.tvsync.RemoteDownloadEntry
@@ -121,7 +127,9 @@ class TvRemoteTest {
     private val frames = BroadcastFrameClock()
     private val scope = CoroutineScope(Handler(Looper.getMainLooper()).asCoroutineDispatcher() + frames)
     private val recomposer = Recomposer(scope.coroutineContext)
-    private val canvas = Canvas(Bitmap.createBitmap(1920, 1080, Bitmap.Config.ARGB_8888))
+
+    // No test looks at the picture, so only its corner is painted: the whole of it for each frame took minutes.
+    private val canvas = Canvas(Bitmap.createBitmap(32, 18, Bitmap.Config.ARGB_8888))
     private lateinit var view: ComposeView
 
     private val state = CurrentSongState()
@@ -419,7 +427,7 @@ class TvRemoteTest {
         loading = false, songs = songs, onPlayAll = {}, onShuffleAll = null, onPlayIndex = {},
         chrome = TvDetailChrome(
             player, AccountModel(), "", "", "", isPlaying = false, phoneOnline = false, onOpenNowPlaying = {}, onSelectHome = {}, onSelectSearch = {},
-            onSelectLibrary = {}, onOpenSettings = {}, onOpenArtist = { _, _ -> }, onOpenAlbum = { _, _, _ -> }, onOpenShow = { _, _ -> },
+            onSelectLibrary = {}, onOpenSettings = {}, onOpenArtist = { _, _ -> }, onOpenAlbum = { _, _, _ -> }, onOpenShow = { _, _ -> }, onOpenPlaylist = { _, _ -> },
         ),
     )
 
@@ -533,11 +541,63 @@ class TvRemoteTest {
         assertEquals(1, pauses)
     }
 
+    /** Where the host lets guests control the music, Play and Pause of the remote count for everybody, as Next does. */
+    @Test
+    fun playAndPauseReachTheJam() {
+        val pressed = mutableListOf<String>()
+        try {
+            RoomGate.active = true
+            RoomGate.isGuest = true
+            RoomGate.onGuestPlay = { pressed.add("play") }
+            RoomGate.onGuestPause = { pressed.add("pause") }
+            for (key in listOf(KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY)) TvMediaKeys.press(KeyEvent(KeyEvent.ACTION_DOWN, key))
+        } finally {
+            RoomGate.reset()
+        }
+        assertEquals(listOf("pause", "play"), pressed)
+    }
+
     @Test
     fun theCodeForThePhoneReadsFromLeftToRight() {
         show { TvTheme(rightToLeft = true) { PairingCodeDigits("123456") } }
         val digits = nodes().filter { node -> node.texts().singleOrNull()?.toIntOrNull() != null }
         assertEquals("123456", digits.sortedBy { it.boundsInRoot.left }.joinToString("") { it.texts().single() })
+    }
+
+    /** The page of a Jam: a code that is none is named, and inside the remote is on the way out. */
+    @Test
+    fun aJamIsEnteredByItsCodeAndLeft() {
+        RoomAddress.testServerOverride = "wss://room.example/ws"
+        try {
+            show { TvJamScreen(onBack = {}) }
+            assertEquals(listOf("Link or code"), focused().take(1))
+            click("Join")
+            assertTrue(texts().toString(), "Jam not found" in texts())
+
+            val people = listOf(UserInfo("a", "Anna"), UserInfo("t", "Living room", isHost = true))
+            val session = RoomSession.get(context)
+            @Suppress("UNCHECKED_CAST")
+            val inside = RoomSession::class.java.getDeclaredField("_state").apply { isAccessible = true }.get(session) as MutableStateFlow<RoomState?>
+            // Another person leads for Anna, whose Jam it stays.
+            act { inside.value = RoomState("AB34CD56", hostId = "t", users = people, ownerId = "a") }
+            assertEquals(listOf("Leave Jam"), focused())
+            assertTrue(texts().toString(), listOf(RoomWords.room("Anna"), "Living room", "AB34 CD56").all { it in texts() })
+            click("Leave Jam")
+            assertEquals(listOf("Link or code"), focused().take(1))
+        } finally {
+            RoomAddress.testServerOverride = null
+            RoomSession::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
+        }
+    }
+
+    @Test
+    fun theDevicesLeadToAJam() {
+        play(listOf(song(1)), 0)
+        nowPlaying()
+        click("Devices")
+        assertEquals(listOf("Listen together"), focused())
+        click("Listen together")
+        assertEquals(listOf("jam"), opened)
     }
 
     @Test
@@ -565,6 +625,8 @@ class TvRemoteTest {
             onOpenArtist = { name, id -> opened += "artist $name, $id" },
             onOpenAlbum = { name, artist, id -> opened += "album $name by $artist, $id" },
             onOpenShow = { id, _ -> opened += "show $id" },
+            onOpenPlaylist = { id, title -> opened += "playlist $title, $id" },
+            onOpenJam = { opened += "jam" },
             onBack = { opened += "back" },
         )
     }

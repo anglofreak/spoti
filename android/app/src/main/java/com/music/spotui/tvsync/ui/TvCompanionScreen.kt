@@ -106,6 +106,7 @@ import com.music.spotui.di.SongPlayer
 import com.music.spotui.stream.HomeGlow
 import com.music.spotui.stream.Lang
 import com.music.spotui.stream.SettingsHome
+import com.music.spotui.desk.DeskCode
 import com.music.spotui.tvsync.DiscoveredTv
 import com.music.spotui.tvsync.PairedTv
 import com.music.spotui.tvsync.PhoneCompanionServer
@@ -167,6 +168,7 @@ fun TvCompanionScreen(
     onBack: () -> Unit,
     initialPairUri: String? = null,
     onInitialPairUriConsumed: () -> Unit = {},
+    onComputerCode: (DeskCode) -> Unit = {},
 ) {
     // A pairing link in the restored navigation arguments would run again in a new activity.
     com.music.spotui.ui.HiddenUiRelease.KeepWhile(true, "TV pairing")
@@ -317,9 +319,13 @@ fun TvCompanionScreen(
 
     if (showScanner) {
         QrScannerDialog(
-            onScanned = { uri ->
+            onScanned = { scanned ->
                 showScanner = false
-                pairWithQr(uri)
+                when (scanned) {
+                    is ScannedCode.Tv -> pairWithQr(scanned.uri)
+                    is ScannedCode.Computer -> onComputerCode(scanned.code)
+                    is ScannedCode.Room -> com.music.spotui.room.RoomUi.handleInviteUri(scanned.code)
+                }
             },
             onDismiss = { showScanner = false },
         )
@@ -1255,7 +1261,7 @@ private fun SyncOptions(
                     badge = "palette",
                     color = Pink,
                     title = "Theme and preferences",
-                    subtitle = "Colours, Look, language, quality and sound",
+                    subtitle = "Colors, Look, language, quality and sound",
                     checked = options.syncThemeAndPrefs,
                     onChange = { onChange(options.copy(syncThemeAndPrefs = it)) },
                 )

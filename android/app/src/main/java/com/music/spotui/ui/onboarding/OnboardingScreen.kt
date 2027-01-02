@@ -35,6 +35,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -106,6 +107,7 @@ import com.music.spotui.ui.drive.DriveActivity
 import com.music.spotui.ui.navigation.Routes
 import com.music.spotui.ui.theme.AppTitle
 import com.music.spotui.ui.tv.TvIcons
+import com.music.spotui.ui.window.fadedWhereItGoesOn
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -477,8 +479,10 @@ private fun LanguageBody(headingInList: Boolean, onChosen: (String) -> Unit) {
             heading()
             Spacer(Modifier.height(14.dp))
         }
+        val list = rememberLazyListState()
         LazyColumn(
-            modifier = Modifier.weight(1f),
+            state = list,
+            modifier = Modifier.weight(1f).fadedWhereItGoesOn(list),
             contentPadding = PaddingValues(vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -591,10 +595,12 @@ private fun ModesBody(
     onContinue: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
+        val scroll = rememberScrollState()
         Column(
             Modifier
                 .weight(1f)
-                .verticalScroll(rememberScrollState()),
+                .fadedWhereItGoesOn(scroll)
+                .verticalScroll(scroll),
         ) {
             Spacer(Modifier.height(10.dp))
             StepHeading(

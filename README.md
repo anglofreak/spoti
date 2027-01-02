@@ -74,7 +74,7 @@ The phone and TV builds need Android 8.0 or later. Phones from the last few year
 build, and recent flagships run only 64-bit apps. Many TVs and streaming sticks run a 32-bit system
 even on a 64-bit chip; if the 64-bit TV build does not install, use the 32-bit one.
 
-GitHub does not host release builds. To use your own build, see
+To use your own build, see
 [Building from source](#building-from-source).
 
 ## Features
@@ -82,8 +82,12 @@ GitHub does not host release builds. To use your own build, see
 ### Playback
 - **Instant starts.** Smart Cache keeps the songs you play most ready to start and prepares the
   next song, your queue and the rows on screen ahead of time.
+- **Listen together.** Start a Jam and share a link or QR code; everyone hears the same song in sync,
+  through the small server in [`server/`](server/).
 - **Gapless and crossfade.** A muted standby player prepares the next song, so skips and
   crossfades start without waiting.
+- **Autoplay** follows your last songs, avoids what you just heard and changes course when you skip.
+- **Smart playlists** fill themselves by rules you choose.
 - **Offline first.** Home, Your Library, Liked Songs and saved playlists open without a connection.
   Songs without an offline copy are dimmed, and playback resumes on its own when the connection
   returns.
@@ -101,10 +105,14 @@ GitHub does not host release builds. To use your own build, see
 - Speed and pitch per song, per playlist or for all music.
 - 24 effect scenes: reverb, compressor, stereo width, crossfeed, 8D panning, vocal remover and more.
 - Peak limiter, mono, balance and skip-silence.
+- Bit-perfect output: songs reach a USB DAC unchanged through a driver of its own, a music player's
+  built-in DAC through exclusive AAudio, or Android 14's bit-perfect mixer.
 
 ### Lyrics
 - Word-synced lyrics with a renderer ported from Spicy Lyrics.
 - Full-screen lyrics with a cover-coloured animated backdrop.
+- **Lock screen player**: an optional page above the lock screen with the clock, the controls and the
+  current line, lit word by word.
 - **Lock screen lyrics**: an optional live wallpaper that shows the current line, lit word by word.
 
 ### Interface
@@ -127,7 +135,7 @@ GitHub does not host release builds. To use your own build, see
 - AI playlists and a DJ mode with vibe, energy and mood controls.
 - Several accounts with per-account profiles.
 - Backup and restore of every setting to a file or a code.
-- Android Auto.
+- Android Auto, with large lyrics that light up word by word.
 - Per-extension debug console with request journal, test playback and shareable reports.
 
 ## Extensions
@@ -215,7 +223,7 @@ Uninstall the official release before you install your own build, or the other w
 ```bash
 ./gradlew testLocal                  # app and catalog unit tests
 ./gradlew testLocalFull              # also the plugin host
-./gradlew :app:testTvDebugUnitTest   # Android TV flavor
+./gradlew testTv                     # Android TV flavor
 ```
 
 **Options**
@@ -228,7 +236,7 @@ More build notes, including targeted test runs, are in [`android/README.md`](and
 
 ## Credits and inspiration
 
-Many of Spoti's newer features started as ideas from two other open-source music players.
+Many of Spoti's newer features started as ideas from other open-source projects.
 People love the experience they offer, so if you like these features, try the projects they
 came from:
 
@@ -237,15 +245,30 @@ came from:
   (word growth, sweep and glow drawing, pause dots, duet lanes and the lyric clock), and Replay
   (listening statistics, the charts page, story cards, the year story and share posters) is a
   port of BitChord's Replay. The LyricsPlus, BetterLyrics and KuGou lyrics sources follow
-  BitChord's providers. BitChord is also the reference for Last.fm and ListenBrainz
+  BitChord's providers. Bit-perfect output (the direct USB DAC driver, the built-in DAC and
+  Android 14's mixer) is adapted from BitChord, whose driver comes from
+  [Mornye](https://github.com/mornyeapp/Mornye) (LGPL-3.0) and uses
+  [libusb](https://libusb.info) (LGPL-2.1). BitChord is also the reference for Last.fm and ListenBrainz
   scrobbling, Automix, stats for nerds and casting.
 - **[Revera](https://github.com/caruno-git/Revera)** by caruno-git and contributors (GPL-3.0).
   Spoti's podcasts (show pages, episodes and episode audio) and complete artist
   discographies adapt Revera's catalog requests and show page layout, and lyrics translation
   adapts its whole-song translation request. Revera is also the reference for queue tools.
+- **[Spicy EX](https://github.com/amarinne/spicy-ex)** (AGPL-3.0) and
+  **[HyperGlow](https://github.com/amarinne/hyperglow)** (GPL-3.0) by amarinne. The look of the
+  lyrics in Android Auto and of the lock screen player follows theirs; the code is Spoti's own.
 
-Code adapted from either project keeps its original credit; the details are in
+Code adapted from any of these projects keeps its original credit; the details are in
 [NOTICE.md](NOTICE.md) and [`licenses/UPSTREAM.txt`](licenses/UPSTREAM.txt).
+
+## Contributors
+
+Thank you to everyone who sends code and supports the project:
+
+- **[jo2dan94](https://github.com/jo2dan94)** (Jordan): pull requests with fixes across the app, and support for the project
+- **[johanneszuch](https://github.com/johanneszuch)**: playlists that were changed on Spotify are shown up to date
+- **[kyninie](https://github.com/kyninie)** (NiNi): support for the project
+- **[SietzeVliegen](https://github.com/SietzeVliegen)**: songs for which Spotify sends another release, and steadier tests
 
 ## Contributing
 

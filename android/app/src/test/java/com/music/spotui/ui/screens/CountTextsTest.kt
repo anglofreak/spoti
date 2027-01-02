@@ -15,6 +15,7 @@ import android.app.Application
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.playcount.SpotifyCatchup
 import com.music.spotui.ui.create.builtFrom
+import com.music.spotui.ui.podcast.episodeMeta
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -43,9 +44,10 @@ class CountTextsTest {
     @Test
     fun anEpisodeOfAnotherYearSaysWhichOne() {
         fun meta(date: String) = episodeMeta(
-            FacetItem.Episode("e", "Folge", "Show", "", 48 * 60_000L, date, true, SongsModel(1, "Folge", "Show", "Show", "", "episode:e")),
+            FacetItem.Episode("e", "Folge", "Show", "", 48 * 60_000L, date, true, SongsModel(1, "Folge", "Show", "Show", "", "episode:e")).info(),
+            entry = null,
         )
-        assertEquals("Dec 9, 2020 · 48 min", meta("2020-12-09T05:00:00Z"))
-        assertEquals("Jun 9 · 48 min", meta("${java.time.LocalDate.now().year}-06-09T05:00:00Z"))
+        assertEquals("Dec 9, 2020 • 48min", meta("2020-12-09T12:00:00Z"))
+        assertEquals("Jun 9 • 48min", meta("${java.time.LocalDate.now().year}-06-09T12:00:00Z"))
     }
 }

@@ -159,6 +159,7 @@ class StartupCommandsTest {
     private fun reset() {
         Tune.service(null)
         SongPlayer.currentRequest = ""
+        songPlayerField("boundState").set(null, null)
         songPlayerField("userPausedRequestToken").setLong(null, -1L)
         val point = songPlayerField("restorePoint").get(null) as RestorePoint
         point.clearStart()

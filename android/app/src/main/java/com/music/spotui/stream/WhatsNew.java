@@ -16,6 +16,7 @@ import android.app.Dialog;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
@@ -25,6 +26,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import com.music.spotui.ui.drive.DriveActivity;
 import com.music.spotui.update.ReleaseNotesKt;
@@ -39,7 +41,7 @@ import java.util.function.Supplier;
  * Each one stays due until the listener closes it.
  */
 public final class WhatsNew {
-    static final String VERSION = "2.3.0";
+    static final String VERSION = "2.4.1";
     private static final String PREFS = "spotishit_whats_new";
     private static final String SHOWN_VERSION = "shown_version";
     private static final String CHRISTMAS_DUE = "christmas_due";
@@ -157,6 +159,11 @@ public final class WhatsNew {
         return view;
     }
 
+    /** Opens the notes of this release from Settings. */
+    static void openAgain(Activity activity) {
+        if (activity != null) ReleaseNotesKt.openReleaseNotes(activity, VERSION, () -> { });
+    }
+
     private void openNotes() {
         // The notes count as shown once they are closed. A window that is made anew, for example
         // for another text size, takes its dialogs with it without closing them; the next one
@@ -183,19 +190,30 @@ public final class WhatsNew {
      */
     private void openChristmas() {
         Dialog page = new Dialog(activity, android.R.style.Theme_Material_NoActionBar);
-        FrameLayout frame = new FrameLayout(activity);
+        LinearLayout body = new LinearLayout(activity);
+        LinearLayout middle = column();
+        LinearLayout buttons = column();
+        TextView tree = text("🎄", 72, regular, 0xffffffff);
+        FrameLayout frame = new FrameLayout(activity) {
+            @Override
+            protected void onConfigurationChanged(Configuration now) {
+                arrange(body, middle, buttons, tree);
+            }
+        };
         GradientDrawable night = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {0xff0b1d2e, 0xff123a2a, 0xff3a0f16});
         frame.setBackground(night);
-        LinearLayout body = column();
-        body.setGravity(Gravity.CENTER_HORIZONTAL);
-        body.setPadding(dp(28), dp(28), dp(28), dp(24));
-        frame.addView(body, new FrameLayout.LayoutParams(Math.min(dp(560), activity.getResources().getDisplayMetrics().widthPixels), -1, Gravity.CENTER_HORIZONTAL));
+        frame.addView(body);
+        // The words scroll when a large text size needs more room than there is.
+        ScrollView words = new ScrollView(activity);
+        words.setFillViewport(true);
+        words.setVerticalScrollBarEnabled(false);
+        words.addView(middle, new ScrollView.LayoutParams(-1, -2));
+        body.addView(words);
+        body.addView(buttons);
+        arrange(body, middle, buttons, tree);
 
-        LinearLayout middle = column();
         middle.setGravity(Gravity.CENTER_HORIZONTAL);
-        body.addView(middle, new LinearLayout.LayoutParams(-1, 0, 1));
         middle.addView(new View(activity), new LinearLayout.LayoutParams(-1, 0, 1));
-        TextView tree = text("🎄", 72, regular, 0xffffffff);
         tree.setGravity(Gravity.CENTER);
         middle.addView(tree, new LinearLayout.LayoutParams(-2, -2));
         TextView title = text("Merry Christmas!", 34, heavy, 0xffffffff);
@@ -205,7 +223,7 @@ public final class WhatsNew {
         line.setGravity(Gravity.CENTER);
         middle.addView(line, margins(-1, -2, 0, 10, 0, 0));
         TextView pitch = text("Fairy lights hang along the top of the app and snow settles on the player bar, all through December. "
-                + "Want falling snow, baubles or icicles, or your own colours? You can change your theme any time in the appearance editor.", 15, regular, 0xe6ffffff);
+                + "Want falling snow, baubles or icicles, or your own colors? You can change your theme any time in the appearance editor.", 15, regular, 0xe6ffffff);
         pitch.setGravity(Gravity.CENTER);
         middle.addView(pitch, margins(-1, -2, 0, 14, 0, 0));
         middle.addView(new View(activity), new LinearLayout.LayoutParams(-1, 0, 1));
@@ -214,7 +232,7 @@ public final class WhatsNew {
             closedOne = true;
             prefs(activity).edit().remove(CHRISTMAS_DUE).apply();
         });
-        body.addView(pill("✨  Open the appearance editor", 0xffffffff, 0xff123a2a, () -> {
+        buttons.addView(pill("✨  Open the appearance editor", 0xffffffff, 0xff123a2a, () -> {
             page.dismiss();
             try {
                 com.music.spotui.vibes.Customize.open(activity, "decorations");
@@ -227,10 +245,11 @@ public final class WhatsNew {
         later.setMinHeight(dp(48));
         later.setFocusable(true);
         later.setOnClickListener(v -> page.dismiss());
-        body.addView(later, margins(-1, -2, 0, 6, 0, 0));
+        buttons.addView(later, margins(-1, -2, 0, 6, 0, 0));
 
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(frame, (v, insets) -> {
-            androidx.core.graphics.Insets bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars());
+            androidx.core.graphics.Insets bars = insets.getInsets(
+                    androidx.core.view.WindowInsetsCompat.Type.systemBars() | androidx.core.view.WindowInsetsCompat.Type.displayCutout());
             v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
             return insets;
         });
@@ -248,5 +267,21 @@ public final class WhatsNew {
             child.setTranslationY(dp(18));
             child.animate().alpha(1f).translationY(0f).setStartDelay(90L * i).setDuration(380).start();
         }
+    }
+
+    /** Puts the [buttons] of the Christmas page under its [words], or beside them in a window too low for both. */
+    private void arrange(LinearLayout body, LinearLayout words, LinearLayout buttons, TextView tree) {
+        Configuration window = activity.getResources().getConfiguration();
+        boolean low = window.screenHeightDp < 480 && window.screenWidthDp >= 560;
+        body.setOrientation(low ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        body.setGravity(low ? Gravity.CENTER_VERTICAL : Gravity.CENTER_HORIZONTAL);
+        body.setPadding(dp(28), dp(low ? 12 : 28), dp(28), dp(low ? 12 : 24));
+        int width = Math.min(dp(low ? 840 : 560), activity.getResources().getDisplayMetrics().widthPixels);
+        body.setLayoutParams(new FrameLayout.LayoutParams(width, -1, Gravity.CENTER_HORIZONTAL));
+        ((View) words.getParent()).setLayoutParams(low ? new LinearLayout.LayoutParams(0, -1, 5) : new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout.LayoutParams beside = low ? new LinearLayout.LayoutParams(0, -2, 4) : new LinearLayout.LayoutParams(-1, -2);
+        if (low) beside.setMarginStart(dp(24));
+        buttons.setLayoutParams(beside);
+        tree.setTextSize(low ? 48 : 72);
     }
 }

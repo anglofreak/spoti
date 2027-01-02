@@ -11,6 +11,8 @@
 
 package com.music.spotui.ui.components
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
@@ -76,8 +78,11 @@ object MenuGlyphs {
 
     /** Microphone: on its stand. */
     val Microphone: ImageVector by lazy {
-        glyph("Microphone", line("M12 2A3 3 0 0 1 15 5V11A3 3 0 0 1 9 11V5A3 3 0 0 1 12 2Z"), line("M5 11A7 7 0 0 0 19 11M12 18V22"))
+        glyph("Microphone", line(MICROPHONE_HEAD), line(MICROPHONE_STAND))
     }
+
+    const val MICROPHONE_HEAD = "M12 2A3 3 0 0 1 15 5V11A3 3 0 0 1 9 11V5A3 3 0 0 1 12 2Z"
+    const val MICROPHONE_STAND = "M5 11A7 7 0 0 0 19 11M12 18V22"
 
     /** Tablet: a wide screen with two pages side by side. */
     val Tablet: ImageVector by lazy {
@@ -117,6 +122,9 @@ object MenuGlyphs {
         )
     }
 
+    /** Play now: a triangle. */
+    val Play: ImageVector by lazy { glyph("Play", line("M6 3.5L20 12L6 20.5Z")) }
+
     /** Add (to this playlist, to another playlist, to Liked Songs): a plus in a circle. */
     val PlusCircle: ImageVector by lazy { glyph("PlusCircle", line(RING), line("M12 7V17M7 12H17")) }
 
@@ -129,6 +137,54 @@ object MenuGlyphs {
     val CrossCircle: ImageVector by lazy {
         glyph("CrossCircle", line(RING), line("M8.46 8.46L15.54 15.54M15.54 8.46L8.46 15.54"))
     }
+
+    /** Show in this playlist: an eye. */
+    val Eye: ImageVector by lazy {
+        glyph(
+            "Eye",
+            line("M1.8 12C4 7.6 7.7 5.3 12 5.3C16.3 5.3 20 7.6 22.2 12C20 16.4 16.3 18.7 12 18.7C7.7 18.7 4 16.4 1.8 12Z", join = StrokeJoin.Miter),
+            line("M15.2 12A3.2 3.2 0 1 1 8.8 12A3.2 3.2 0 1 1 15.2 12Z"),
+        )
+    }
+
+    /** Not interested: a thumb that points down. */
+    val ThumbDown: ImageVector by lazy {
+        glyph("ThumbDown", line("M22 3.5V14.5H16.3L12.9 20.6A1.8 1.8 0 0 1 9.6 19.4L10.4 14.5H3.9A2 2 0 0 1 2 12L4.1 5A2 2 0 0 1 6 3.5Z"))
+    }
+
+    /** Stop following, or hide in this playlist: a cross on its own. */
+    val Cross: ImageVector by lazy { glyph("Cross", line("M4 4L20 20M20 4L4 20")) }
+
+    /**
+     * Liked Songs: a white heart on a tile that runs from violet to mint, as on the cover of that
+     * list. It has its own colours and is shown without a tint, see [ownColours].
+     */
+    val LikedTile: ImageVector by lazy {
+        ImageVector.Builder("LikedTile", 24.dp, 24.dp, 24f, 24f)
+            .addPath(
+                pathData = svgPathNodes("M2 0H22A2 2 0 0 1 24 2V22A2 2 0 0 1 22 24H2A2 2 0 0 1 0 22V2A2 2 0 0 1 2 0Z"),
+                fill = Brush.linearGradient(listOf(Color(0xFF450AF5), Color(0xFFC4EFD9)), Offset.Zero, Offset(24f, 24f)),
+            )
+            .addPath(
+                pathData = svgPathNodes(
+                    "M12 8.85C12.55 8.3 13.2 8 13.95 8C15.3 8 16.25 9.05 16.25 10.4C16.25 11.15 16 11.75 15.5 12.3L12.5 15.7" +
+                        "C12.2 16.02 11.8 16.02 11.5 15.7L8.5 12.3C8 11.75 7.75 11.15 7.75 10.4C7.75 9.05 8.7 8 10.05 8C10.8 8 11.45 8.3 12 8.85Z",
+                ),
+                fill = White,
+            )
+            .build()
+    }
+
+    /** Your Episodes: a bookmark on a green tile, as on the cover of that list, in its own colours as well. */
+    val EpisodesTile: ImageVector by lazy {
+        ImageVector.Builder("EpisodesTile", 24.dp, 24.dp, 24f, 24f)
+            .addPath(pathData = svgPathNodes("M1.5 0H22.5A1.5 1.5 0 0 1 24 1.5V22.5A1.5 1.5 0 0 1 22.5 24H1.5A1.5 1.5 0 0 1 0 22.5V1.5A1.5 1.5 0 0 1 1.5 0Z"), fill = SolidColor(Color(0xFF056952)))
+            .addPath(pathData = svgPathNodes("M9.1 8H14.9A0.5 0.5 0 0 1 15.4 8.5V16.1L12 14.3L8.6 16.1V8.5A0.5 0.5 0 0 1 9.1 8Z"), fill = SolidColor(Color(0xFF1ED760)))
+            .build()
+    }
+
+    /** Whether [mark] is drawn in its own colours instead of those of the row it stands in. */
+    fun ownColours(mark: ImageVector): Boolean = mark.name == "LikedTile" || mark.name == "EpisodesTile"
 
     /** Added or saved: a filled circle with a check cut out of it. */
     val Checked: ImageVector by lazy {
@@ -152,6 +208,38 @@ object MenuGlyphs {
     val Pencil: ImageVector by lazy {
         glyph("Pencil", line("M1.91 22.09L3.85 16.81L18.06 2.6A2.36 2.36 0 0 1 21.4 5.94L7.19 20.15Z"))
     }
+
+    /** Copy link: two links of a chain, one end inside the other. */
+    val Link: ImageVector by lazy {
+        glyph(
+            "Link",
+            line("M10.92 5.86L12.92 3.86A5.1 5.1 0 0 1 20.14 11.08L17.47 13.75A5.1 5.1 0 0 1 9.33 12.3", cap = StrokeCap.Butt),
+            line("M13.08 18.14L11.08 20.14A5.1 5.1 0 0 1 3.86 12.92L6.53 10.25A5.1 5.1 0 0 1 14.67 11.7", cap = StrokeCap.Butt),
+        )
+    }
+
+    /** Copy a picture or a video: a sheet over the corner of another. */
+    val Copy: ImageVector by lazy {
+        glyph(
+            "Copy",
+            line("M9.5 8H20A1 1 0 0 1 21 9V20A1 1 0 0 1 20 21H9.5A1 1 0 0 1 8.5 20V9A1 1 0 0 1 9.5 8Z"),
+            line("M4 16V4A1 1 0 0 1 5 3H16", cap = StrokeCap.Butt),
+        )
+    }
+
+    /** SMS: a speech bubble with three dots. */
+    val Sms: ImageVector by lazy {
+        glyph(
+            "Sms",
+            line("M4 3.5H20A1 1 0 0 1 21 4.5V16.5A1 1 0 0 1 20 17.5H14.8L12 20.5L9.2 17.5H4A1 1 0 0 1 3 16.5V4.5A1 1 0 0 1 4 3.5Z"),
+            solid(dot(7.6f, 10.5f, 1.3f) + dot(12f, 10.5f, 1.3f) + dot(16.4f, 10.5f, 1.3f)),
+        )
+    }
+
+    /** More places to share to: three dots. */
+    val Dots: ImageVector by lazy { glyph("Dots", solid(dot(4.5f, 12f, 1.5f) + dot(12f, 12f, 1.5f) + dot(19.5f, 12f, 1.5f))) }
+
+    private fun dot(x: Float, y: Float, r: Float) = "M${x - r} ${y}A$r $r 0 1 1 ${x + r} ${y}A$r $r 0 1 1 ${x - r} ${y}Z"
 
     /** Create cover art: a frame open at one corner, a pen across it and a four-pointed spark. */
     val CoverArt: ImageVector by lazy {
@@ -208,20 +296,24 @@ object MenuGlyphs {
     val Artist: ImageVector by lazy {
         glyph(
             "Artist",
-            line(
-                "M13.83 21.06H1.94V19.46C1.94 16.46 7.05 14.73 8.85 13.53C9.25 12.93 6.38 9.14 6.38 8.14" +
-                    "A4.82 4.82 0 1 1 15.62 8.14C15.62 9.14 12.82 12.93 13.22 13.53",
-                cap = StrokeCap.Butt,
-            ),
-            line("M21.06 18A2.04 2.04 0 1 1 16.98 18A2.04 2.04 0 1 1 21.06 18ZM21.06 18V10.27"),
+            line(ARTIST_PERSON, cap = StrokeCap.Butt),
+            line(ARTIST_NOTE),
         )
     }
+
+    /** The two lines of [Artist], also for pages made with views. */
+    const val ARTIST_PERSON = "M13.83 21.06H1.94V19.46C1.94 16.46 7.05 14.73 8.85 13.53C9.25 12.93 6.38 9.14 6.38 8.14" +
+        "A4.82 4.82 0 1 1 15.62 8.14C15.62 9.14 12.82 12.93 13.22 13.53"
+    const val ARTIST_NOTE = "M21.06 18A2.04 2.04 0 1 1 16.98 18A2.04 2.04 0 1 1 21.06 18ZM21.06 18V10.27"
 
     /** Go to album: a disc. */
     val Album: ImageVector by lazy { glyph("Album", line(RING), line("M15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12Z")) }
 
     /** Bedtime: a crescent moon. */
     val Moon: ImageVector by lazy { glyph("Moon", line("M12 3A6.4 6.4 0 0 0 21 12A9 9 0 1 1 12 3Z")) }
+
+    /** The music alarm: an alarm clock. */
+    val AlarmClock: ImageVector by lazy { glyph("AlarmClock", line("M12 5.5A7.5 7.5 0 1 1 11.99 5.5M12 9V13L14.7 14.8M2.8 5.8L6 3M21.2 5.8L18 3")) }
 
     /** Move to folder: a folder with a tab at the upper left. */
     val Folder: ImageVector by lazy {
@@ -253,6 +345,18 @@ object MenuGlyphs {
         )
     }
 
+    /** Incognito: a hat over a pair of glasses, by Pictogrammers (see NOTICE.md). */
+    val Incognito: ImageVector by lazy {
+        glyph(
+            "Incognito",
+            solid(
+                "M17.06 13C15.2 13 13.64 14.33 13.24 16.1C12.29 15.69 11.42 15.8 10.76 16.09C10.35 14.31 8.79 13 6.94 13C4.77 13 3 14.79 3 17C3 19.21 4.77 21 6.94 21C9 21 10.68 19.38 10.84 17.32C11.18 17.08 12.07 16.63 13.16 17.34C13.34 19.39 15 21 17.06 21C19.23 21 21 19.21 21 17C21 14.79 19.23 13 17.06 13M6.94 19.86C5.38 19.86 4.13 18.58 4.13 17S5.39 14.14 6.94 14.14C8.5 14.14 9.75 15.42 9.75 17S8.5 19.86 6.94 19.86" +
+                    "M17.06 19.86C15.5 19.86 14.25 18.58 14.25 17S15.5 14.14 17.06 14.14C18.62 14.14 19.88 15.42 19.88 17S18.61 19.86 17.06 19.86" +
+                    "M22 10.5H2V12H22V10.5M15.53 2.63C15.31 2.14 14.75 1.88 14.22 2.05L12 2.79L9.77 2.05L9.72 2.04C9.19 1.89 8.63 2.17 8.43 2.68L6 9H18L15.56 2.68L15.53 2.63Z",
+            ),
+        )
+    }
+
     /** Add to queue: a plus beside a rounded bar, above two bars. */
     val AddToQueue: ImageVector by lazy {
         glyph(
@@ -277,9 +381,17 @@ object MenuGlyphs {
     val Timer: ImageVector by lazy {
         glyph(
             "Timer",
-            line("M19.5 14A7.5 7.5 0 1 1 4.5 14A7.5 7.5 0 1 1 19.5 14Z"),
-            line("M9.5 2.5H14.5M12 10.4V13.6"),
-            solid("M10.3 3.4H13.7V4.6H10.3Z"),
+            line("M21 14A9 9 0 1 1 3 14A9 9 0 1 1 21 14Z"),
+            line("M9 1H15M12 1V2M12 9V14"),
+        )
+    }
+
+    /** Repeat: a loop with an arrow on each side, as the Repeat button has it. */
+    val Repeat: ImageVector by lazy {
+        glyph(
+            "Repeat",
+            line("M1.9 14.4V9.6A4.8 4.8 0 0 1 6.7 4.8H20.4M17.2 1.7L20.4 4.8L17.2 7.9"),
+            line("M22.1 9.6V14.4A4.8 4.8 0 0 1 17.3 19.2H3.6M6.8 16.1L3.6 19.2L6.8 22.3"),
         )
     }
 
@@ -310,6 +422,18 @@ object MenuGlyphs {
         )
     }
 
+    /** The listener's mix: three styles, drawn as circles, that meet in the middle. */
+    val Mix: ImageVector by lazy {
+        glyph(
+            "Mix",
+            line(
+                "M12 2.75A5.5 5.5 0 1 1 12 13.75A5.5 5.5 0 1 1 12 2.75Z" +
+                    "M8.25 9.75A5.5 5.5 0 1 1 8.25 20.75A5.5 5.5 0 1 1 8.25 9.75Z" +
+                    "M15.75 9.75A5.5 5.5 0 1 1 15.75 20.75A5.5 5.5 0 1 1 15.75 9.75Z",
+            ),
+        )
+    }
+
     /** Songs like this one: a tall card with a play mark, and the edge of the next card below it. */
     val Alike: ImageVector by lazy {
         glyph(
@@ -332,6 +456,15 @@ object MenuGlyphs {
 
     /** Scannable code: six rounded bars of different heights. */
     val Code: ImageVector by lazy { glyph("Code", line("M2 9V15M6 3V21M10 7V17M14 10V14M18 6V18M22 9V15")) }
+
+    /** On and off: the sign of a power button. */
+    val Power: ImageVector by lazy { glyph("Power", line("M12 2.5V12M6.9 5.8A8.5 8.5 0 1 0 17.1 5.8")) }
+
+    /** Charts: three bars of different heights. */
+    val Bars: ImageVector by lazy { glyph("Bars", line("M4 21V12M12 21V3M20 21V8")) }
+
+    /** For developers: a pair of angle brackets. */
+    val Brackets: ImageVector by lazy { glyph("Brackets", line("M8 5.5L1.5 12L8 18.5M16 5.5L22.5 12L16 18.5")) }
 
     /** Details: an "i" in a circle. */
     val Info: ImageVector by lazy {
@@ -374,6 +507,55 @@ object MenuGlyphs {
             "Sort",
             line("M3 12H21", cap = StrokeCap.Butt),
             line("M12 9V3.5M8.8 6.4L12 3.2L15.2 6.4M12 15V20.5M8.8 17.6L12 20.8L15.2 17.6"),
+        )
+    }
+
+    /** Song tag: a tilted luggage tag with a hole in its corner. */
+    val Tag: ImageVector by lazy {
+        glyph(
+            "Tag",
+            line("M20.59 13.41L13.42 20.58A2 2 0 0 1 10.59 20.58L2 12V2H12L20.59 10.59A2 2 0 0 1 20.59 13.41Z"),
+            solid("M8.2 7A1.2 1.2 0 1 1 5.8 7A1.2 1.2 0 1 1 8.2 7Z"),
+        )
+    }
+
+    /** Merge playlists: two branches joining into one downward stem. */
+    val Merge: ImageVector by lazy {
+        glyph(
+            "Merge",
+            line("M6 4V9A4 4 0 0 0 10 13H12M18 4V9A4 4 0 0 1 14 13H12M12 13V20"),
+            line("M8.8 16.8L12 20L15.2 16.8"),
+        )
+    }
+
+    /** Export playlist: an upward arrow leaving a tray. */
+    val Export: ImageVector by lazy {
+        glyph(
+            "Export",
+            line("M12 15V3.5M8.3 7.2L12 3.5L15.7 7.2"),
+            line("M4 14V18A2 2 0 0 0 6 20H18A2 2 0 0 0 20 18V14"),
+        )
+    }
+
+    /** Vanished songs: a circle with an exclamation mark inside. */
+    val Vanished: ImageVector by lazy {
+        glyph(
+            "Vanished",
+            line(RING),
+            line("M12 7.5V13"),
+            solid("M13.2 16.4A1.2 1.2 0 1 1 10.8 16.4A1.2 1.2 0 1 1 13.2 16.4Z"),
+        )
+    }
+
+    /** Listen together (Jam): two people listening side by side with subtle sound arcs. */
+    val Jam: ImageVector by lazy {
+        glyph(
+            "Jam",
+            line("M12 9.5A2.75 2.75 0 1 1 6.5 9.5A2.75 2.75 0 1 1 12 9.5Z"),
+            line("M4.2 18.8A5.2 5.2 0 0 1 14.3 18.8"),
+            line("M17.5 10.2A2.2 2.2 0 1 1 13.1 10.2A2.2 2.2 0 1 1 17.5 10.2Z"),
+            line("M14.8 14.7A4.1 4.1 0 0 1 19.6 18.6"),
+            line("M4.4 5.8A7.5 7.5 0 0 0 2.5 10.8M19.6 5.8A7.5 7.5 0 0 1 21.5 10.8"),
         )
     }
 }

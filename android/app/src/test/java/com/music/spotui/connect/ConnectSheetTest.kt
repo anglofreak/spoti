@@ -52,9 +52,9 @@ class ConnectSheetTest {
     @Test
     fun theSheetNamesTheOutputsAndNothingElse() = show(devices) { sheet, nodes ->
         val texts = nodes.flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
-        assertEquals(listOf("Connect", "This phone", "Laptop", "Living Room", "Kitchen", "Locked", "Bedroom"), texts)
-        // Half of the screen holds this phone and five other outputs, so nothing has to be scrolled.
-        assertTrue("height ${sheet.height}", sheet.height <= 891 * 2.625f / 2)
+        assertEquals(listOf("Connect", "This phone", "Laptop", "Living Room", "Kitchen", "Locked", "Bedroom", "Listen together"), texts)
+        // Half of the screen holds this phone, five other outputs, and Listen together without scrolling.
+        assertTrue("height ${sheet.height}", sheet.height <= 891 * 2.625f * 0.58f)
     }
 
     @Test

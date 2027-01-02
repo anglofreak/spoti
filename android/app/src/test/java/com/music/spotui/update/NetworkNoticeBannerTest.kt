@@ -53,6 +53,28 @@ class NetworkNoticeBannerTest {
     }
 
     @Test
+    fun theEstimateOfThePhoneAloneIsNotShown() {
+        val engine = NetworkQualityEngine()
+        engine.updateConnectivity(
+            ConnectivitySnapshot(
+                hasActiveNetwork = true, hasInternet = true, validated = true, metered = true, downstreamKbps = 70, blocked = false,
+            ),
+            1_000L,
+        )
+        fun shown(nowMs: Long) = engine.evaluate(nowMs).let {
+            resolveNetworkNoticeSpec(NetworkBannerState(it.state, it.reason, slowSourceOnly = it.slowSourceOnly))
+        }
+        engine.evaluate(1_000L)
+        // The app is careful with what it loads ahead, but the listener has noticed nothing yet.
+        assertEquals(NetworkState.LIMITED, engine.evaluate(10_000L).state)
+        assertNull(shown(10_000L))
+
+        engine.recordSlowFirstBytes(elapsedMs = 12_500L, nowMs = 20_000L)
+        assertEquals("Shitty connection", shown(20_000L)?.title)
+        assertNull(shown(30_000L))
+    }
+
+    @Test
     fun limitedBySlowSourcesSaysSlowExtension() {
         val spec = resolveNetworkNoticeSpec(
             NetworkBannerState(state = NetworkState.LIMITED, reason = "stuck_start", offline = false, slowSourceOnly = true),

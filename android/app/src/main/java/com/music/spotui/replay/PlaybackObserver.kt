@@ -16,6 +16,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import com.music.spotui.data.entity.SongsModel
+import com.music.spotui.abloop.AbLoops
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.replay.compat.toReplaySong
 import com.music.spotui.replay.stats.ListeningRecorder
@@ -120,7 +121,7 @@ object PlaybackObserver {
     private val tick = object : Runnable {
         override fun run() {
             lastTickAt = SystemClock.elapsedRealtime()
-            val playing = audible()
+            val playing = audible() || AbLoops.restarting()
             if (playing) {
                 val song = currentSong()
                 if (song != null) sample(song)
@@ -140,7 +141,7 @@ object PlaybackObserver {
         val duration = runCatching { SongPlayer.getDuration() }.getOrDefault(0L)
             .takeIf { it > 0 } ?: song.durationMs.toLong()
         song.toReplaySong()?.let { replaySong ->
-            runCatching { ListeningRecorder.onSample(replaySong, position, duration) }
+            runCatching { ListeningRecorder.onSample(replaySong, AbLoops.heardPosition(position), duration) }
                 .onFailure { Log.w(TAG, "Could not record a listening sample", it) }
         }
         listeners.forEach { listener ->

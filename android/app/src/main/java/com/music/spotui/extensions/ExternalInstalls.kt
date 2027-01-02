@@ -12,6 +12,10 @@ package com.music.spotui.extensions
 
 import android.content.Context
 import android.util.Log
+import com.music.spotui.orpheon.OrpheonInstaller
+import com.music.spotui.orpheon.OrpheonManifest
+import com.music.spotui.orpheon.OrpheonPackageStore
+import com.music.spotui.orpheon.OrpheonRuntime
 import com.music.spotui.plugin.host.PluginHost
 import com.music.spotui.plugin.host.bundle.BundleVerificationResult
 import com.music.spotui.plugin.host.bundle.CatalogEntry
@@ -20,6 +24,7 @@ import com.music.spotui.plugin.host.bundle.ExternalBundleVerifier
 import com.music.spotui.plugin.host.bundle.ExternalLinkDecision
 import com.music.spotui.plugin.host.discovery.ApiCompatibilityChecker
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,9 +33,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 
 /**
- * The install sheet for an extension that was opened from outside the app: a
- * `spotishit://extension/<id>` link or an `.sxt` file. It checks the extension, shows what it is and
- * who made it, and installs it when the listener confirms.
+ * The install sheet for an extension that was opened from outside the app, a
+ * `spotishit://extension/<id>` link or an `.sxt` file, and for one from another developer's
+ * repository. It checks the extension, shows what it is and who made it, and installs it when the
+ * listener confirms.
  */
 internal class ExternalInstalls(
     private val context: Context,
@@ -99,6 +105,72 @@ internal class ExternalInstalls(
         temporaryFiles = temporary.toList()
         _state.value = checked
     }
+
+    /** Shows the package of [extension] as it was downloaded, so what is installed is what was shown. */
+    suspend fun openFound(extension: FoundExtension) = openDownloaded(extension.manifest.name, extension.iconUrl) { zip ->
+        val manifest = OrpheonInstaller.download(context, extension, zip)
+        Pending.FromRepository(zip, extension.origin.source, previewOf(manifest, extension.iconUrl, extension.repository.owner, extension.repository.page, zip))
+    }
+
+    /** Shows the package at [address], which the listener typed: a repository or a `.zip`. */
+    suspend fun openAddress(address: String) = openDownloaded(name = null, iconUrl = null) { zip ->
+        OrpheonInstaller.download(address, zip)
+        val manifest = OrpheonPackageStore(context).manifestOf(zip)
+        val repository = ExtensionRepository.of(address)
+        val page = repository?.page ?: address.trim()
+        val icon = repository?.file(null, manifest.icon ?: "icon.png")
+        val owner = repository?.owner ?: page.substringAfter("://").substringBefore('/')
+        Pending.FromRepository(zip, "address:${address.trim()}", previewOf(manifest, icon, owner, page, zip))
+    }
+
+    /** Shows the Orpheon package in [file], which the listener chose and which moves away from there. */
+    suspend fun openPackage(file: File, displayName: String) = openDownloaded(displayName, iconUrl = null) { zip ->
+        file.copyTo(zip)
+        file.delete()
+        Pending.FromRepository(zip, "file:$displayName", previewOf(OrpheonPackageStore(context).manifestOf(zip), null, displayName, null, zip))
+    }
+
+    private suspend fun openDownloaded(name: String?, iconUrl: String?, download: (File) -> Pending.FromRepository) {
+        reset()
+        val zip = File(context.cacheDir, "orpheon-found-${UUID.randomUUID()}.zip")
+        val files = listOf(zip)
+        temporaryFiles = files
+        _state.value = ExternalInstallState.Loading
+        val checked = withContext(Dispatchers.IO) { runCatching { download(zip) } }
+        // The sheet was closed or shows another extension by now.
+        if (temporaryFiles !== files) {
+            zip.delete()
+            return
+        }
+        checked.onSuccess {
+            pending = it
+            _state.value = ExternalInstallState.Ready(it.preview)
+        }.onFailure { error ->
+            Log.w(TAG, "Couldn't open ${name ?: "the address"}: $error")
+            _state.value = ExternalInstallState.Refused(
+                name = name,
+                reason = if (error is IOException) "Couldn't download the extension." else "Couldn't install extension.",
+                iconUrl = iconUrl,
+            )
+        }
+    }
+
+    private fun previewOf(manifest: OrpheonManifest, iconUrl: String?, owner: String, page: String?, zip: File) = ExternalInstallPreview(
+        id = OrpheonRuntime.PROVIDER_PREFIX + manifest.id,
+        name = manifest.name,
+        tagline = "",
+        description = manifest.description,
+        iconUrl = iconUrl,
+        brandColor = null,
+        version = manifest.version,
+        installedVersion = OrpheonRuntime.packageForId(OrpheonRuntime.PROVIDER_PREFIX + manifest.id)?.manifest?.version,
+        sizeBytes = zip.length(),
+        features = featuresOf(manifest),
+        sites = manifest.networkHosts,
+        publisherName = manifest.author.ifBlank { owner },
+        publisherKind = ExtensionPublisherKind.Unverified,
+        origin = page,
+    )
 
     private fun check(file: File, displayName: String?, temporary: MutableList<File>): ExternalInstallState {
         val catalog = catalogs.current
@@ -205,6 +277,7 @@ internal class ExternalInstalls(
         when (action) {
             is Pending.FromCatalog -> installFromCatalog(action)
             is Pending.FromFile -> installFromFile(host, action)
+            is Pending.FromRepository -> installFromRepository(action)
         }
     }
 
@@ -213,6 +286,17 @@ internal class ExternalInstalls(
         _state.value = ExternalInstallState.Installing(preview, null)
         val problem = installer.installOrUpdate(action.entry.id, isUpdate = preview.installedVersion != null)
         if (problem == null) installed(preview) else refused(preview, problem)
+    }
+
+    private suspend fun installFromRepository(action: Pending.FromRepository) {
+        _state.value = ExternalInstallState.Installing(action.preview, null)
+        withContext(Dispatchers.IO) { OrpheonRuntime.install(action.zip, action.source) }.fold(
+            onSuccess = { installed(action.preview) },
+            onFailure = { error ->
+                Log.w(TAG, "Couldn't install ${action.preview.id}: $error")
+                refused(action.preview, "Couldn't install extension.")
+            },
+        )
     }
 
     private suspend fun installFromFile(host: PluginHost, action: Pending.FromFile) {
@@ -279,6 +363,8 @@ internal class ExternalInstalls(
             val publisherId: String?,
             val preview: ExternalInstallPreview,
         ) : Pending
+
+        class FromRepository(val zip: File, val source: String, val preview: ExternalInstallPreview) : Pending
     }
 
     private companion object {

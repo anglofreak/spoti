@@ -69,6 +69,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
@@ -127,6 +128,7 @@ import androidx.compose.ui.unit.em
 import com.music.spotui.lyrics.SpicyNativeMotion
 import com.music.spotui.stream.Lang
 import com.music.spotui.ui.components.redrawnAlone
+import com.music.spotui.ui.window.windowLayout
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -213,8 +215,18 @@ val LocalStudioFont = staticCompositionLocalOf { StudioFont }
 /** The font of the lyric lines themselves, chosen in the lyrics settings. */
 val LocalLyricLineFont = staticCompositionLocalOf { StudioFont }
 
-/** The font family for a font choice from [StudioPrefs.FONT_NAMES]; [lyrics] is the lyrics font. */
-fun lyricFontFamily(choice: Int, lyrics: FontFamily): FontFamily = when (choice) {
+/** The font of what surrounds the lyrics: the title, the artist and the times. */
+val LocalPageFont = staticCompositionLocalOf { StudioFont }
+
+/** The colour of the title and the controls around the lyrics. */
+val LocalPageColour = compositionLocalOf { Color.White }
+
+/**
+ * The font family for a font choice from [StudioPrefs.FONT_NAMES]; [lyrics] is the lyrics font and
+ * [added] the font file that [StudioPrefs.FONT_ADDED] stands for.
+ */
+fun lyricFontFamily(choice: Int, lyrics: FontFamily, added: String = ""): FontFamily = when (choice) {
+    StudioPrefs.FONT_ADDED -> com.music.spotui.ui.theme.AppFonts.font(added).takeIf { it.added }?.let(com.music.spotui.ui.theme.AppFonts::family) ?: lyrics
     StudioPrefs.FONT_APP -> if (com.music.spotui.ui.theme.AppFonts.choice.text == com.music.spotui.ui.theme.AppFonts.DEFAULT) StudioFont else com.music.spotui.ui.theme.AppSans
     StudioPrefs.FONT_SYSTEM -> FontFamily.SansSerif
     StudioPrefs.FONT_SERIF -> FontFamily.Serif
@@ -227,10 +239,11 @@ fun lyricFontFamily(choice: Int, lyrics: FontFamily): FontFamily = when (choice)
  * The name of a font choice on screen. [StudioPrefs.FONT_APP] is drawn in the font the listener
  * chose for the app, so it carries that font's name.
  */
-internal fun lyricFontName(choice: Int): String = com.music.spotui.stream.Lang.t(
-    if (choice == StudioPrefs.FONT_APP) com.music.spotui.ui.theme.AppFonts.font(com.music.spotui.ui.theme.AppFonts.choice.text).name
-    else StudioPrefs.FONT_NAMES.getOrElse(choice) { StudioPrefs.FONT_NAMES[0] },
-)
+internal fun lyricFontName(choice: Int, added: String = ""): String = when (choice) {
+    StudioPrefs.FONT_ADDED -> com.music.spotui.stream.Lang.name(com.music.spotui.ui.theme.AppFonts.font(added).name)
+    StudioPrefs.FONT_APP -> com.music.spotui.stream.Lang.t(com.music.spotui.ui.theme.AppFonts.font(com.music.spotui.ui.theme.AppFonts.choice.text).name)
+    else -> com.music.spotui.stream.Lang.t(StudioPrefs.FONT_NAMES.getOrElse(choice) { StudioPrefs.FONT_NAMES[0] })
+}
 
 /** The system's condensed sans serif, created once so text layouts can be reused between frames. */
 private val CondensedFont: FontFamily by lazy {
@@ -264,8 +277,10 @@ fun rememberLyricsFont(): FontFamily {
 @Composable
 private fun lyricEmDp(inline: Boolean): Float {
     if (inline) return 22f
+    // On a phone that lies on its side the height counts, so as many lines are seen as fit well.
     val width = LocalConfiguration.current.screenWidthDp
-    return (width * 0.07f).coerceIn(24f, 40f)
+    val across = if (windowLayout().lowLandscape) minOf(width, LocalConfiguration.current.screenHeightDp) else width
+    return (across * 0.07f).coerceIn(24f, 40f)
 }
 
 private class ScrollRun(val id: Int, val delta: Float, val durationMs: Int) {
@@ -747,10 +762,11 @@ internal fun StudioLyricsPanel(
                         now >= backing.timeMs - BACKING_LEAD_MS && now < backing.endMs
                     }
                 }
-                // A backing vocal stays open once the list has moved past its line. Folding it
-                // away above the line being sung would pull that line up into the top edge.
-                val passed = focusLine >= 0 && index < focusLine
-                val wanted = !isSynced || passed || if (backing.isWordSynced) due else (isActive || index == focusLine)
+                // A backing vocal opens with its line and stays: often it ends the sentence, and one
+                // that shows only while it is sung is gone within a second. Folding it away above
+                // the line being sung would also pull that line up into the top edge.
+                val reached = focusLine >= 0 && index <= focusLine
+                val wanted = !isSynced || reached || isActive || (backing.isWordSynced && due)
                 animateFloatAsState(
                     targetValue = if (wanted) 1f else 0f,
                     animationSpec = if (wanted) tween(BACKING_OPEN_MS, easing = LYRIC_EASING)

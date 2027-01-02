@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.Dp
@@ -68,7 +69,8 @@ internal fun LibraryUiItem.libraryCover(): String? {
     val cover = when (this) {
         is LibraryUiItem.Entry -> value.coverUri
         is LibraryUiItem.Artist -> value.coverUri
-        is LibraryUiItem.Folder, is LibraryUiItem.Missing -> ""
+        is LibraryUiItem.Show -> value.cover
+        else -> ""
     }
     return cover.takeIf { it.isNotBlank() }
 }
@@ -87,6 +89,8 @@ internal fun LibraryArtwork(
         HomeCache.CACHED_ID -> return CachedCollectionArtwork(modifier, radius, glyphSize, covers)
         HomeCache.DRIVE_ID -> return DriveCollectionArtwork(modifier, radius, glyphSize, covers)
     }
+    if (item is LibraryUiItem.NewEpisodes) return NewEpisodesArtwork(modifier, covers.outline(radius.value))
+    if (item is LibraryUiItem.AddPodcasts) return AddPodcastsArtwork(modifier, covers.outline(radius.value))
     if (item is LibraryUiItem.Folder || item is LibraryUiItem.Missing) {
         Box(
             modifier.clip(covers.outline(radius.value)).background(ZiroSurfaceRaised),
@@ -115,7 +119,8 @@ internal fun LibraryArtwork(
     val coverUri = when (item) {
         is LibraryUiItem.Entry -> item.value.coverUri
         is LibraryUiItem.Artist -> item.value.coverUri
-        is LibraryUiItem.Folder, is LibraryUiItem.Missing -> ""
+        is LibraryUiItem.Show -> item.value.cover
+        else -> ""
     }
     Box(
         modifier.clip(shape).themedBackground(ZiroSurfaceRaised, shape)
@@ -148,33 +153,28 @@ internal fun LibraryArtwork(
                 )
             }
 
-            else -> {
-                Box(
-                    Modifier.fillMaxSize().background(
-                        Brush.linearGradient(
-                            listOf(ZiroSurfaceSoft, ZiroSurface, MissingCoverEdge.copy(alpha = 0.72f)),
-                        ),
-                    ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (artist) {
-                        Icon(
-                            Icons.Default.Person,
-                            contentDescription = null,
-                            modifier = Modifier.size(glyphSize),
-                            tint = ZiroTextSecondary,
-                        )
-                    } else {
-                        Icon(
-                            painterResource(R.drawable.ic_library_big),
-                            contentDescription = null,
-                            modifier = Modifier.size(glyphSize),
-                            tint = ZiroTextSecondary,
-                        )
-                    }
-                }
-            }
+            else -> MissingCover(Modifier.fillMaxSize(), glyphSize, artist)
         }
+    }
+}
+
+/** What stands for a playlist, an album or an [artist] without a picture, on the phone and on the TV. */
+@Composable
+internal fun MissingCover(modifier: Modifier, glyphSize: Dp, artist: Boolean = false) {
+    Box(
+        modifier.background(
+            Brush.linearGradient(
+                listOf(ZiroSurfaceSoft, ZiroSurface, MissingCoverEdge.copy(alpha = 0.72f)),
+            ),
+        ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            if (artist) rememberVectorPainter(Icons.Default.Person) else painterResource(R.drawable.ic_library_big),
+            contentDescription = null,
+            modifier = Modifier.size(glyphSize),
+            tint = ZiroTextSecondary,
+        )
     }
 }
 

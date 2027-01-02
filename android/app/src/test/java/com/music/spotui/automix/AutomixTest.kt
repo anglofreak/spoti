@@ -202,6 +202,16 @@ class AutomixTest {
     }
 
     @Test
+    fun songsThatAlwaysMixOverlapAtHardEdgesToo() {
+        val outgoing = shape(200_000, { -12.0 })
+        val incoming = shape(180_000, { -12.0 })
+        assertEquals(AutomixPlanner.QUICK_FADE_MS, AutomixPlanner.plan(outgoing, incoming, 200_000, 10_000)!!.fadeMs)
+        assertEquals(7_500, AutomixPlanner.plan(outgoing, incoming, 200_000, 10_000, MixWishes(always = true))!!.fadeMs)
+        val short = AutomixPlanner.plan(outgoing, incoming, 200_000, 6_000, MixWishes(length = 0.6f))!!
+        assertEquals(1_800, short.fadeMs)
+    }
+
+    @Test
     fun hardEdgesGetAQuickBlendBeforeTrailingSilence() {
         // Full volume until 195 s, then 5 seconds of silence.
         val outgoing = shape(200_000, { t -> if (t < 195_000) -12.0 else -100.0 })

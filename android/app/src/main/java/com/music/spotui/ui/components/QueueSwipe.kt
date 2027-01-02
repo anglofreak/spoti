@@ -38,8 +38,11 @@ import kotlinx.coroutines.launch
  * ([decide]); any steeper start belongs to the list, for the rest of that touch. The row then
  * follows the finger up to [MAX_FRACTION] of its width, and letting go counts from half of that.
  * The speed of the finger plays no part, so a short flick returns the row without an effect.
+ *
+ * [SongSwipeRow] is such a row in Compose, [QueueSwipeView] one made of views; the latter draws
+ * itself again on [onMoved].
  */
-internal class QueueSwipe {
+internal class QueueSwipe(private val onMoved: () -> Unit = {}) {
     /** How far the row is moved to the right, in pixels. Read while drawing only. */
     var offset by mutableFloatStateOf(0f)
         private set
@@ -67,8 +70,20 @@ internal class QueueSwipe {
     fun move(amount: Float): Boolean {
         val before = counts()
         travelled += amount
-        offset = travelled.coerceIn(0f, limit)
+        place(travelled.coerceIn(0f, limit))
         return !before && counts()
+    }
+
+    private fun place(at: Float) {
+        offset = at
+        onMoved()
+    }
+
+    /** Puts the row back at once, for a row that shows another song from now on. */
+    fun reset() {
+        motion?.cancel()
+        active = false
+        if (offset != 0f) place(0f)
     }
 
     /** True when letting go now adds the song. */
@@ -83,10 +98,10 @@ internal class QueueSwipe {
         if (accepted) onAccepted()
         motion = scope.launch {
             if (accepted) {
-                animate(offset, limit, animationSpec = SETTLE) { value, _ -> offset = value }
+                animate(offset, limit, animationSpec = SETTLE) { value, _ -> place(value) }
                 delay(HOLD_MS)
             }
-            animate(offset, 0f, animationSpec = SETTLE) { value, _ -> offset = value }
+            animate(offset, 0f, animationSpec = SETTLE) { value, _ -> place(value) }
             active = false
         }
     }
@@ -147,7 +162,7 @@ internal suspend fun PointerInputScope.detectQueueSwipe(
 }
 
 /** One short vibration at the point from which letting go adds the song. */
-private fun tick(view: View) {
+internal fun tick(view: View) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
         view.haptic(HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE)
     } else {

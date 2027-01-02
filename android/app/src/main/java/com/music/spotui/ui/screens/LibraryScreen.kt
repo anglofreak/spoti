@@ -29,7 +29,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -44,8 +47,13 @@ import com.music.spotui.data.entity.AccountModel
 import com.music.spotui.data.entity.LibraryEntry
 import com.music.spotui.dj.DjUi
 import com.music.spotui.library.LibraryFolders
+import com.music.spotui.library.LibraryRecents
 import com.music.spotui.modes.AppModes
+import com.music.spotui.net.DataMode
+import com.music.spotui.podcast.SavedEpisodes
+import com.music.spotui.podcast.ShowDates
 import com.music.spotui.podcast.ShowInfo
+import com.music.spotui.smart.SmartPlaylists
 import com.music.spotui.stream.Lang
 import com.music.spotui.ui.HiddenUiRelease
 import com.music.spotui.ui.components.themedBackground
@@ -58,6 +66,10 @@ import com.music.spotui.ui.navigation.artistRoute
 import com.music.spotui.ui.navigation.folderRoute
 import com.music.spotui.ui.navigation.playlistRoute
 import com.music.spotui.ui.navigation.showRoute
+import com.music.spotui.ui.navigation.smartRoute
+import com.music.spotui.ui.smart.rememberSmartPlaylists
+import com.music.spotui.ui.smart.with
+import com.music.spotui.ui.smart.withSmart
 import com.music.spotui.ui.theme.AppBackground
 import com.music.spotui.ui.viewmodel.LibraryViewModel
 import com.music.spotui.ui.window.insidePage
@@ -107,30 +119,40 @@ private fun AccountLibrary(
     val editing = view.editing
     // An unsaved order exists only in this composition.
     HiddenUiRelease.KeepWhile(editing, "library order")
-    BackHandler(enabled = editing) { view.stopEditing() }
+    // As in the official app, Back leaves a filter before it leaves the Library.
+    BackHandler(enabled = editing || view.filter != LibraryFilter.ALL) { if (editing) view.stopEditing() else view.clearFilter() }
     val grid = PageStyles.grid
     val filter = view.filter
     val owner = view.owner
     val sortOrder = view.sortOrder
     val query = view.query
-    val shows = rememberFollowedShows(view.podcastOrder)
+    val latestEpisodes by ShowDates.latest.collectAsState()
+    val shows = rememberFollowedShows(view.podcastOrder, latestEpisodes)
+    val podcasts = remember(shows, latestEpisodes, filter) { podcastRows(shows.orEmpty(), latestEpisodes, dated = filter == LibraryFilter.PODCASTS) }
 
     val saved = (entriesResponse as? Response.Success<List<LibraryEntry>>)?.data.orEmpty()
     val drive = rememberDriveEntry()
-    val entries = remember(saved, drive) { withDrive(saved, drive) }
+    val smart = rememberSmartPlaylists()
+    val entries = remember(saved, drive, smart) { withSmart(withDrive(saved, drive), smart) }
     val account = (accountResponse as? Response.Success<AccountModel>)?.data ?: AccountModel()
     LibraryPins.ensure(context)
+    LibraryDownloads.Follow()
+    val downloaded = LibraryDownloads.ids
+    FollowOfflineMode(view, anyDownloads = downloaded.isNotEmpty())
     val unpinnedKey = LibraryPins.unpinned
     val pinnedKey = LibraryPins.pinned
     LaunchedEffect(entries) { LibraryFolders.open(context) }
-    val tree = LibraryFolders.tree
+    val folders = LibraryFolders.tree
+    val tree = remember(folders, smart) { folders.with(smart) }
     val freshFolders = LibraryFolders.fresh
     val leaving = LibraryFolders.leaving
-    val defaultItems = remember(entries, artists, filter, query, sortOrder, owner, account.name, unpinnedKey, pinnedKey, tree, freshFolders, leaving) {
-        buildLibraryUiItems(entries, artists, filter, query, sortOrder, owner, account.name, tree, freshFolders, leaving)
+    val played = LibraryRecents.times(context)
+    val defaultItems = remember(entries, artists, filter, query, sortOrder, owner, account.name, unpinnedKey, pinnedKey, tree, freshFolders, leaving, podcasts, downloaded, played) {
+        buildLibraryUiItems(entries, artists, filter, query, sortOrder, owner, account.name, tree, freshFolders, leaving, podcasts, downloaded, played)
     }
     val order = view.order
-    val items = remember(defaultItems, order) { orderLibraryItems(defaultItems, order) }
+    // The podcasts have an order of their own.
+    val items = remember(defaultItems, order, filter) { if (filter == LibraryFilter.PODCASTS) defaultItems else orderLibraryItems(defaultItems, order) }
 
     val menus = remember { LibraryMenus() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -142,12 +164,12 @@ private fun AccountLibrary(
         } else {
             buildLibraryUiItems(
                 entries, artists, LibraryFilter.ALL, "", sortOrder,
-                tree = tree, freshFolders = freshFolders, hidden = leaving,
+                tree = tree, freshFolders = freshFolders, hidden = leaving, podcasts = podcasts, played = played,
             )
         }
         view.startEditing((order + allItems.map { it.stableKey }).distinct())
     }
-    LibraryRowMenus(menus, account.name, viewModel, navController, startReorder)
+    LibraryRowMenus(menus, account.name, viewModel, navController, startReorder.takeIf { filter != LibraryFilter.PODCASTS })
     RefreshAfterCreating(viewModel)
     if (view.sortSheetOpen) LibraryOrderSheet(view)
 
@@ -161,15 +183,17 @@ private fun AccountLibrary(
                 account = account,
                 showFolders = tree.folders.isNotEmpty(),
                 showLocal = showLocal,
-                showPodcasts = !shows.isNullOrEmpty() || filter == LibraryFilter.PODCASTS,
+                showPodcasts = podcasts.isNotEmpty() || filter == LibraryFilter.PODCASTS || entries.any { SavedEpisodes.isList(it.spotifyId) },
+                showDownloaded = downloaded.isNotEmpty(),
                 onOpenAccount = { onOpenProfilePanel(account) },
-                onCreatePlaylist = { CreateFlow.openMenu(playlistNames(entries)) },
+                onCreatePlaylist = { CreateFlow.openMenu(playlistNames(saved)) },
                 onServers = { navController.navigate(Routes.Servers.route) },
             )
             LibraryOrderRow(view, shows, items.size)
             Box(Modifier.weight(1f).customizePart(Part.LIBRARY_LAYOUT), contentAlignment = Alignment.TopStart) {
                 if (filter == LibraryFilter.PODCASTS) {
-                    LibraryPodcastSection(shows, query, grid) { show -> navController.navigate(showRoute(show.id, show.name)) }
+                    if (items.isEmpty() && query.isNotBlank()) LibraryEmptyState(filtered = true, query = query, onClearFilters = view::showEverything, onRefresh = {})
+                    else LibraryItems(if (query.isBlank()) items + LibraryUiItem.AddPodcasts else items, view, menus, navController, startReorder)
                 } else if (filter == LibraryFilter.ON_THIS_PHONE && showLocal) {
                     LocalLibrarySection(navController, query = query, showSubChips = true)
                 } else when (entriesResponse) {
@@ -189,6 +213,19 @@ private fun AccountLibrary(
                 }
             }
         }
+    }
+}
+
+/** Offline mode begins with what is on the phone, as in the official app; the listener can clear that filter. */
+@Composable
+private fun FollowOfflineMode(view: LibraryView, anyDownloads: Boolean) {
+    val mode by DataMode.state.collectAsState()
+    var filtered by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(mode, anyDownloads) {
+        val offline = mode == DataMode.OFFLINE
+        if (offline == filtered || offline && !anyDownloads) return@LaunchedEffect
+        filtered = offline
+        view.offline(offline)
     }
 }
 
@@ -225,6 +262,7 @@ private fun LibraryTop(
     showFolders: Boolean,
     showLocal: Boolean,
     showPodcasts: Boolean,
+    showDownloaded: Boolean,
     onOpenAccount: () -> Unit,
     onCreatePlaylist: () -> Unit,
     onServers: () -> Unit,
@@ -252,6 +290,7 @@ private fun LibraryTop(
                 showFolderChip = showFolders,
                 showLocalChip = showLocal,
                 showPodcastChip = showPodcasts,
+                showDownloadedChip = showDownloaded,
                 onFilterSelected = view::toggleFilter,
                 onOwnerSelected = view::toggleOwner,
                 onClearFilter = view::clearFilter,
@@ -273,10 +312,9 @@ private fun LibraryOrderRow(view: LibraryView, shows: List<ShowInfo>?, itemCount
     if (filter == LibraryFilter.ON_THIS_PHONE || podcasts && shows.isNullOrEmpty()) return
     val context = LocalContext.current
     val grid = PageStyles.grid
-    val query = view.query
     LibrarySortBar(
         sortOrder = if (podcasts) view.podcastOrder else view.sortOrder,
-        count = if (podcasts) remember(shows, query) { shows.orEmpty().count { it.matches(query) } } else itemCount,
+        count = itemCount,
         searching = view.searchActive,
         grid = grid,
         onClick = { view.sortSheetOpen = true },
@@ -323,7 +361,7 @@ private fun LibraryItems(
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 when (it) {
                     is LibraryUiItem.Folder -> FolderFlow.options(it.value.id, onReorder = onReorder)
-                    is LibraryUiItem.Missing -> Unit
+                    is LibraryUiItem.Missing, is LibraryUiItem.AddPodcasts -> Unit
                     else -> menus.item = it
                 }
             },
@@ -337,6 +375,9 @@ internal fun openLibraryItem(item: LibraryUiItem, navController: NavController) 
         is LibraryUiItem.Artist -> navController.navigate(artistRoute(item.value.name, item.value.id))
         is LibraryUiItem.Entry -> openLibraryEntry(item.value, navController)
         is LibraryUiItem.Folder -> navController.navigate(folderRoute(item.value.id))
+        is LibraryUiItem.Show -> navController.navigate(showRoute(item.value.id, item.value.name))
+        is LibraryUiItem.NewEpisodes -> navController.navigate(Routes.NewEpisodes.route)
+        is LibraryUiItem.AddPodcasts -> navController.navigate(Routes.ChoosePodcasts.route)
         is LibraryUiItem.Missing -> com.music.spotui.update.AppNotice.show(Lang.t("No longer available"), com.music.spotui.update.AppNoticeKind.INFO)
     }
 }
@@ -348,6 +389,7 @@ private fun openLibraryEntry(entry: LibraryEntry, navController: NavController) 
         entry.spotifyId == HomeCache.DOWNLOADS_ID -> navController.navigate(Routes.Downloads.route)
         entry.spotifyId == HomeCache.CACHED_ID -> navController.navigate(Routes.Cached.route)
         entry.spotifyId == HomeCache.DRIVE_ID -> navController.navigate(Routes.DriveSongs.route)
+        SmartPlaylists.isSmart(entry.spotifyId) -> navController.navigate(smartRoute(entry.spotifyId))
         entry.isPlaylist -> navController.navigate(playlistRoute(entry.spotifyId, entry.name))
         else -> navController.navigate(albumRoute(entry.name, entry.artists, id = entry.spotifyId))
     }

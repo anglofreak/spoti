@@ -12,6 +12,17 @@
 plugins {
     id("com.android.library")
     id("org.jetbrains.kotlin.android")
+    // Runs only the unit tests that a change can affect, in a few small processes.
+    id("spotishit.test-runs")
+}
+
+testRuns {
+    variants.put("Debug", listOf("src/test"))
+}
+
+// Where the app is compiled in the same build, these tests wait for that: both together take too much memory.
+tasks.named { it == "selectDebugTests" }.configureEach {
+    mustRunAfter(listOf("MobileRelease", "MobileQuickUnitTest", "TvQuickUnitTest").map { ":app:compile${it}Kotlin" })
 }
 
 group = "com.music.spotui"
@@ -48,11 +59,10 @@ kotlin {
     }
 }
 
-// The tests run in several JVMs at once; each starts its own Robolectric runtime, so the count
-// stays well below the number of cores.
+// For the test task of the Android Gradle plugin, which runs every test.
 tasks.withType<Test>().configureEach {
     maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceIn(1, 4)
-    maxHeapSize = "2g"
+    maxHeapSize = "1g"
 }
 
 dependencies {

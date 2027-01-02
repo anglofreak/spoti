@@ -54,9 +54,25 @@ class CatchupTriesTest {
         tries.begin()
         assertEquals("c", tries.next(waiting))
         assertEquals("a", tries.next(listOf("a", "b")))
-        tries.begin()
-        assertEquals("the order is the usual one again", "a", tries.next(waiting))
         assertNull(tries.next(emptyList()))
+    }
+
+    /** A log of 2026-12-27 showed two pairs taking turns for two days while five plays were never sent. */
+    @Test
+    fun eachWaitingPlayGetsItsTurnWhileNoneStarts() {
+        val waiting = ('a'..'i').map(Char::toString)
+        val sent = ArrayList<String>()
+        repeat(9) {
+            tries.begin()
+            val left = waiting.toMutableList()
+            repeat(CatchupTries.RESTS_AFTER) {
+                val id = checkNotNull(tries.next(left))
+                left -= id
+                sent += id
+                tries.notStarted(id, refused = false)
+            }
+        }
+        assertEquals("two rounds in the same order", waiting + waiting, sent)
     }
 
     /** Ten minutes of an outage, in which each session sends two plays and then rests. */

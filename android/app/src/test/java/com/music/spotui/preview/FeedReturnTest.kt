@@ -70,6 +70,42 @@ class FeedReturnTest {
         } as ExoPlayer
     }
 
+    @Test
+    fun theSoundOfClipsGoesOnAfterAnInterruptionOnlyWhileItIsWanted() {
+        val app = RuntimeEnvironment.getApplication()
+        val manager = shadowOf(app.getSystemService(android.media.AudioManager::class.java))
+        val scope = CoroutineScope(Dispatchers.Main.immediate)
+        val audio = ReelAudio(app, scope)
+        fun play(on: Boolean) = audio.arrange(ReelAudio.Target("a", "https://example.com/a.mp3"), emptyList(), emptyList(), emptyList(), on)
+        fun tell(request: android.media.AudioFocusRequest, change: Int) =
+            (Class.forName("android.media.AudioFocusRequest").getMethod("getOnAudioFocusChangeListener").invoke(request) as android.media.AudioManager.OnAudioFocusChangeListener)
+                .onAudioFocusChange(change)
+        try {
+            play(true)
+            val first = manager.lastAudioFocusRequest.audioFocusRequest
+            tell(first, android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+            assertEquals(false, audio.playing)
+            tell(first, android.media.AudioManager.AUDIOFOCUS_GAIN)
+            assertEquals(true, audio.playing)
+
+            // Paused by hand during the interruption: it stays paused.
+            tell(first, android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+            audio.setPlaying(false)
+            tell(first, android.media.AudioManager.AUDIOFOCUS_GAIN)
+            assertEquals(false, audio.playing)
+
+            // Out of sight the focus is given back, and what is told about the old request changes nothing.
+            audio.rest()
+            assertEquals(first, manager.lastAbandonedAudioFocusRequest)
+            play(true)
+            tell(first, android.media.AudioManager.AUDIOFOCUS_LOSS)
+            assertEquals(true, audio.playing)
+        } finally {
+            audio.release()
+            scope.cancel()
+        }
+    }
+
     private fun settle() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400))
 
     @Test

@@ -27,6 +27,7 @@ import com.music.spotui.plugin.api.v1.TrackDescriptor
 import com.music.spotui.plugin.host.PluginHostError
 import com.music.spotui.plugin.host.PluginHostResult
 import com.music.spotui.plugin.host.bundle.LocalNetworkAccess
+import com.music.spotui.plugin.host.match.RecordingIdentity
 import com.music.spotui.plugin.host.media.HostIntroCache
 import com.music.spotui.plugin.host.registry.BuiltInProvider
 import com.music.spotui.plugin.host.registry.ProviderCapability
@@ -74,6 +75,8 @@ class OrpheonProvider(
     private data class CachedStream(
         val result: StreamResult,
         val expiresAtMs: Long,
+        /** Whether it was found while the clean version was refused, so that it serves an explicit song. */
+        val explicit: Boolean,
     )
 
     private class PrefetchTask(
@@ -154,6 +157,11 @@ class OrpheonProvider(
      * A song pinned to this extension is always asked again.
      */
     private val uncertainMisses = ConcurrentHashMap<String, Long>()
+    /**
+     * Until when a song counts as carried in its other version only (see [mismatchKey]). The song is
+     * not a miss, because the host may still ask for that version when no source has the right one.
+     */
+    private val explicitMismatches = ConcurrentHashMap<String, Long>()
     private val verifiedCache: MutableMap<String, CachedStream> = Collections.synchronizedMap(
         object : LinkedHashMap<String, CachedStream>(MAX_CACHED_STREAMS, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedStream>?): Boolean =
@@ -211,11 +219,13 @@ class OrpheonProvider(
         backgroundTimeouts.clear()
         catalogMisses.clear()
         uncertainMisses.clear()
+        explicitMismatches.clear()
         schedulePersistCache()
     }
 
-    /** True when this extension recently answered that it does not carry [track]. */
+    /** True when this extension recently answered that it does not carry [track] in the version asked for. */
     fun isCatalogMiss(track: TrackDescriptor): Boolean {
+        if (hasOnlyOtherVersion(track)) return true
         val missedAt = catalogMisses[streamCacheKey(track)] ?: return false
         return System.currentTimeMillis() - missedAt < CATALOG_MISS_TTL_MS
     }
@@ -230,10 +240,24 @@ class OrpheonProvider(
     fun assetKey(track: TrackDescriptor): String = streamCacheKey(track)
 
     /** The verified stream cached for [track], when one is still valid. */
-    fun cachedStream(track: TrackDescriptor): StreamResult? {
-        val cached = verifiedCache[streamCacheKey(track)] ?: return null
-        return cached.result.takeIf { System.currentTimeMillis() < cached.expiresAtMs }
-    }
+    fun cachedStream(track: TrackDescriptor): StreamResult? = cached(track)?.result
+
+    /** The stream kept for [track]. An explicit song takes one only when the clean version was refused for it. */
+    private fun cached(track: TrackDescriptor): CachedStream? = verifiedCache[streamCacheKey(track)]
+        ?.takeIf { System.currentTimeMillis() < it.expiresAtMs && (it.explicit || !explicitOnly(track)) }
+
+    private fun explicitOnly(track: TrackDescriptor): Boolean =
+        track.explicitTrack && !RecordingIdentity.allowsOtherVersion(track)
+
+    /** Lookups are shared by this key: one that may bring the clean version does not serve an explicit song. */
+    private fun flightKey(track: TrackDescriptor): String =
+        streamCacheKey(track) + if (explicitOnly(track)) "|explicit" else ""
+
+    private fun mismatchKey(track: TrackDescriptor): String = "${streamCacheKey(track)}|${track.explicitTrack}"
+
+    /** True when this extension recently had only the other version of [track] and that one is not wanted. */
+    private fun hasOnlyOtherVersion(track: TrackDescriptor): Boolean = !RecordingIdentity.allowsOtherVersion(track) &&
+        System.currentTimeMillis() < (explicitMismatches[mismatchKey(track)] ?: 0L)
 
     /**
      * Resolves and verifies a stream for [track] at background priority for the host's
@@ -245,6 +269,7 @@ class OrpheonProvider(
     suspend fun warmStream(track: TrackDescriptor, lowPriority: Boolean = false): StreamResult? = withContext(Dispatchers.IO) {
         if (ProviderCapability.STREAM !in capabilities) return@withContext null
         val key = streamCacheKey(track)
+        val flightKey = flightKey(track)
         cachedStream(track)?.let { return@withContext it }
         val now = System.currentTimeMillis()
         if (now < authBlockedUntilMs || now < circuitOpenUntilMs) return@withContext null
@@ -252,11 +277,11 @@ class OrpheonProvider(
         recentMisses[key]?.let { if (now - it < TRANSIENT_MISS_COOLDOWN_MS) return@withContext null }
         backgroundTimeouts[key]?.let { if (now - it < BACKGROUND_TIMEOUT_RETRY_MS) return@withContext null }
         if (!engine.ensureLoadedBlocking() || !engine.hasHook("audio-source")) return@withContext null
-        inFlightInteractive[key]?.let { existing ->
+        inFlightInteractive[flightKey]?.let { existing ->
             val joined = runCatching { existing.get(prefetchTimeoutMs, TimeUnit.MILLISECONDS) }.getOrNull()
             return@withContext (joined as? PluginHostResult.Success)?.value
         }
-        inFlightPrefetch[key]?.let { existing ->
+        inFlightPrefetch[flightKey]?.let { existing ->
             val joined = runCatching { existing.get(prefetchTimeoutMs + 2_000L, TimeUnit.MILLISECONDS) }.getOrNull()
             return@withContext (joined as? PluginHostResult.Success)?.value
         }
@@ -270,7 +295,7 @@ class OrpheonProvider(
             }
         }
         val future = CompletableFuture<PluginHostResult<StreamResult>>()
-        if (inFlightPrefetch.putIfAbsent(key, future) != null) return@withContext null
+        if (inFlightPrefetch.putIfAbsent(flightKey, future) != null) return@withContext null
         try {
             // The caller (the predictive cache) downloads the intro into the playback cache
             // itself, so only the short verification probe is fetched here.
@@ -303,7 +328,7 @@ class OrpheonProvider(
             future.complete(failure(PluginContract.ErrorCode.ERROR_NETWORK, error.message ?: "Prefetch failed"))
             null
         } finally {
-            inFlightPrefetch.remove(key, future)
+            inFlightPrefetch.remove(flightKey, future)
         }
     }
 
@@ -325,6 +350,7 @@ class OrpheonProvider(
             uncertainMisses[key] = now
             return
         }
+        if (RecordingIdentity.isExplicitMismatchMessage(pluginError?.message)) return
         when (code) {
             PluginContract.ErrorCode.ERROR_NOT_FOUND -> {
                 catalogMisses[key] = now
@@ -389,10 +415,7 @@ class OrpheonProvider(
         }
     }
 
-    override fun hasCachedStream(track: TrackDescriptor): Boolean {
-        val cached = verifiedCache[streamCacheKey(track)] ?: return false
-        return System.currentTimeMillis() < cached.expiresAtMs
-    }
+    override fun hasCachedStream(track: TrackDescriptor): Boolean = cached(track) != null
 
     override suspend fun resolveStream(
         track: TrackDescriptor,
@@ -407,13 +430,15 @@ class OrpheonProvider(
         }
         val cacheKey = streamCacheKey(track)
         val now = System.currentTimeMillis()
-        verifiedCache[cacheKey]?.takeIf { now < it.expiresAtMs }?.let { cached ->
+        val flightKey = flightKey(track)
+        cached(track)?.let { cached ->
             Log.i(
                 TAG,
                 "${pkg.manifest.id}: cache hit for '${track.title}' (${cached.result.audio?.qualityLabel ?: cached.result.audio?.codec ?: "unknown"})",
             )
             return@withContext PluginHostResult.Success(cached.result)
         }
+        if (hasOnlyOtherVersion(track)) return@withContext onlyOtherVersion(track)
         // If this extension recently reported auth-required and the song is not pinned, fail fast
         // instead of burning network/JS time on every track until the user completes sign-in.
         if (!track.pinned && now < authBlockedUntilMs) {
@@ -475,18 +500,18 @@ class OrpheonProvider(
         // Join another interactive call for the exact same track, or a prefetch that is already
         // actively executing this track inside Rhino. Never wait on a queued prefetch sitting
         // behind a different track — preempt it and run at interactive priority immediately.
-        inFlightInteractive[cacheKey]?.let { existing ->
+        inFlightInteractive[flightKey]?.let { existing ->
             val joined = runCatching { existing.get(interactiveTimeoutMs, TimeUnit.MILLISECONDS) }.getOrNull()
             if (joined != null) return@withContext joined
         }
         if (engine.isPrefetchRunningKey(cacheKey) || lookupEngines.any { it.isPrefetchRunningKey(cacheKey) }) {
-            inFlightPrefetch[cacheKey]?.let { existingPrefetch ->
+            inFlightPrefetch[flightKey]?.let { existingPrefetch ->
                 val joined = runCatching { existingPrefetch.get(interactiveTimeoutMs, TimeUnit.MILLISECONDS) }.getOrNull()
                 if (joined != null) return@withContext joined
             }
         }
         val future = CompletableFuture<PluginHostResult<StreamResult>>()
-        val previous = inFlightInteractive.putIfAbsent(cacheKey, future)
+        val previous = inFlightInteractive.putIfAbsent(flightKey, future)
         if (previous != null) {
             val joined = runCatching { previous.get(interactiveTimeoutMs, TimeUnit.MILLISECONDS) }.getOrNull()
             if (joined != null) return@withContext joined
@@ -533,7 +558,7 @@ class OrpheonProvider(
             future.complete(failed)
             failed
         } finally {
-            inFlightInteractive.remove(cacheKey, future)
+            inFlightInteractive.remove(flightKey, future)
             activeInteractive.decrementAndGet()
         }
     }
@@ -571,7 +596,8 @@ class OrpheonProvider(
         var submittedAny = false
         for (rawTrack in candidates) {
             val key = streamCacheKey(rawTrack)
-            val cached = verifiedCache[key]
+            val flightKey = flightKey(rawTrack)
+            val cached = cached(rawTrack)
             // Skip tracks whose cached URL is still well clear of expiry; proactively refresh
             // entries entering the final refresh window so instant hits never lapse.
             if (cached != null && now < cached.expiresAtMs - REFRESH_BEFORE_EXPIRY_MS) continue
@@ -581,9 +607,10 @@ class OrpheonProvider(
             if (!recoveryProbeMode && timedOutAt != null && now - timedOutAt < BACKGROUND_TIMEOUT_RETRY_MS) continue
             val catalogMissAt = catalogMisses[key]
             if (catalogMissAt != null && now - catalogMissAt < CATALOG_MISS_TTL_MS) continue
+            if (hasOnlyOtherVersion(rawTrack)) continue
             val uncertainAt = uncertainMisses[key]
             if (!recoveryProbeMode && uncertainAt != null && now - uncertainAt < UNCERTAIN_MISS_TTL_MS) continue
-            if (!prefetchInFlight.add(key)) continue
+            if (!prefetchInFlight.add(flightKey)) continue
             submittedAny = true
             runCatching {
                 prefetchExecutor.execute(
@@ -605,11 +632,11 @@ class OrpheonProvider(
                             if (currentMs < authBlockedUntilMs || currentMs < circuitOpenUntilMs) return@PrefetchTask
                             if (!engine.ensureLoadedBlocking()) return@PrefetchTask
                             if (!engine.hasHook("audio-source")) return@PrefetchTask
-                            val existing = verifiedCache[key]
+                            val existing = cached(rawTrack)
                             if (existing != null && System.currentTimeMillis() < existing.expiresAtMs - REFRESH_BEFORE_EXPIRY_MS) return@PrefetchTask
-                            if (inFlightInteractive.containsKey(key)) return@PrefetchTask
+                            if (inFlightInteractive.containsKey(flightKey)) return@PrefetchTask
                             val future = CompletableFuture<PluginHostResult<StreamResult>>()
-                            if (inFlightPrefetch.putIfAbsent(key, future) != null) return@PrefetchTask
+                            if (inFlightPrefetch.putIfAbsent(flightKey, future) != null) return@PrefetchTask
                             try {
                                 val enriched = ensureIdentity(rawTrack)
                                 var cancelled = false
@@ -648,16 +675,16 @@ class OrpheonProvider(
                                     ),
                                 )
                             } finally {
-                                inFlightPrefetch.remove(key, future)
+                                inFlightPrefetch.remove(flightKey, future)
                             }
                         } finally {
-                            prefetchInFlight.remove(key)
+                            prefetchInFlight.remove(flightKey)
                             if (recoveryProbeMode) recoveryProbeInFlight.set(false)
                         }
                     },
                 )
             }.onFailure {
-                prefetchInFlight.remove(key)
+                prefetchInFlight.remove(flightKey)
                 if (recoveryProbeMode) recoveryProbeInFlight.set(false)
             }
         }
@@ -680,7 +707,8 @@ class OrpheonProvider(
      * Asks the script for [track] and checks its answer. When the answer is another recording, the
      * script is asked again within [timeoutMs]: a script with several servers leaves out the one
      * it just answered with when the same song is asked for again as a tap. When that brings no
-     * answer in time, the song may still be on another server, so it does not count as missing.
+     * answer in time, the song may still be on another server, so it does not count as missing. A
+     * script that had only the other version of the song is reported with that, and remembered.
      */
     private fun resolveAndVerify(
         track: TrackDescriptor,
@@ -691,18 +719,30 @@ class OrpheonProvider(
         runner: OrpheonEngine = engine,
     ): PluginHostResult<StreamResult> {
         val startedAt = System.currentTimeMillis()
-        var result = askAndVerify(track, cacheKey, ahead, timeoutMs, probeBytes, runner)
+        val mismatchKey = mismatchKey(track)
+        var otherVersion: PluginHostResult<StreamResult>? = null
+        fun ask(leftMs: Long, askAhead: Boolean) =
+            askAndVerify(track, cacheKey, ahead, leftMs, probeBytes, runner, askAhead)
+                .also { if (isExplicitMismatch(it)) otherVersion = it }
+        fun outcome(result: PluginHostResult<StreamResult>): PluginHostResult<StreamResult> {
+            val known = otherVersion.takeIf { result is PluginHostResult.Failure } ?: return result
+            val complete = reportedError(result)?.code == PluginContract.ErrorCode.ERROR_NOT_FOUND
+            explicitMismatches[mismatchKey] =
+                System.currentTimeMillis() + if (complete) CATALOG_MISS_TTL_MS else UNCERTAIN_MISS_TTL_MS
+            return known
+        }
+        // When the script had only the other version and that one may play now, it must not leave out the server that has it.
+        val sameServer = System.currentTimeMillis() < (explicitMismatches[mismatchKey] ?: 0L)
+        var result = ask(timeoutMs, askAhead = ahead || sameServer)
         repeat(MAX_RECORDING_ASKS - 1) {
-            if (!isOtherRecording(result)) return result
+            if (!isOtherRecording(result)) return outcome(result)
             val leftMs = timeoutMs - (System.currentTimeMillis() - startedAt)
-            if (leftMs >= RECORDING_RETRY_MIN_MS) {
-                result = askAndVerify(track, cacheKey, ahead, leftMs, probeBytes, runner, again = true)
-            }
+            if (leftMs >= RECORDING_RETRY_MIN_MS) result = ask(leftMs, askAhead = false)
             if (leftMs < RECORDING_RETRY_MIN_MS || reportedError(result)?.code == PluginContract.ErrorCode.ERROR_NETWORK) {
-                return failure(PluginContract.ErrorCode.ERROR_NETWORK, uncertainMissMessage())
+                return outcome(failure(PluginContract.ErrorCode.ERROR_NETWORK, uncertainMissMessage()))
             }
         }
-        return result
+        return outcome(result)
     }
 
     private fun askAndVerify(
@@ -712,9 +752,9 @@ class OrpheonProvider(
         timeoutMs: Long,
         probeBytes: Int,
         runner: OrpheonEngine,
-        again: Boolean = false,
+        askAhead: Boolean = ahead,
     ): PluginHostResult<StreamResult> {
-        val input = OrpheonTracks.map(track, OrpheonTracks.quality(track.preferredQuality), ahead = ahead && !again)
+        val input = OrpheonTracks.map(track, OrpheonTracks.quality(track.preferredQuality), ahead = askAhead)
         val calledAt = System.currentTimeMillis()
         val answer = runner.callHook(
             "audio-source",
@@ -807,7 +847,7 @@ class OrpheonProvider(
             nowPlayingLabel = displayName,
             extras = extras,
         )
-        verifiedCache[cacheKey] = CachedStream(streamResult, expiresAt - 10_000L)
+        verifiedCache[cacheKey] = CachedStream(streamResult, expiresAt - 10_000L, explicit = explicitOnly(track))
         schedulePersistCache()
         if (!ahead) {
             Log.i(
@@ -921,7 +961,7 @@ class OrpheonProvider(
                         nowPlayingLabel = displayName,
                         extras = extras,
                     )
-                    verifiedCache[key] = CachedStream(streamResult, expiresAt)
+                    verifiedCache[key] = CachedStream(streamResult, expiresAt, explicit = obj.optBoolean("explicit"))
                     loaded++
                 }
             }
@@ -997,6 +1037,7 @@ class OrpheonProvider(
                 obj.put("key", key)
                 obj.put("url", url)
                 obj.put("expiresAtMs", cached.expiresAtMs)
+                if (cached.explicit) obj.put("explicit", true)
                 if (cached.result.headers.isNotEmpty()) {
                     val hArr = JSONArray()
                     for (entry in cached.result.headers) {
@@ -1188,10 +1229,14 @@ class OrpheonProvider(
         }
         val verifiedMeta = when (verified) {
             is OrpheonTrackVerifier.Result.Verified -> verified.audio
-            is OrpheonTrackVerifier.Result.Rejected -> return failure(
-                PluginContract.ErrorCode.ERROR_NOT_FOUND,
-                "$displayName file did not match this Spotify track (${verified.reason})",
-            )
+            is OrpheonTrackVerifier.Result.Rejected -> return if (verified.otherRecording) {
+                otherRecording(enriched, verified.reason)
+            } else {
+                failure(
+                    PluginContract.ErrorCode.ERROR_NOT_FOUND,
+                    "$displayName file did not match this Spotify track (${verified.reason})",
+                )
+            }
         }
         if (OrpheonTracks.wantsLossless(request.preferredQuality) && !verifiedMeta.lossless) {
             return failure(
@@ -1333,14 +1378,27 @@ class OrpheonProvider(
 
     private fun otherRecording(track: TrackDescriptor, reason: String): PluginHostResult.Failure {
         Log.w(TAG, "${pkg.manifest.id}: not used for '${track.title}', $reason")
-        return failure(PluginContract.ErrorCode.ERROR_NOT_FOUND, "${otherRecordingMessage()} ($reason)")
+        val detail = if (reason == "it is the clean version" || reason == "it is the explicit version") {
+            "${RecordingIdentity.EXPLICIT_MISMATCH_MARKER}: $reason"
+        } else {
+            "${otherRecordingMessage()} ($reason)"
+        }
+        return failure(PluginContract.ErrorCode.ERROR_NOT_FOUND, detail)
     }
+
+    private fun onlyOtherVersion(track: TrackDescriptor): PluginHostResult.Failure =
+        otherRecording(track, if (track.explicitTrack) "it is the clean version" else "it is the explicit version")
 
     private fun otherRecordingMessage(): String = "$displayName has another recording of this song"
 
     /** True when [result] failed because the script answered with another recording. */
-    private fun isOtherRecording(result: PluginHostResult<StreamResult>): Boolean =
-        reportedError(result)?.message.orEmpty().startsWith(otherRecordingMessage())
+    private fun isOtherRecording(result: PluginHostResult<StreamResult>): Boolean {
+        val message = reportedError(result)?.message.orEmpty()
+        return message.startsWith(otherRecordingMessage()) || isExplicitMismatch(result)
+    }
+
+    private fun isExplicitMismatch(result: PluginHostResult<StreamResult>): Boolean =
+        RecordingIdentity.isExplicitMismatchMessage(reportedError(result)?.message)
 
     private fun reportedError(result: PluginHostResult<StreamResult>): PluginError? =
         ((result as? PluginHostResult.Failure)?.error as? PluginHostError.PluginReported)?.pluginError

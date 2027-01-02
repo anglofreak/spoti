@@ -74,10 +74,10 @@ public final class LyricsMoreSources {
     /** What the source name written into the lyrics of each source begins with. */
     static final String[] LABELS = {"LyricsPlus", "BetterLyrics", "KuGou", "NetEase", "PaxSenix", "Megalobiz", "lrc.red · another release"};
     static final String[] DETAILS = {
-            "Word timing gathered from several catalogues, through volunteer servers",
+            "Word timing gathered from several catalogs, through volunteer servers",
             "Word timing for songs other listeners already looked up",
-            "Line timing from a large Chinese catalogue that also has many English songs",
-            "Word timing and translations from a large Chinese catalogue",
+            "Line timing from a large Chinese catalog that also has many English songs",
+            "Word timing and translations from a large Chinese catalog",
             "Apple Music word timing with duets and backing vocals, through a volunteer server",
             "Line timing written by listeners, from Megalobiz's free lyrics service",
             "Word timing from lrc.red files listed under another release of the song, matched by name and length",

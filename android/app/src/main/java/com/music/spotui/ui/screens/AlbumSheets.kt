@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.stream.Lang
 import com.music.spotui.ui.components.MenuGlyphs
+import com.music.spotui.drive.DriveSizeEstimate
 import com.music.spotui.ui.drive.DriveMenuGlyph
 import com.music.spotui.ui.drive.rememberDriveList
 import com.music.spotui.ui.theme.ZiroRed
@@ -97,6 +98,7 @@ private fun albumOptions(
     downloaded: Boolean,
     onSort: () -> Unit,
 ): List<PlaylistOption> {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val songs = album.songs
     val drive = rememberDriveList(songs, album.name)
     return buildList {
@@ -117,12 +119,22 @@ private fun albumOptions(
                 onClick = actions::download,
             ),
         )
-        if (drive != null) add(PlaylistOption(DriveMenuGlyph, Lang.t("Download album"), tint = if (drive.held) ZiroRed else null, onClick = drive.onClick))
+        if (drive != null) add(
+            PlaylistOption(
+                DriveMenuGlyph,
+                Lang.t("Download album"),
+                tint = if (drive.held) ZiroRed else null,
+                value = if (drive.held) "" else DriveSizeEstimate.shortLabel(drive.estimate).orEmpty(),
+                onClick = drive.onClick,
+            ),
+        )
         if (songs.isNotEmpty()) {
             add(PlaylistOption(PlaylistGlyphs.AddToList, Lang.t("Add to playlist")) { sheets.add(songs) })
-            add(PlaylistOption(PlaylistGlyphs.Queue, Lang.t("Add to queue")) { actions.queueAll(songs) })
+            add(PlaylistOption(PlaylistGlyphs.Queue, Lang.t("Add to Queue")) { actions.queueAll(songs) })
         }
+        if (album.id.isNotBlank()) add(PlaylistOption(MenuGlyphs.Radio, Lang.t("Go to album radio"), onClick = actions::openRadio))
         if (album.artists.isNotEmpty()) add(PlaylistOption(MenuGlyphs.Artist, Lang.t("Go to artist")) { sheets.openArtists(album, actions) })
+        add(PlaylistOption(MenuGlyphs.Jam, Lang.t("Listen together")) { com.music.spotui.room.RoomUi.show(context) })
         add(PlaylistOption(PlaylistGlyphs.Sort, Lang.t("Sort"), onClick = onSort))
         if (album.id.isNotBlank()) add(PlaylistOption(MenuGlyphs.Code, Lang.t("Show Spotify Code"), onClick = actions::showCode))
     }

@@ -29,9 +29,11 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import kotlin.Unit;
 import kotlin.jvm.functions.Function1;
@@ -66,7 +68,7 @@ public final class PlaybackTrackInfo {
 
     /** A person or group that worked on the track. */
     static final class Credit {
-        private static final String ROLE_SEPARATOR = ", ";
+        static final String ROLE_SEPARATOR = ", ";
 
         final String name;
         /** What they did, such as "Composer, Producer"; may be empty. */
@@ -94,6 +96,17 @@ public final class PlaybackTrackInfo {
         }
     }
 
+    /** The people of one part of the work on a track, such as "Production &amp; Engineering". */
+    static final class CreditGroup {
+        final String name;
+        final List<Credit> people;
+
+        CreditGroup(String name, List<Credit> people) {
+            this.name = name;
+            this.people = people;
+        }
+    }
+
     /** The texts and the picture of the cards of one track. */
     static final class Info {
         String artistId = "";
@@ -102,8 +115,16 @@ public final class PlaybackTrackInfo {
         /** The artist's monthly listeners, or -1 when unknown. */
         long listeners = -1;
 
+        /** The artist's place among all artists, or 0 when they have none. */
+        int worldRank;
+
+        /** Whether Spotify has verified the artist. */
+        boolean verified;
+
         String biography = "";
         final List<Credit> credits = new ArrayList<>();
+        /** The same people by the part of the work they did, in which a name can stand more than once. */
+        final List<CreditGroup> groups = new ArrayList<>();
         /** The companies that the credits come from. */
         final List<String> sources = new ArrayList<>();
 
@@ -116,7 +137,7 @@ public final class PlaybackTrackInfo {
      * "42.5M monthly listeners", with the number shortened as the app's language does it; empty
      * when unknown.
      */
-    static String listeners(long count) {
+    public static String listeners(long count) {
         if (count < 0) {
             return "";
         }
@@ -124,7 +145,7 @@ public final class PlaybackTrackInfo {
                 CompactDecimalFormat.getInstance(
                         Locale.getDefault(), CompactDecimalFormat.CompactStyle.SHORT);
         number.setMaximumFractionDigits(1);
-        number.setRoundingMode(BigDecimal.ROUND_DOWN);
+        number.setRoundingMode(BigDecimal.ROUND_HALF_UP);
         return Lang.format(
                 count == 1 ? "{} monthly listener" : "{} monthly listeners", number.format(count));
     }
@@ -149,7 +170,9 @@ public final class PlaybackTrackInfo {
         JSONObject track = data.optJSONObject("trackUnion");
         JSONObject credits = track == null ? null : track.optJSONObject("creditsTrait");
         if (credits != null) {
-            info.credits.addAll(readCredits(PlaybackGql.items(credits, "contributors")));
+            JSONArray contributors = PlaybackGql.items(credits, "contributors");
+            info.credits.addAll(readCredits(contributors, null));
+            info.groups.addAll(readGroups(contributors));
             info.sources.addAll(readNames(PlaybackGql.items(credits, "sources")));
         }
         return info;
@@ -167,18 +190,21 @@ public final class PlaybackTrackInfo {
         if (stats != null && !stats.isNull("monthlyListeners")) {
             info.listeners = stats.optLong("monthlyListeners", -1);
         }
+        info.worldRank = stats == null ? 0 : Math.max(0, stats.optInt("worldRank"));
+        JSONObject reputation = artist.optJSONObject("onPlatformReputationTrait");
+        JSONObject badge = reputation == null ? null : reputation.optJSONObject("verification");
+        info.verified = badge != null && badge.optBoolean("isVerified");
         info.image = readImage(artist);
     }
 
-    /** The widest picture there is: the header, the first of the gallery, or the portrait. */
+    /** The first picture of the gallery, as on the artist's page, or else the header or the portrait. */
     private static String readImage(JSONObject artist) {
-        JSONObject header = artist.optJSONObject("headerImage");
-        String image =
-                PlaybackGql.image(header == null ? null : header.optJSONObject("data"), 1000);
         JSONObject visuals = artist.optJSONObject("visuals");
-        if (image.isEmpty() && visuals != null) {
-            JSONArray gallery = PlaybackGql.items(visuals, "gallery");
-            image = PlaybackGql.image(gallery.optJSONObject(0), 1000);
+        JSONArray gallery = PlaybackGql.items(visuals, "gallery");
+        String image = PlaybackGql.image(gallery.optJSONObject(0), 1000);
+        JSONObject header = artist.optJSONObject("headerImage");
+        if (image.isEmpty() && header != null) {
+            image = PlaybackGql.image(header.optJSONObject("data"), 1000);
         }
         if (image.isEmpty() && visuals != null) {
             image = PlaybackGql.image(visuals.optJSONObject("avatarImage"), 640);
@@ -186,13 +212,37 @@ public final class PlaybackTrackInfo {
         return image;
     }
 
-    /** One credit for each contributor, who may be listed once for each role. */
-    private static Collection<Credit> readCredits(JSONArray contributors) {
+    /** The contributors by the part of the work they are listed for. */
+    private static List<CreditGroup> readGroups(JSONArray contributors) {
+        Set<String> names = new LinkedHashSet<>();
+        for (int i = 0; i < contributors.length(); i++) {
+            names.add(groupOf(contributors.optJSONObject(i)));
+        }
+        List<CreditGroup> groups = new ArrayList<>();
+        for (String name : names) {
+            List<Credit> people = new ArrayList<>(readCredits(contributors, name));
+            if (!people.isEmpty()) {
+                groups.add(new CreditGroup(name, people));
+            }
+        }
+        return groups;
+    }
+
+    private static String groupOf(JSONObject contributor) {
+        JSONObject group = contributor == null ? null : contributor.optJSONObject("roleGroup");
+        return PlaybackGql.text(group, "name").trim();
+    }
+
+    /**
+     * One credit for each contributor, who may be listed once for each role; only those of the part
+     * [group] of the work when it is not null.
+     */
+    private static Collection<Credit> readCredits(JSONArray contributors, String group) {
         Map<String, Credit> credits = new LinkedHashMap<>();
         for (int i = 0; i < contributors.length(); i++) {
             JSONObject contributor = contributors.optJSONObject(i);
             String name = PlaybackGql.text(contributor, "name").trim();
-            if (name.isEmpty()) {
+            if (name.isEmpty() || group != null && !group.equals(groupOf(contributor))) {
                 continue;
             }
             String role = PlaybackGql.text(contributor, "role").trim();
@@ -229,9 +279,6 @@ public final class PlaybackTrackInfo {
 
         /** Counts the songs, so that an answer for an earlier one is recognised. */
         long generation;
-
-        boolean creditsExpanded;
-        boolean bioExpanded;
 
         Holder(Context context, View lyrics) {
             super(context);
@@ -332,16 +379,11 @@ public final class PlaybackTrackInfo {
         }
         holder.trackId = trackId;
         long generation = ++holder.generation;
-        holder.creditsExpanded = false;
-        holder.bioExpanded = false;
         holder.cards.removeAllViews();
         if (trackId.isEmpty()) {
             return;
         }
-        Info cached;
-        synchronized (CACHE) {
-            cached = CACHE.get(trackId);
-        }
+        Info cached = kept(trackId);
         if (cached != null) {
             TrackInfoCards.show(holder, cached);
             return;
@@ -356,14 +398,27 @@ public final class PlaybackTrackInfo {
         });
     }
 
+    /** The kept answer for [trackId], or null. */
+    private static Info kept(String trackId) {
+        synchronized (CACHE) {
+            return CACHE.get(trackId);
+        }
+    }
+
+    /** The kept or a new answer for [trackId], or null when there is none. Not for the main thread. */
+    static Info find(String trackId) {
+        Info cached = kept(trackId);
+        return cached == null ? load(trackId) : cached;
+    }
+
     /** Asks for the cards of [trackId] and keeps the answer. Returns null when there is none. */
     private static Info load(String trackId) {
         try {
-            String artistId = firstArtist(PlaybackArtistsData.load(trackId));
-            if (artistId.isEmpty()) {
+            List<PlaybackArtistsData.Entry> artists = PlaybackArtistsData.load(trackId);
+            if (artists.isEmpty()) {
                 return null;
             }
-            Info info = parse(PlaybackGql.npvArtist(artistId, trackId));
+            Info info = parse(PlaybackGql.npvArtist(artists.get(0).id, trackId));
             if (info.empty()) {
                 return null;
             }
@@ -376,15 +431,6 @@ public final class PlaybackTrackInfo {
             Log.w("SpotishitArtists", "track info failed track=" + trackId + " " + reason);
             return null;
         }
-    }
-
-    private static String firstArtist(List<PlaybackArtistsData.Entry> entries) {
-        for (PlaybackArtistsData.Entry entry : entries) {
-            if (entry.artist()) {
-                return entry.id;
-            }
-        }
-        return "";
     }
 
     private static void showLoaded(Holder holder, String trackId, Info info) {

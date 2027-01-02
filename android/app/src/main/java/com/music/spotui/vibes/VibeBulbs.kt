@@ -17,6 +17,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
+import android.os.Build
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.sin
@@ -41,7 +42,9 @@ internal class VibeBulbs(private val density: Float) {
         val quads = count * PARTS.size
         corners = FloatArray(quads * 8)
         pieces = FloatArray(quads * 8)
-        colors = IntArray(quads * 4)
+        // One colour for each corner. Up to Android 9 the system ends the app unless there are as many as numbers in
+        // [corners], of which it then reads the first half (found by alechemdrie on a Galaxy S7).
+        colors = IntArray(quads * if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) 8 else 4)
         triangles = ShortArray(quads * 6) { (it / 6 * 4 + QUAD[it % 6]).toShort() }
         for (i in 0 until count) hook(i) { x, y, tilt ->
             var left = 0f
@@ -62,8 +65,8 @@ internal class VibeBulbs(private val density: Float) {
 
     /** Draws the bulbs. [color] gives the colour of a part of bulb number i, by its place in [PARTS]. */
     fun draw(canvas: Canvas, color: (Int, Int) -> Int) {
-        if (colors.isEmpty()) return
-        for (q in 0 until colors.size / 4) colors.fill(color(q / PARTS.size, q % PARTS.size), q * 4, q * 4 + 4)
+        if (triangles.isEmpty()) return
+        for (q in 0 until triangles.size / QUAD.size) colors.fill(color(q / PARTS.size, q % PARTS.size), q * 4, q * 4 + 4)
         canvas.drawVertices(
             Canvas.VertexMode.TRIANGLES, corners.size, corners, 0, pieces, 0, colors, 0, triangles, 0, triangles.size, paint,
         )

@@ -56,13 +56,16 @@ internal class KaraokeInput(val uri: Uri?, val cacheKey: String?, val readable: 
  * Decodes the playing song a second time, ahead of the player, so its vocal can be separated before
  * it is heard. A song in the playback cache is read from the cache only, so this adds no network
  * use: when the bytes it needs are not stored yet it waits for the player to load them. Other songs
- * are read from their file, content address or HTTP address. Output is stereo float PCM in blocks,
+ * are read from their file, content address or HTTP address. With [mayFetch] missing parts of a
+ * song from an extension are loaded instead of waited for. Output is stereo float PCM in blocks,
  * at the file's own sample rate. Worker thread only.
  */
 @OptIn(UnstableApi::class)
 internal class KaraokeDecoder(
     private val context: Context,
     private val input: KaraokeInput,
+    /** Whether parts that are not stored yet may be asked for, from where the player reads them. */
+    private val mayFetch: Boolean = false,
     private val cancelled: () -> Boolean,
 ) : Closeable {
 
@@ -89,11 +92,12 @@ internal class KaraokeDecoder(
         when {
             key != null -> {
                 val cache = com.music.spotui.cache.PlaybackCache.cache(context)
-                val factory = CacheDataSource.Factory()
+                val played = if (mayFetch) PlayedSources.of(key) else null
+                val factory = played ?: CacheDataSource.Factory()
                     .setCache(cache)
                     .setCacheWriteDataSinkFactory(null)
                 val length = ContentMetadata.getContentLength(cache.getContentMetadata(key))
-                bytes = CacheBytes(factory, uri ?: Uri.parse("karaoke://cache"), key, length, waitForData = true, cancelled)
+                bytes = CacheBytes(factory, uri ?: Uri.parse("karaoke://cache"), key, length, waitForData = played == null, cancelled)
                 extractor.setDataSource(bytes!!)
             }
             uri == null -> throw IOException("The song has no address")
@@ -120,6 +124,8 @@ internal class KaraokeDecoder(
             }
         }
         if (track < 0 || format == null) throw IOException("The song has no audio track")
+        // A protected file is not decoded a second time, wherever it lies.
+        if (extractor.psshInfo != null) throw IOException("The song is protected")
         extractor.selectTrack(track)
         sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
         channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)

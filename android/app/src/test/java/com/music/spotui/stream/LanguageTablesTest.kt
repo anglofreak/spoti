@@ -56,6 +56,13 @@ class LanguageTablesTest {
         assertEquals("Texts without an entry in assets/lang", emptyList<Pair<String, String>>(), missing)
     }
 
+    /** The app writes American English. Searches and voice requests understand both spellings, but are not shown. */
+    @Test
+    fun textsAreInAmericanEnglish() {
+        val british = Regex("colour|favourite|behaviour|centre|centring|licence|catalogue|levelling|cancelled|equalis|recognis|normalis|customis|personalis|organis|synchronis|analys(?:e|ing)|\\bgrey", RegexOption.IGNORE_CASE)
+        assertEquals(emptyList<String>(), texts.filter { british.containsMatchIn(it) })
+    }
+
     @Test
     fun theLyricsSourcesAreDescribedInEveryLanguage() {
         assertEquals(emptyList<String>(), LyricsMoreSources.DETAILS.filterNot { it in texts })
@@ -63,7 +70,7 @@ class LanguageTablesTest {
 
     @Test
     fun theReleaseNotesAreInEveryLanguage() {
-        val notes = (ReleaseNotes.new + ReleaseNotes.more).flatMap { listOf(it.title) + it.points }
+        val notes = (ReleaseNotes.new + ReleaseNotes.more + ReleaseNotes.thanks).flatMap { listOf(it.title) + it.points }
         assertEquals(emptyList<String>(), notes.filterNot { it in texts || it == Lang.name("Google Drive") })
     }
 

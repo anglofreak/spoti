@@ -84,7 +84,7 @@ object DjSettingsScreen {
 }
 
 @Composable
-private fun DjSettingsContent(activity: Activity, engine: DjEngine, close: () -> Unit) {
+internal fun DjSettingsContent(activity: Activity, engine: DjEngine, close: () -> Unit) {
     val settings = engine.settings
     val narrator = rememberNarrator(engine)
     var nickname by remember { mutableStateOf(settings.nickname()) }

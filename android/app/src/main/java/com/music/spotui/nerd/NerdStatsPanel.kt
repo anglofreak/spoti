@@ -53,6 +53,8 @@ import com.music.spotui.cast.SpeakerCast
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.stream.Lang
 import com.music.spotui.tvsync.TvCast
+import com.music.spotui.tvsync.isComputer
+import com.music.spotui.tvsync.label
 import com.music.spotui.ui.components.rememberCopyLabel
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
@@ -140,7 +142,7 @@ fun NerdStatsPanel(onClose: () -> Unit) {
 }
 
 private fun currentRows(context: Context): List<NerdStats.Row> {
-    val remote = TvCast.tvName.value?.let { "Spoti TV · $it" }
+    val remote = TvCast.output?.let { "${if (it.isComputer) TvCast.COMPUTER_TYPE else TvCast.OUTPUT_TYPE} · ${it.label}" }
         ?: SpeakerCast.activeName.value?.let { "Google Cast · $it" }
     val source = listOf(SongPlayer.currentSource, SongPlayer.currentQuality)
         .map { it.trim() }

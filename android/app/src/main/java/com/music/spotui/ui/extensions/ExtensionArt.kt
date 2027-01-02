@@ -24,18 +24,14 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.music.spotui.ui.components.alongText
-import kotlin.math.PI
-import kotlin.math.sin
 
 /**
  * Drawn artwork for the Extensions screens: icon glyphs for known extensions and
- * built-in sources, featured-card illustrations, chevrons and the drag handle.
+ * built-in sources, chevrons and the drag handle.
  * Everything is vector drawing, so it stays sharp at any size and needs no assets.
  */
 
@@ -184,146 +180,4 @@ internal fun DrawScope.drawIconBackground(brand: Color, corner: Float) {
         brush = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.Transparent), endY = size.height * 0.5f),
         cornerRadius = CornerRadius(corner),
     )
-}
-
-/**
- * Featured-card illustration for an extension. [variant] picks a second composition
- * for the preview tiles on the detail page. Drawn in white and brand tints over the
- * card's own gradient.
- */
-@Composable
-internal fun FeaturedArtwork(id: String, brand: Color, variant: Int = 0, modifier: Modifier = Modifier) {
-    val glyph = glyphFor(id)
-    Canvas(modifier = modifier) {
-        when (glyph) {
-            ExtensionGlyph.Lossless -> if (variant == 0) drawWaves(brand) else drawSpectrum(brand)
-            ExtensionGlyph.Video -> if (variant == 0) drawTileCollage(brand) else drawPlayStack(brand)
-            ExtensionGlyph.Offline -> if (variant == 0) drawOfflineStack(brand) else drawSpectrum(brand)
-            else -> drawWaves(brand)
-        }
-    }
-}
-
-/** Layered sine waves flowing across the card. */
-private fun DrawScope.drawWaves(brand: Color) {
-    val w = size.width
-    val h = size.height
-    for (layer in 0 until 5) {
-        val path = Path()
-        val amp = h * (0.10f + layer * 0.035f)
-        val base = h * (0.50f + (layer - 2) * 0.06f)
-        val freq = 1.4f + layer * 0.25f
-        val phase = layer * 0.9f
-        var x = 0f
-        path.moveTo(0f, base)
-        while (x <= w) {
-            val y = base + amp * sin((x / w) * freq * 2f * PI.toFloat() + phase)
-            path.lineTo(x, y)
-            x += 6f
-        }
-        drawPath(
-            path,
-            Color.White.copy(alpha = 0.10f + layer * 0.07f),
-            style = Stroke(width = (2f + layer * 1.2f).dp.toPx(), cap = StrokeCap.Round),
-        )
-    }
-}
-
-/** Spectrum analyser bars along the bottom. */
-private fun DrawScope.drawSpectrum(brand: Color) {
-    val w = size.width
-    val h = size.height
-    val count = 22
-    val bar = w / (count * 1.6f)
-    for (i in 0 until count) {
-        val f = 0.25f + 0.6f * ((sin(i * 0.7f) + 1f) / 2f) * (1f - i / (count * 1.6f))
-        val bh = h * f
-        drawRoundRect(
-            Color.White.copy(alpha = 0.25f + 0.5f * (1f - i / count.toFloat())),
-            Offset(i * bar * 1.6f + bar * 0.3f, h - bh - h * 0.06f),
-            Size(bar, bh),
-            CornerRadius(bar / 2f),
-        )
-    }
-}
-
-/** Tilted grid of rounded tiles, like a wall of album covers. */
-private fun DrawScope.drawTileCollage(brand: Color) {
-    val w = size.width
-    val h = size.height
-    val tile = w * 0.22f
-    val gap = tile * 0.14f
-    rotate(-12f, pivot = Offset(w * 0.6f, h * 0.5f)) {
-        for (row in -1..3) {
-            for (col in 0..4) {
-                val x = w * 0.18f + col * (tile + gap) + (row % 2) * tile * 0.5f
-                val y = row * (tile + gap)
-                val shade = ((row * 5 + col) % 4) / 4f
-                drawRoundRect(
-                    brush = Brush.linearGradient(
-                        listOf(Color.White.copy(alpha = 0.30f - shade * 0.15f), Color.White.copy(alpha = 0.08f)),
-                        start = Offset(x, y),
-                        end = Offset(x + tile, y + tile),
-                    ),
-                    topLeft = Offset(x, y),
-                    size = Size(tile, tile),
-                    cornerRadius = CornerRadius(tile * 0.18f),
-                )
-            }
-        }
-    }
-    // One highlighted tile with a play glyph.
-    val big = w * 0.28f
-    val o = Offset(w * 0.62f, h * 0.30f)
-    drawRoundRect(Color.White, o, Size(big, big), CornerRadius(big * 0.2f))
-    withTransform({ translate(o.x, o.y) }) {
-        val p = Path().apply {
-            moveTo(big * 0.40f, big * 0.32f); lineTo(big * 0.70f, big * 0.5f); lineTo(big * 0.40f, big * 0.68f); close()
-        }
-        drawPath(p, brand)
-    }
-}
-
-/** Stack of cards with play buttons, for the second preview tile. */
-private fun DrawScope.drawPlayStack(brand: Color) {
-    val w = size.width
-    val h = size.height
-    for (i in 0 until 4) {
-        val y = h * (0.12f + i * 0.2f)
-        drawRoundRect(Color.White.copy(alpha = 0.16f + i * 0.05f), Offset(w * 0.08f, y), Size(w * 0.84f, h * 0.15f), CornerRadius(h * 0.04f))
-        drawRoundRect(Color.White.copy(alpha = 0.5f), Offset(w * 0.12f, y + h * 0.025f), Size(h * 0.1f, h * 0.1f), CornerRadius(h * 0.02f))
-        drawRoundRect(Color.White.copy(alpha = 0.6f), Offset(w * 0.12f + h * 0.14f, y + h * 0.045f), Size(w * 0.4f, h * 0.025f), CornerRadius(h * 0.012f))
-        drawRoundRect(Color.White.copy(alpha = 0.3f), Offset(w * 0.12f + h * 0.14f, y + h * 0.085f), Size(w * 0.25f, h * 0.02f), CornerRadius(h * 0.01f))
-    }
-}
-
-/** Phone with a check-marked download list, for offline extensions. */
-private fun DrawScope.drawOfflineStack(brand: Color) {
-    val w = size.width
-    val h = size.height
-    val pw = w * 0.42f
-    val ph = h * 0.86f
-    val p = Offset(w * 0.52f, h * 0.10f)
-    drawRoundRect(Color.White.copy(alpha = 0.18f), p, Size(pw, ph), CornerRadius(pw * 0.14f))
-    for (i in 0 until 4) {
-        val y = p.y + ph * (0.12f + i * 0.19f)
-        drawRoundRect(Color.White.copy(alpha = 0.45f), Offset(p.x + pw * 0.1f, y), Size(pw * 0.2f, pw * 0.2f), CornerRadius(pw * 0.04f))
-        drawRoundRect(Color.White.copy(alpha = 0.55f), Offset(p.x + pw * 0.36f, y + pw * 0.04f), Size(pw * 0.4f, pw * 0.05f), CornerRadius(pw * 0.025f))
-        val cx = p.x + pw * 0.84f
-        val cy = y + pw * 0.1f
-        drawCircle(Color.White, radius = pw * 0.07f, center = Offset(cx, cy))
-        val tick = Path().apply {
-            moveTo(cx - pw * 0.035f, cy); lineTo(cx - pw * 0.008f, cy + pw * 0.03f); lineTo(cx + pw * 0.04f, cy - pw * 0.03f)
-        }
-        drawPath(tick, brand, style = Stroke(width = pw * 0.02f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-    }
-    // Big download arrow on the left.
-    withTransform({ translate(w * 0.06f, h * 0.22f) }) {
-        val s = w * 0.36f
-        drawCircle(Color.White.copy(alpha = 0.2f), radius = s / 2f, center = Offset(s / 2f, s / 2f))
-        val st = Stroke(width = s * 0.08f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        drawLine(Color.White, Offset(s / 2f, s * 0.25f), Offset(s / 2f, s * 0.66f), strokeWidth = st.width, cap = StrokeCap.Round)
-        val head = Path().apply { moveTo(s * 0.33f, s * 0.52f); lineTo(s / 2f, s * 0.68f); lineTo(s * 0.67f, s * 0.52f) }
-        drawPath(head, Color.White, style = st)
-    }
 }

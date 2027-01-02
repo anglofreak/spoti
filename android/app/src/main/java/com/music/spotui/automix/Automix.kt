@@ -69,6 +69,11 @@ object Automix {
     @JvmStatic
     fun needsPcm(): Boolean = metering
 
+    /** The longest blend by the clock while the Crossfade setting is [crossfadeMs], 0 when it is off, at the mix length chosen. */
+    @JvmStatic
+    fun longest(crossfadeMs: Int): Int =
+        ((if (crossfadeMs > 0) crossfadeMs else AutomixPlanner.DEFAULT_FADE_MS) * Transitions.wishes().length).toInt()
+
     /**
      * The widest time before the end of a song at which a blend may start, by the clock, for a
      * song that plays at [speed]. The next song is prepared before this point, so the planner can
@@ -139,7 +144,8 @@ object Automix {
         val outShape = AutomixStore.get(outKey)
         val inShape = AutomixStore.get(inKey)
         val key = "$outKey>$inKey@$durationMs/$longest"
-        val styleKey = "${Transitions.style().id}/${Transitions.tempoMatch()}"
+        val wishes = Transitions.wishes()
+        val styleKey = "${Transitions.style().id}/$wishes/${Transitions.djTricks()}"
         val plan: AutomixPlan?
         val timing: TransitionTiming?
         synchronized(this) {
@@ -148,7 +154,7 @@ object Automix {
                 lastOutgoing = outShape
                 lastIncoming = inShape
                 lastStyleKey = styleKey
-                lastPlan = AutomixPlanner.plan(outShape, inShape, durationMs, longest, Transitions.tempoMatch())
+                lastPlan = AutomixPlanner.plan(outShape, inShape, durationMs, longest, wishes)
                 // The style is chosen once per pair of songs, so every check sees the same blend.
                 lastTiming = lastPlan?.let {
                     Transitions.timing(it, outShape, inShape, durationMs, it.fadeMs, longest, it.incomingStartMs)

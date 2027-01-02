@@ -247,7 +247,7 @@ class DjVoiceTest {
     /** The first song of a set. */
     private fun planned(): DjEngine.Planned {
         val track = DjTrack("1234567890123456789012", "Song", "Artist", "", "", 180_000, false)
-        return DjEngine.Planned(DjPlanner.Pick(track, DjPlanner.MOOD, 1.0, ""), 1, true)
+        return DjEngine.Planned(DjPlanner.Pick(track, DjPlanner.MOOD, 1.0, "", emptyList()), 1, true)
     }
 
     private fun call(name: String, planned: DjEngine.Planned) {

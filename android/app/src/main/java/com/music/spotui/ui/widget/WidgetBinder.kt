@@ -304,8 +304,8 @@ internal class WidgetBinder(
         click(R.id.wgt_shuffle, command(WidgetCommands.args(WidgetCommands.SHUFFLE), "shuffle"))
         when (model.repeat) {
             "LIST" -> icon(R.id.wgt_repeat, R.drawable.wgt_ic_repeat, on, 255, "Repeat list")
-            "ONCE" -> icon(R.id.wgt_repeat, R.drawable.wgt_ic_repeat_one, on, 255, "Repeat once")
-            "ON" -> icon(R.id.wgt_repeat, R.drawable.wgt_ic_repeat_track, on, 255, "Repeat track")
+            "ONCE" -> icon(R.id.wgt_repeat, R.drawable.wgt_ic_repeat_once, on, 255, "Repeat once")
+            "ON" -> icon(R.id.wgt_repeat, R.drawable.wgt_ic_repeat_one, on, 255, "Repeat track")
             else -> icon(R.id.wgt_repeat, R.drawable.wgt_ic_repeat, color, 150, "Repeat off")
         }
         click(R.id.wgt_repeat, command(WidgetCommands.args(WidgetCommands.REPEAT), "repeat"))

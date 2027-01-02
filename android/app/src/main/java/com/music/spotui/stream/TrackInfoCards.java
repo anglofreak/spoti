@@ -16,8 +16,10 @@ import static com.music.spotui.stream.CardStyle.round;
 
 import android.content.Context;
 import android.graphics.Color;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -25,31 +27,48 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import androidx.core.view.ViewCompat;
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.RequestBuilder;
 import com.music.spotui.extensions.ExtensionOverlays;
 import com.music.spotui.library.FollowedArtists;
 import com.music.spotui.stream.PlaybackTrackInfo.Credit;
+import com.music.spotui.stream.PlaybackTrackInfo.CreditGroup;
 import com.music.spotui.stream.PlaybackTrackInfo.Holder;
 import com.music.spotui.stream.PlaybackTrackInfo.Info;
+import com.music.spotui.ui.artist.CreditsSheet;
+import com.music.spotui.ui.artist.FollowButton;
+import com.music.spotui.ui.artist.ShortTextView;
+import com.music.spotui.ui.artist.VerifiedDrawable;
 import com.music.spotui.ui.theme.AppFonts;
+import com.music.spotui.ui.theme.ColorKt;
+import java.text.NumberFormat;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
-/** Draws the cards "About the artist" and "Credits" below the lyrics of the song that plays. */
+/**
+ * Draws the cards "About the artist" and "Credits" below the lyrics of the song that plays. What
+ * stands on them, its sizes and its places follow the same cards of the official app; the round
+ * corners and the space around the cards are those of the page's other cards.
+ */
 final class TrackInfoCards {
-    private static final int SURFACE = 0xff202b2f;
+    private static final int SURFACE = 0xff2b363a;
     private static final int TEXT = 0xffc8ecfa;
-    private static final int SUBDUED = 0xff829aa5;
-    private static final int ACCENT = 0xff1ed760;
+    private static final int HIGHLIGHT = 0xffff5364;
+
     /** What stands in the place of the picture until it is loaded. */
-    private static final int PICTURE_SURFACE = 0xff2b363a;
+    private static final int PICTURE_SURFACE = 0xff344044;
 
     /** The height of the artist's picture, as a part of its width. */
-    private static final float PICTURE_RATIO = 0.62f;
+    private static final float PICTURE_RATIO = 0.67f;
 
-    private static final int COLLAPSED_CREDITS = 3;
-    private static final int COLLAPSED_BIO_LINES = 3;
+    /** How many people the card names. The sheet behind "Show all" has them all. */
+    private static final int SHOWN_CREDITS = 3;
+
+    /** The part of the credits that names the artists of the song. */
+    private static final String ARTISTS = "Artist";
 
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
@@ -65,22 +84,34 @@ final class TrackInfoCards {
         Context context = holder.getContext();
         holder.cards.removeAllViews();
         if (!info.artistId.isEmpty()) {
-            holder.cards.addView(about(holder, info), cardPlace(context));
+            holder.cards.addView(about(context, info), cardPlace(context));
         }
         List<Credit> credits = new ArrayList<>(info.credits);
         String extensionLine = ExtensionOverlays.creditLineFor(holder.trackId);
         if (extensionLine != null && !extensionLine.isEmpty()) {
             credits.add(new Credit("Blocks Demo", extensionLine, ""));
         }
+        Set<String> artists = artistsOf(info);
         if (!credits.isEmpty()) {
-            holder.cards.addView(credits(holder, credits, info.sources), cardPlace(context));
+            holder.cards.addView(
+                    credits(context, holder.trackId, credits, artists), cardPlace(context));
         }
-        List<String> artists = new ArrayList<>();
         artists.add(info.artistId);
-        for (Credit credit : info.credits) {
-            artists.add(credit.artistId);
-        }
         FollowedArtists.look(context, artists);
+    }
+
+    /** The ids of the song's own artists, who can be followed from the credits. */
+    private static Set<String> artistsOf(Info info) {
+        Set<String> artists = new HashSet<>();
+        for (CreditGroup group : info.groups) {
+            if (group.name.equals(ARTISTS)) {
+                for (Credit credit : group.people) {
+                    artists.add(credit.artistId);
+                }
+            }
+        }
+        artists.remove("");
+        return artists;
     }
 
     private static LinearLayout.LayoutParams cardPlace(Context context) {
@@ -113,49 +144,76 @@ final class TrackInfoCards {
         return new LinearLayout.LayoutParams(0, WRAP, 1);
     }
 
-    private static TextView text(
-            Context context, String value, float size, int color, boolean bold) {
+    /** One line of text in letters of [size], in a row that is [height] tall; both grow with the system's text size. */
+    private static TextView line(
+            Context context, String value, float size, float height, int color, int weight) {
         TextView view = new TextView(context);
         Lang.setText(view, value);
         view.setTextSize(size);
         view.setTextColor(color);
-        view.setTypeface(AppFonts.face(context, bold ? 800 : 400, bold));
+        view.setTypeface(AppFonts.face(context, weight, weight >= 700));
         view.setIncludeFontPadding(false);
+        view.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        view.setMinHeight(sp(context, height));
+        view.setMaxLines(1);
+        view.setEllipsize(TextUtils.TruncateAt.END);
         return view;
     }
 
-    private static TextView title(Context context, String value, float size) {
-        return text(context, value, size, ThemeStore.map(TEXT), true);
+    private static TextView heading(Context context, String value, int color) {
+        TextView heading = line(context, value, 16, 22.1f, color, 700);
+        ViewCompat.setAccessibilityHeading(heading, true);
+        return heading;
     }
 
-    private static TextView subdued(Context context, String value, float size) {
-        return text(context, value, size, ThemeStore.map(SUBDUED), false);
+    private static TextView small(Context context, String value) {
+        return line(context, value, 13, 17.9f, grey(), 400);
     }
 
-    private static View about(Holder holder, Info info) {
-        Context context = holder.getContext();
-        View.OnClickListener open =
-                view -> PlaybackArtists.openArtist(info.artistId, info.artistName);
+    /** The grey of small text. A Compose colour holds the ARGB value in its upper half. */
+    private static int grey() {
+        return (int) (ColorKt.getPageGrey() >>> 32);
+    }
+
+    private static int sp(Context context, float value) {
+        return Math.round(
+                TypedValue.applyDimension(
+                        TypedValue.COMPLEX_UNIT_SP,
+                        value,
+                        context.getResources().getDisplayMetrics()));
+    }
+
+    /** A tap on the card opens the artist's page, and one on the text the page with all of it. */
+    private static View about(Context context, Info info) {
         LinearLayout card = card(context);
+        card.setOnClickListener(
+                view -> PlaybackArtists.openArtist(info.artistId, info.artistName));
         if (info.image.isEmpty()) {
-            TextView heading = title(context, "About the artist", 16);
+            TextView heading = heading(context, "About the artist", ThemeStore.map(TEXT));
             heading.setPadding(dp(context, 16), dp(context, 16), dp(context, 16), 0);
             card.addView(heading);
         } else {
-            View picture = picture(context, info);
-            picture.setOnClickListener(open);
-            card.addView(picture, fullWidth());
+            card.addView(picture(context, info), fullWidth());
         }
         LinearLayout body = column(context);
-        body.setPadding(dp(context, 16), dp(context, 16), dp(context, 16), dp(context, 20));
+        int side = dp(context, 16);
+        body.setPadding(side, side, side, side);
         LinearLayout row = row(context);
-        LinearLayout words = nameAndListeners(context, info);
-        words.setOnClickListener(open);
-        row.addView(words, remainingWidth());
+        row.addView(nameAndNumbers(context, info), remainingWidth());
         row.addView(followButton(context, info.artistId, info.artistName), followPlace(context));
         body.addView(row);
         if (!info.biography.isEmpty()) {
-            addBiography(holder, body, info.biography);
+            LinearLayout.LayoutParams place = fullWidth();
+            place.topMargin = dp(context, 16);
+            ShortTextView text =
+                    new ShortTextView(
+                            context,
+                            info.biography,
+                            grey(),
+                            ThemeStore.map(TEXT));
+            text.setOnClickListener(
+                    view -> PlaybackArtists.openAbout(info.artistId, info.artistName));
+            body.addView(text, place);
         }
         card.addView(body);
         return card;
@@ -173,10 +231,10 @@ final class TrackInfoCards {
         shade.setBackground(
                 new GradientDrawable(
                         GradientDrawable.Orientation.TOP_BOTTOM,
-                        new int[] {0x99000000, 0x00000000}));
-        frame.addView(shade, new FrameLayout.LayoutParams(MATCH, dp(context, 72), Gravity.TOP));
-        TextView heading = text(context, "About the artist", 16, Color.WHITE, true);
-        heading.setShadowLayer(dp(context, 4), 0, 0, 0x80000000);
+                        new int[] {0x40000000, 0x00000000}));
+        frame.addView(shade, new FrameLayout.LayoutParams(MATCH, MATCH));
+        TextView heading = heading(context, "About the artist", Color.WHITE);
+        heading.setShadowLayer(dp(context, 3), 0, 0, 0x60000000);
         FrameLayout.LayoutParams place =
                 new FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP | Gravity.START);
         place.setMargins(dp(context, 16), dp(context, 16), dp(context, 16), 0);
@@ -219,115 +277,80 @@ final class TrackInfoCards {
         }
     }
 
-    private static LinearLayout nameAndListeners(Context context, Info info) {
+    private static LinearLayout nameAndNumbers(Context context, Info info) {
         LinearLayout words = column(context);
-        TextView name = title(context, Lang.name(info.artistName), 20);
+        if (info.worldRank > 0) {
+            String rank = NumberFormat.getIntegerInstance().format(info.worldRank);
+            words.addView(small(context, Lang.format("#{} in Top Artists", rank)));
+        }
+        TextView name =
+                line(context, Lang.name(info.artistName), 20, 24, ThemeStore.map(TEXT), 700);
         name.setMaxLines(2);
-        name.setEllipsize(TextUtils.TruncateAt.END);
-        words.addView(name);
+        if (info.verified) {
+            Drawable badge = new VerifiedDrawable(dp(context, 16));
+            name.setCompoundDrawablesRelative(null, null, badge, null);
+            name.setCompoundDrawablePadding(dp(context, 4.2f));
+            name.setContentDescription(info.artistName + ", " + Lang.t("Verified by Spotify"));
+        }
+        // As wide as the name, so that the badge follows its last letter.
+        words.addView(name, below(context, info.worldRank > 0 ? 4.2f : 0));
         String count = PlaybackTrackInfo.listeners(info.listeners);
         if (!count.isEmpty()) {
-            TextView listeners = subdued(context, count, 14);
-            listeners.setPadding(0, dp(context, 6), 0, 0);
-            words.addView(listeners);
+            words.addView(small(context, count), below(context, 4.2f));
         }
         return words;
     }
 
-    /** Adds the biography, of which a tap shows the first lines or all. */
-    private static void addBiography(Holder holder, LinearLayout body, String biography) {
-        Context context = holder.getContext();
-        TextView bio = subdued(context, Lang.name(biography), 14);
-        bio.setLineSpacing(dp(context, 3), 1f);
-        bio.setPadding(0, dp(context, 14), 0, 0);
-        TextView more = title(context, "see more", 14);
-        more.setPadding(0, dp(context, 6), 0, 0);
-        Runnable apply = () -> {
-            bio.setMaxLines(holder.bioExpanded ? Integer.MAX_VALUE : COLLAPSED_BIO_LINES);
-            bio.setEllipsize(holder.bioExpanded ? null : TextUtils.TruncateAt.END);
-            Lang.setText(more, holder.bioExpanded ? "see less" : "see more");
-        };
-        apply.run();
-        View.OnClickListener toggle = view -> {
-            holder.bioExpanded = !holder.bioExpanded;
-            apply.run();
-        };
-        bio.setOnClickListener(toggle);
-        more.setOnClickListener(toggle);
-        body.addView(bio);
-        body.addView(more);
-        // A biography that fits in the first lines needs no "see more".
-        bio.post(() -> {
-            if (holder.bioExpanded || bio.getLayout() == null) {
-                return;
-            }
-            int lines = bio.getLayout().getLineCount();
-            boolean clipped = lines > 0 && bio.getLayout().getEllipsisCount(lines - 1) > 0;
-            more.setVisibility(clipped ? View.VISIBLE : View.GONE);
-        });
+    private static LinearLayout.LayoutParams below(Context context, float space) {
+        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(WRAP, WRAP);
+        place.topMargin = dp(context, space);
+        return place;
     }
 
-    private static View credits(Holder holder, List<Credit> credits, List<String> sources) {
-        Context context = holder.getContext();
+    private static View credits(
+            Context context, String trackId, List<Credit> credits, Set<String> artists) {
         LinearLayout card = card(context);
-        card.setPadding(dp(context, 16), dp(context, 18), dp(context, 16), dp(context, 12));
+        card.setPadding(dp(context, 24), dp(context, 3), dp(context, 24), dp(context, 8));
         LinearLayout header = row(context);
-        header.addView(title(context, "Credits", 18), remainingWidth());
-        TextView all = text(context, "Show all", 14, ACCENT, true);
-        all.setPaddingRelative(dp(context, 8), dp(context, 8), 0, dp(context, 8));
-        all.setVisibility(credits.size() > COLLAPSED_CREDITS ? View.VISIBLE : View.GONE);
-        header.addView(all);
-        card.addView(header);
-        LinearLayout rows = column(context);
-        card.addView(rows);
-        Runnable fill = () -> {
-            fillCredits(rows, credits, sources, holder.creditsExpanded);
-            Lang.setText(all, holder.creditsExpanded ? "Show less" : "Show all");
-        };
-        fill.run();
-        all.setOnClickListener(view -> {
-            holder.creditsExpanded = !holder.creditsExpanded;
-            fill.run();
-        });
+        header.setMinimumHeight(dp(context, 48));
+        header.addView(heading(context, "Credits", ThemeStore.map(TEXT)), remainingWidth());
+        if (!trackId.isEmpty()) {
+            TextView all =
+                    line(context, "Show all", 13, 17.9f, ThemeStore.map(HIGHLIGHT), 700);
+            all.setMinHeight(dp(context, 48));
+            all.setPaddingRelative(dp(context, 16), 0, 0, 0);
+            all.setOnClickListener(view -> CreditsSheet.INSTANCE.open(trackId));
+            header.addView(all);
+        }
+        card.addView(header, below(context, 0));
+        header.getLayoutParams().width = MATCH;
+        for (Credit credit : credits.subList(0, Math.min(SHOWN_CREDITS, credits.size()))) {
+            card.addView(credit(context, credit, artists.contains(credit.artistId)), fullWidth());
+        }
         return card;
     }
 
-    private static void fillCredits(
-            LinearLayout rows, List<Credit> credits, List<String> sources, boolean expanded) {
-        Context context = rows.getContext();
-        rows.removeAllViews();
-        int shown = expanded ? credits.size() : Math.min(COLLAPSED_CREDITS, credits.size());
-        for (Credit credit : credits.subList(0, shown)) {
-            rows.addView(credit(context, credit));
-        }
-        if (expanded && !sources.isEmpty()) {
-            String names = Lang.format("Source: {}", String.join(", ", sources));
-            TextView source = subdued(context, Lang.name(names), 13);
-            source.setPadding(0, dp(context, 10), 0, dp(context, 6));
-            rows.addView(source);
-        }
-    }
-
-    private static View credit(Context context, Credit credit) {
+    /** Someone who worked on the song. Only its artists have the button Follow, as in the official app. */
+    private static View credit(Context context, Credit credit, boolean artist) {
         LinearLayout row = row(context);
-        row.setPadding(0, dp(context, 12), 0, dp(context, 12));
-        row.setMinimumHeight(dp(context, 64));
+        row.setPadding(0, dp(context, 8), 0, dp(context, 8));
         LinearLayout words = column(context);
-        TextView name = text(context, Lang.name(credit.name), 16, ThemeStore.map(TEXT), false);
-        name.setMaxLines(1);
-        name.setEllipsize(TextUtils.TruncateAt.END);
-        words.addView(name);
+        words.addView(line(context, Lang.name(credit.name), 16, 22.1f, ThemeStore.map(TEXT), 400));
         if (!credit.role.isEmpty()) {
-            TextView role = subdued(context, credit.role, 14);
-            role.setMaxLines(2);
-            role.setEllipsize(TextUtils.TruncateAt.END);
-            role.setPadding(0, dp(context, 5), 0, 0);
-            words.addView(role);
+            // Each role is translated by itself.
+            List<String> roles = new ArrayList<>();
+            for (String role : credit.role.split(Credit.ROLE_SEPARATOR)) {
+                roles.add(Lang.t(role));
+            }
+            words.addView(
+                    small(context, Lang.name(String.join(" • ", roles))), below(context, 6));
         }
         row.addView(words, remainingWidth());
         if (!credit.artistId.isEmpty()) {
             words.setOnClickListener(
                     view -> PlaybackArtists.openArtist(credit.artistId, credit.name));
+        }
+        if (artist) {
             row.addView(
                     followButton(context, credit.artistId, credit.name), followPlace(context));
         }
@@ -335,37 +358,14 @@ final class TrackInfoCards {
     }
 
     private static LinearLayout.LayoutParams followPlace(Context context) {
-        LinearLayout.LayoutParams params =
-                new LinearLayout.LayoutParams(WRAP, dp(context, 36));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(WRAP, WRAP);
         params.setMarginStart(dp(context, 12));
         return params;
     }
 
-    /**
-     * The Follow button of an artist. It always shows the shared state of {@link FollowedArtists}.
-     */
-    private static TextView followButton(Context context, String artistId, String artistName) {
-        TextView button = title(context, "Follow", 14);
-        button.setGravity(Gravity.CENTER);
-        button.setMaxLines(1);
-        button.setPadding(dp(context, 16), 0, dp(context, 16), 0);
-        GradientDrawable outline = round(Color.TRANSPARENT, dp(context, 18));
-        outline.setStroke(Math.max(1, dp(context, 1)), ThemeStore.map(SUBDUED));
-        button.setBackground(outline);
-        button.setMinWidth(dp(context, 88));
-        FollowedArtists.watch(
-                button,
-                artistId,
-                following -> {
-                    Lang.setText(button, following ? "Following" : "Follow");
-                    button.setContentDescription(
-                            Lang.format(following ? "Unfollow {}" : "Follow {}", artistName));
-                });
-        button.setOnClickListener(
-                view -> {
-                    boolean follow = !FollowedArtists.follows(artistId);
-                    FollowedArtists.set(context, artistId, artistName, follow);
-                });
+    private static View followButton(Context context, String artistId, String artistName) {
+        FollowButton button = new FollowButton(context);
+        button.show(artistId, artistName);
         return button;
     }
 }

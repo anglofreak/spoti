@@ -96,7 +96,7 @@ internal fun extensionCapabilities(listing: ExtensionListing): List<ExtensionCap
         out += ExtensionCapability(
             safe,
             "Changes how Spoti looks",
-            "Colours, tabs, text size and the Home layout. Turning it off restores your look.",
+            "Colors, tabs, text size and the Home layout. Turning it off restores your look.",
             StoreGlyph.Look,
         )
     }

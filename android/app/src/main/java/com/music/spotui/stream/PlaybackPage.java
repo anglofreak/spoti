@@ -16,12 +16,20 @@ import android.content.SharedPreferences;
 import android.widget.LinearLayout;
 import com.music.spotui.audio.PlayAlongside;
 import com.music.spotui.cache.ThermalGuard;
+import com.music.spotui.device.PlayOnOpen;
 import com.music.spotui.di.PlaybackTransitionGuard;
+import com.music.spotui.library.AiArtists;
 import com.music.spotui.net.DataMode;
 import com.music.spotui.play.ListEnd;
+import com.music.spotui.ui.components.SongTapAsk;
+import java.util.List;
+import kotlin.Pair;
 
 /** The page "Playback" of Settings: quality and data use, what happens between songs, switches. */
 final class PlaybackPage {
+    /** A step of the volume while other apps play, in percent. */
+    private static final int LEVEL_STEP = 5;
+
     private final SettingsHome settings;
     private final Context context;
     private final SoundSettings.Host host;
@@ -80,6 +88,14 @@ final class PlaybackPage {
                 "Preload upcoming songs",
                 "Prepare the next song in the background",
                 true);
+        // Off by default. When on, what played last goes on when the app is opened (see PlayOnOpen).
+        SettingsKit.switchRow(
+                content,
+                null,
+                "Play when the app opens",
+                "",
+                PlayOnOpen.enabled(context),
+                (button, checked) -> PlayOnOpen.set(context, checked));
         // On by default: when a list ends with Repeat list off, recommended songs are added and
         // play on (see ListEnd). When off, playback stops with the first song selected.
         SettingsKit.switchRow(
@@ -89,6 +105,7 @@ final class PlaybackPage {
                 "When your music ends",
                 ListEnd.autoplay(context),
                 (button, checked) -> ListEnd.setAutoplay(context, checked));
+        appendAiMusic();
         String skip = PlaybackTransitionGuard.PREFERENCE_SKIP_UNAVAILABLE;
         SettingsKit.switchRow(
                 content,
@@ -100,15 +117,14 @@ final class PlaybackPage {
                     prefs.edit().putBoolean(skip, checked).apply();
                     PlaybackTransitionGuard.refresh(context);
                 });
-        // Off by default. When on, Spotishit plays without asking other apps to pause and does not
-        // pause or lower its volume for them; the change applies to the playing song at once.
+        appendAlongside();
         SettingsKit.switchRow(
                 content,
                 null,
-                "Play alongside other audio",
-                "Don't pause for other apps",
-                PlayAlongside.enabled(context),
-                (button, checked) -> PlayAlongside.set(context, checked));
+                "Ask when tapping a song",
+                "Play now, play next or add to queue",
+                SongTapAsk.enabled(context),
+                (button, checked) -> SongTapAsk.setEnabled(context, checked));
         // On by default. While Android reports that the phone is hot, caching ahead pauses and
         // moving backgrounds stay still; the playing song is not affected.
         SettingsKit.switchRow(
@@ -121,5 +137,72 @@ final class PlaybackPage {
                     prefs.edit().putBoolean(ThermalGuard.KEY, checked).apply();
                     ThermalGuard.invalidate();
                 });
+    }
+
+    /**
+     * Off by default. When on, Spotishit plays without asking other apps to pause and does not pause
+     * for them; the change applies to the playing song at once. The slider below the switch holds how
+     * loud it is while another app is heard.
+     */
+    private void appendAlongside() {
+        boolean on = PlayAlongside.enabled(context);
+        SettingsKit.switchRow(
+                content,
+                null,
+                "Play alongside other audio",
+                "Don't pause for other apps",
+                on,
+                (button, checked) -> {
+                    PlayAlongside.set(context, checked);
+                    button.post(this::redraw);
+                });
+        if (!on) return;
+        SettingsRows.slider(
+                context, content, -1, "Volume while other apps play",
+                PlayAlongside.NORMAL / LEVEL_STEP, PlayAlongside.level(context) / LEVEL_STEP,
+                step -> step == 0 ? "Muted" : step * LEVEL_STEP == PlayAlongside.NORMAL ? "Normal" : step * LEVEL_STEP + "%",
+                (step, user) -> {
+                    if (user) PlayAlongside.setLevel(context, step * LEVEL_STEP);
+                },
+                null);
+    }
+
+    /**
+     * Off by default. When on, songs of artists that a community list names are left out of what the
+     * app chooses (see AiArtists). The artists allowed all the same stand below the switch.
+     */
+    private void appendAiMusic() {
+        boolean on = AiArtists.isOn(context);
+        List<Pair<String, String>> allowed = AiArtists.allowedArtists(context);
+        SettingsKit.switchRow(
+                content,
+                null,
+                SettingsIndex.AI_MUSIC,
+                "",
+                on,
+                (button, checked) -> {
+                    AiArtists.set(context, checked);
+                    if (!allowed.isEmpty()) button.post(this::redraw);
+                });
+        if (!on) return;
+        for (Pair<String, String> artist : allowed) {
+            LinearLayout row = SettingsKit.frame(context, null);
+            SettingsKit.labels(row, Lang.name(artist.getSecond()), "")[1].setText(Lang.view("Allowed"));
+            int size = SettingsRows.dp(context, 44);
+            row.addView(
+                    TuneUi.iconButton(
+                            context, SoundIcons.CLOSE, Lang.format("Remove {}", artist.getSecond()), true,
+                            () -> {
+                                AiArtists.allow(context, artist.getFirst(), null);
+                                redraw();
+                            }),
+                    size, size);
+            SettingsKit.slot(content).add(row, false);
+        }
+    }
+
+    private void redraw() {
+        settings.stayInPlace();
+        open();
     }
 }

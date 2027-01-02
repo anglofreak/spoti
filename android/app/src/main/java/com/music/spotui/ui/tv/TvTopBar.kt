@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import com.music.spotui.data.entity.AccountModel
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.stream.Lang
+import com.music.spotui.ui.components.readWhole
 import com.music.spotui.ui.theme.AppSans
 
 /** Active top-level tab highlighted in [TvTopBar]. */
@@ -202,12 +203,9 @@ private fun TvNowPlayingMiniCard(
             )
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
+                val line = if (title == "Playing from" || status.isBlank()) title else "$title · $subtitle"
                 Text(
-                    text = when {
-                        title == "Playing from" -> title
-                        status.isBlank() -> Lang.name(title)
-                        else -> Lang.name("$title · $subtitle")
-                    },
+                    text = if (title == "Playing from") title else Lang.name(line),
                     color = primary,
                     fontFamily = AppSans,
                     fontSize = 12.sp,
@@ -215,6 +213,7 @@ private fun TvNowPlayingMiniCard(
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.readWhole(line, isPlaying || focused),
                 )
                 Text(
                     text = status.ifBlank { Lang.name(subtitle) },
@@ -225,6 +224,7 @@ private fun TvNowPlayingMiniCard(
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.readWhole(subtitle, status.isBlank() && (isPlaying || focused)),
                 )
             }
             if (status.isNotBlank()) {

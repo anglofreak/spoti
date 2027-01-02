@@ -41,7 +41,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -49,6 +48,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -64,13 +64,35 @@ import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.random.Random
 
-/** Small icons the feed needs beyond the core icon set, from Material Design path data. */
+/** Small icons the feed needs beyond the core icon set, from Material Design path data or drawn for the feed. */
 object ReelIcons {
     private fun icon(name: String, path: String): ImageVector =
         ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
             .addPath(com.music.spotui.ui.components.svgPathNodes(path), fill = SolidColor(Color.White))
             .build()
 
+    /** An icon of lines [LINE] wide, along [lines], and of shapes filled like those of [icon]; a [directed] one is mirrored where text runs from right to left. */
+    private fun outline(name: String, lines: String, join: StrokeJoin = StrokeJoin.Round, shapes: String = "", directed: Boolean = false): ImageVector =
+        ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f, autoMirror = directed).apply {
+            val white = SolidColor(Color.White)
+            addPath(
+                com.music.spotui.ui.components.svgPathNodes(lines),
+                stroke = white,
+                strokeLineWidth = LINE,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = join,
+                strokeLineMiter = 4f,
+            )
+            if (shapes.isNotEmpty()) addPath(com.music.spotui.ui.components.svgPathNodes(shapes), fill = white)
+        }.build()
+
+    private const val LINE = 2.1f
+
+    /** The cone of the loudspeaker in [Sound] and [Muted]. */
+    private const val CONE = "M14.48 2.06V21.94L3.65 15.7A4.27 4.27 0 0 1 3.65 8.3Z"
+
+    val Back: ImageVector by lazy { outline("back", "M12.5 3.4L3.9 12L12.5 20.6M4.6 12H20.6", StrokeJoin.Miter, directed = true) }
+    val Comments: ImageVector by lazy { outline("comments", "M2.6 3.4H21.4V17.4H17V21.2L12.4 17.4H2.6ZM6.8 8.2H17.2M6.8 12.6H17.2", StrokeJoin.Miter) }
     val Explore: ImageVector by lazy {
         icon(
             "explore",
@@ -89,24 +111,17 @@ object ReelIcons {
     val More: ImageVector by lazy {
         icon(
             "more",
-            "M12 7.2a1.6 1.6 0 1 0 0-3.2a1.6 1.6 0 1 0 0 3.2zm0 6.4a1.6 1.6 0 1 0 0-3.2a1.6 1.6 0 1 0 0 3.2zm0 6.4a1.6 1.6 0 1 0 0-3.2a1.6 1.6 0 1 0 0 3.2z",
+            "M12 6.05a1.6 1.6 0 1 0 0-3.2a1.6 1.6 0 1 0 0 3.2zm0 7.55a1.6 1.6 0 1 0 0-3.2a1.6 1.6 0 1 0 0 3.2zm0 7.55a1.6 1.6 0 1 0 0-3.2a1.6 1.6 0 1 0 0 3.2z",
         )
     }
     val Sound: ImageVector by lazy {
-        icon(
+        outline(
             "sound",
-            "M16 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02 0-1.77-1.02-3.29-2.5-4.03zM5 9v6h4l5 5V4L9 9H5zm7-.17v6.34L9.83 13H7v-2h2.83L12 8.83z",
+            CONE,
+            shapes = "M17.45 3.8A8.56 8.56 0 0 1 17.45 20.2V17.93A6.42 6.42 0 0 0 17.45 6.07ZM17.45 7.8A5.06 5.06 0 0 1 17.45 16.2Z",
         )
     }
-    val Muted: ImageVector by lazy {
-        icon(
-            "muted",
-            "M4.34 2.93L2.93 4.34 7.29 8.7 7 9H3v6h4l5 5v-6.59l4.18 4.18c-.65.49-1.38.88-2.18 1.11v2.06c1.34-.3 2.57-.92 3.61-1.75" +
-                "l2.05 2.05 1.41-1.41L4.34 2.93zM10 15.17L7.83 13H5v-2h2.83l.88-.88L10 11.41v3.76zM19 12c0 .82-.15 1.61-.41 2.34l1.53 1.53" +
-                "c.56-1.17.88-2.48.88-3.87 0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zm-7-8l-1.88 1.88L12 7.76zm4.5 8" +
-                "c0-1.77-1.02-3.29-2.5-4.03v1.79l2.48 2.48c.01-.08.02-.16.02-.24z",
-        )
-    }
+    val Muted: ImageVector by lazy { outline("muted", CONE + "M18.3 9.5L22.9 14.5M22.9 9.5L18.3 14.5") }
     val Hand: ImageVector by lazy {
         icon(
             "hand",

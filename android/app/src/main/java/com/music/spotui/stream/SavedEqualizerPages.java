@@ -14,20 +14,33 @@ package com.music.spotui.stream;
 import static com.music.spotui.stream.SettingsRows.group;
 import static com.music.spotui.stream.SettingsRows.hint;
 import static com.music.spotui.stream.SettingsRows.navRow;
+import static com.music.spotui.stream.SettingsRows.radioRow;
+import static com.music.spotui.stream.SettingsRows.slider;
 import static com.music.spotui.stream.SettingsRows.switchRow;
 import static com.music.spotui.stream.SettingsRows.toast;
 
 import android.content.Context;
 import android.widget.LinearLayout;
+import com.music.spotui.BuildConfig;
+import com.music.spotui.device.AutoplayReceiver;
+import com.music.spotui.device.BluetoothQuestion;
+import com.music.spotui.device.DeviceChoices;
+import com.music.spotui.device.OnConnect;
+import com.music.spotui.play.ChosenList;
+import com.music.spotui.play.ListPicker;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import kotlin.Unit;
 
 /**
- * The pages "Equalizer devices" and "Song equalizers": what has an equalizer of its own, each
- * forgotten by a tap.
+ * The pages "Equalizer devices", with a page for each device, and "Song equalizers", where a tap
+ * forgets the equalizer of a song.
  */
 final class SavedEqualizerPages {
     private static final String DEVICES = "Equalizer devices";
-    private static final String SONG_EQS = "Song equalizers";
+    static final String SONG_EQS = "Song equalizers";
 
     private SavedEqualizerPages() {}
 
@@ -61,29 +74,128 @@ final class SavedEqualizerPages {
         });
     }
 
+    /** The device in use, and every other one that has an equalizer or a choice of its own. */
     private static void addSavedDevices(
             Context context, SoundSettings.Host host, LinearLayout content) {
         group(context, content, "Saved devices");
-        String connected = SoundFx.route().key;
-        List<String[]> saved = SavedEqualizers.savedDevices(context);
-        if (saved.isEmpty()) {
+        SoundRoute now = SoundFx.route();
+        Map<String, DeviceChoices.Device> devices = new LinkedHashMap<>();
+        devices.put(now.key, new DeviceChoices.Device(now.key, now.name, now.kind));
+        Map<String, String> presets = new HashMap<>();
+        for (String[] device : SavedEqualizers.savedDevices(context)) {
+            presets.put(device[0], device[3]);
+            devices.putIfAbsent(
+                    device[0],
+                    new DeviceChoices.Device(device[0], device[1], Integer.parseInt(device[2])));
+        }
+        for (DeviceChoices.Device device : DeviceChoices.devices(context)) {
+            devices.putIfAbsent(device.key, device);
+        }
+        for (DeviceChoices.Device device : devices.values()) {
+            navRow(
+                    context, content, SoundIcons.forRoute(device.kind),
+                    name(device) + (device.key.equals(now.key) ? " (now)" : ""),
+                    presets.getOrDefault(device.key, ""),
+                    () -> device(context, host, device));
+        }
+        if (presets.isEmpty()) {
             hint(
                     context, content,
                     "No device has its own equalizer yet. Change the equalizer while a device is connected and it is saved here automatically.");
         }
-        for (String[] device : saved) {
-            navRow(
-                    context, content, SoundIcons.forRoute(Integer.parseInt(device[2])),
-                    device[1] + (device[0].equals(connected) ? " (now)" : ""),
-                    "Equalizer: " + device[3] + " · Tap to forget",
+    }
+
+    /** The phone's own outputs have names of the app, everything else a name of its maker. */
+    private static String name(DeviceChoices.Device device) {
+        boolean own = device.kind == SoundRoute.BLUETOOTH || device.kind == SoundRoute.USB || device.kind == SoundRoute.OTHER;
+        return own ? Lang.name(device.name) : device.name;
+    }
+
+    /** What is saved for one device: the music that starts with it, its volume limit and its equalizer. */
+    private static void device(
+            Context context, SoundSettings.Host host, DeviceChoices.Device device) {
+        host.open(name(device), DEVICES, () -> {
+            LinearLayout content = host.content();
+            // Only Bluetooth wakes an app that is closed. A car with Android Auto has settings of its own.
+            if (device.kind == SoundRoute.BLUETOOTH && !BuildConfig.IS_TV) addOnConnect(context, host, content, device);
+            if (DeviceLevel.isFixed(device.kind)) {
+                group(context, content, "Volume limit");
+                hint(context, content, "Bit-perfect has no limit");
+            } else {
+                // The slider names itself, so its group has no heading.
+                SettingsKit.group(content);
+                addLimit(context, content, device);
+            }
+            boolean saved = DeviceChoices.onConnect(context, device.key) != null
+                    || DeviceChoices.limit(context, device.key) != DeviceChoices.NO_LIMIT;
+            for (String[] other : SavedEqualizers.savedDevices(context)) saved |= other[0].equals(device.key);
+            if (!saved) return;
+            SettingsKit.action(
+                    SettingsKit.group(content), null, "Forget", SettingsKit.DANGER,
                     () -> AppAlert.confirm(
-                            context, "Forget " + device[1] + "?",
+                            context, "Forget " + device.name + "?",
                             "This device goes back to your default equalizer.", "Forget",
                             () -> {
-                                SavedEqualizers.forgetDevice(context, device[0]);
+                                SavedEqualizers.forgetDevice(context, device.key);
+                                DeviceChoices.forget(context, device.key);
+                                SoundFx.changed();
                                 devices(context, host);
                             }));
+        });
+    }
+
+    private static void addOnConnect(
+            Context context, SoundSettings.Host host, LinearLayout content,
+            DeviceChoices.Device device) {
+        group(context, content, "When it connects");
+        OnConnect chosen = DeviceChoices.onConnect(context, device.key);
+        ChosenList list = chosen == null ? null : chosen.getList();
+        radioRow(
+                context, content, -1, "Nothing", "", chosen == null, true,
+                () -> choose(context, host, device, null));
+        radioRow(
+                context, content, -1, "Continue playing", "", chosen != null && list == null, true,
+                () -> BluetoothQuestion.ask(
+                        context, () -> choose(context, host, device, new OnConnect(null))));
+        radioRow(
+                context, content, -1, list == null ? "Choose music" : ListPicker.title(list),
+                list == null ? "" : ListPicker.kind(list), list != null, true,
+                () -> BluetoothQuestion.ask(context, () -> ListPicker.open(context, picked -> {
+                    choose(context, host, device, new OnConnect(picked));
+                    return Unit.INSTANCE;
+                })));
+        if (chosen != null && !AutoplayReceiver.isAllowed(context)) {
+            SettingsKit.action(
+                    SettingsKit.group(content), null, "Allow access", SettingsKit.DANGER,
+                    () -> BluetoothQuestion.ask(context, () -> device(context, host, device)));
         }
+    }
+
+    private static void choose(
+            Context context, SoundSettings.Host host, DeviceChoices.Device device,
+            OnConnect choice) {
+        DeviceChoices.setOnConnect(context, device, choice);
+        device(context, host, device);
+    }
+
+    /** The limit at a step of the slider. */
+    private static int percent(int step) {
+        return DeviceChoices.LOWEST + step * DeviceChoices.LIMIT_STEP;
+    }
+
+    private static void addLimit(
+            Context context, LinearLayout content, DeviceChoices.Device device) {
+        slider(
+                context, content, -1, "Volume limit",
+                (DeviceChoices.NO_LIMIT - DeviceChoices.LOWEST) / DeviceChoices.LIMIT_STEP,
+                (DeviceChoices.limit(context, device.key) - DeviceChoices.LOWEST) / DeviceChoices.LIMIT_STEP,
+                step -> percent(step) == DeviceChoices.NO_LIMIT ? "No limit" : percent(step) + "%",
+                (step, user) -> {
+                    if (!user) return;
+                    if (device.key.equals(SoundFx.route().key)) DeviceLevel.preview(percent(step));
+                    DeviceChoices.setLimit(context, device, percent(step));
+                },
+                null);
     }
 
     /** Lists the songs that have an equalizer of their own; tapping one forgets it. */

@@ -66,16 +66,16 @@ class AlbumViewModel @Inject constructor(
         if (songs.isNotEmpty()) list?.let(currentSongState::nameStartedList)
     }
 
-    fun updateQueue(songs: List<SongsModel>) = currentSongState.replaceQueueByUser(songs).also { named(songs) }
+    fun updateQueue(songs: List<SongsModel>) = currentSongState.replaceQueueByUser(songs, list = list).also { named(songs) }
 
     /** Keeps the queue when it plays from [songs] already; see [CurrentSongState.continueList]. */
-    fun continueList(songs: List<SongsModel>) = currentSongState.continueList(songs).also { named(songs) }
+    fun continueList(songs: List<SongsModel>) = currentSongState.continueList(songs, list = list).also { named(songs) }
 
-    fun startShuffled(songs: List<SongsModel>) = currentSongState.startShuffled(songs).also { named(songs) }
+    fun startShuffled(songs: List<SongsModel>) = currentSongState.startShuffled(songs, list = list).also { named(songs) }
 
     /** Pause/resume global playback (the header play button stays visible while playing). */
     fun setPlaying(playing: Boolean) {
-        if (playing) SongPlayer.play() else SongPlayer.pause()
+        if (playing) SongPlayer.playByListener() else SongPlayer.pauseByListener()
     }
 
     fun updateSongState(coverUri: String, title: String, singer: String, playingState: Boolean, songId: Int, songIndex: Int = 0, album: String = "") {

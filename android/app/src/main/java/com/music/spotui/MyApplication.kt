@@ -87,6 +87,12 @@ class MyApplication : Application() {
     override fun onCreate() {
         // The lock screen wallpaper process only draws; it needs none of the app's start-up work.
         val wallpaperProcess = AppProcess.name.endsWith(":lockglow")
+        // The alarm can ring before the phone was unlocked, when the app's files cannot be read yet.
+        if (AppProcess.name.endsWith(":alarm")) {
+            super.onCreate()
+            instance = this
+            return
+        }
         if (AppProcess.isIsolated || PlaybackProfile.secondaryProcess() || wallpaperProcess ||
             accountSignInProcess()
         ) {
@@ -135,8 +141,8 @@ class MyApplication : Application() {
             )
         }
         SpotishitPlugins.initialize(this)
-        // Bit-perfect USB output follows DACs being plugged in and out while it is on.
-        if (com.music.spotui.audio.BitPerfect.isEnabled(this)) com.music.spotui.audio.BitPerfect.init(this)
+        // Bit-perfect output follows DACs being plugged in and out while it is on.
+        com.music.spotui.audio.dac.DacOutput.init(this)
         // Replay: the listening record (monthly files in filesDir/listening), the artist picture and
         // genre cache, and the sampler that feeds both from the player every few seconds.
         com.music.spotui.replay.stats.ListeningStats.init(this)
@@ -152,10 +158,14 @@ class MyApplication : Application() {
         runCatching { com.music.spotui.releases.NewReleases.start(this) }
         // Like changes: stored first and sent by one worker, at once or when the phone is online again.
         runCatching { com.music.spotui.data.api.LikeQueue.start(this) }
+        // Hidden songs, blocked artists and the taste profile: the same here and in the account.
+        runCatching { com.music.spotui.hide.ChoiceSync.start(this) }
         // Playlists kept downloaded: a periodic job that downloads their new songs.
         runCatching { com.music.spotui.downloads.KeptDownloadSync.schedule(this) }
         // The work of the next night, for listeners with a bedtime.
         runCatching { com.music.spotui.bedtime.BedtimeJobs.schedule(this) }
+        // The music alarm, for listeners who set one: planned again when Android has forgotten it.
+        runCatching { com.music.spotui.alarm.AlarmSettings.follow(this) }
         // Podcast episodes whose download was not finished: they go on once the app is in use.
         AppUse.whenUsed { com.music.spotui.podcast.EpisodeDownloads.resume(this) }
         // Automatic settings backup to a file the listener chose: a daily job.
@@ -167,12 +177,20 @@ class MyApplication : Application() {
         // the start-up pass of the predictive cache.
         AppUse.whenUsed { startPredictiveCache() }
         AppUse.whenUsed { com.music.spotui.connect.ConnectManager.init(this) }
+        AppUse.whenUsed { appScope.launch { com.music.spotui.playlistedit.PrivatePlaylist.tidy(this@MyApplication) } }
         if (com.music.spotui.tvsync.TvMode.isTv(this)) {
             com.music.spotui.tvsync.PhoneDownloadCatalog.hydrate(this)
             com.music.spotui.tvsync.TvPairingServer.ensureStarted(this)
         } else {
             appScope.launch {
                 com.music.spotui.tvsync.PhoneCompanionServer.startIfPaired(this@MyApplication)
+            }
+            AppUse.whenUsed {
+                appScope.launch {
+                    if (com.music.spotui.desk.DeskStore.staysReachable(this@MyApplication)) {
+                        com.music.spotui.tvsync.TvCompanionService.syncServiceState(this@MyApplication)
+                    }
+                }
             }
         }
         Spotify.hooks = HostSpotifyHooks

@@ -47,6 +47,7 @@ data class LocalSong(
             durationMs = durationMs.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
             addedAt = if (dateAddedSec > 0L) dateAddedSec * 1000L else null,
             spotifyPlayable = true,
+            albumPlace = track,
         )
     }
 

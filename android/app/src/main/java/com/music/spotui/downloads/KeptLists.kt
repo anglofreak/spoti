@@ -96,6 +96,10 @@ open class KeptLists(private val file: String, private val onChange: (Context) -
     fun declined(context: Context, kind: String, id: String): Boolean =
         prefs(context).getStringSet(KEY_DECLINED, emptySet())?.contains("$kind:$id") == true
 
+    /** The ids of the lists of [kind] for which the listener switched it off. */
+    fun declinedIds(context: Context, kind: String): List<String> =
+        prefs(context).getStringSet(KEY_DECLINED, emptySet()).orEmpty().filter { it.startsWith("$kind:") }.map { it.removePrefix("$kind:") }
+
     private fun setDeclined(context: Context, key: String, on: Boolean) {
         val now = prefs(context).getStringSet(KEY_DECLINED, emptySet()).orEmpty()
         if (on == key in now) return

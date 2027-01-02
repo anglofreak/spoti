@@ -19,6 +19,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import com.music.spotui.data.api.HomeCache
 import com.music.spotui.data.entity.SongsModel
+import com.music.spotui.desk.DeskDrive
 import com.music.spotui.lossless.LosslessVerdict
 import com.music.spotui.plugin.api.PluginContract.ErrorCode
 import com.music.spotui.plugin.api.v1.PluginError
@@ -59,6 +60,12 @@ class DownloadBatchTest {
         var held: ArrayList<(Boolean) -> Unit>? = null
         override fun saveFrom(context: Context, song: SongsModel, providerId: String?, done: (Boolean) -> Unit) {
             from += song.id to providerId
+            held?.add(done) ?: done(brings)
+        }
+        /** The recordings that were picked for songs. */
+        val matches = ArrayList<Pair<Int, String>>()
+        override fun saveMatch(context: Context, song: SongsModel, match: SongsModel, done: (Boolean) -> Unit) {
+            matches += song.id to match.url
             held?.add(done) ?: done(brings)
         }
         /** The songs that a lossless copy was asked for, and the source that has such files. */
@@ -113,6 +120,22 @@ class DownloadBatchTest {
         assertTrue(batch.finished)
         assertEquals(List(3) { "No room" }, batch.items.map { it.error })
         assertEquals(listOf(1, 2, 3), place.asked)
+    }
+
+    @Test
+    fun oneSongIsStoppedWhileTheOthersGoOn() {
+        val place = Place(emptySet(), again = false).apply { answers = ArrayList() }
+        val batch = started(place)
+        batch.stop(batch.items[1])
+        assertEquals(DownloadBatch.Status.CANCELLED, batch.items[1].status)
+        batch.stop(batch.items[0])
+        place.answers!!.first()(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(DownloadBatch.Status.CANCELLED, batch.items[0].status)
+        assertEquals("the stopped song is left out", listOf(1, 3), place.asked)
+        assertTrue(batch.active)
+        val told = DeskDrive.rows(listOf(batch)).values.map { it.getString("state") }
+        assertEquals("no song has an id here, so the last one stands for all", listOf("loads"), told)
     }
 
     @Test
@@ -391,6 +414,23 @@ class DownloadBatchTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(DownloadBatch.Status.DONE, item.status)
         assertEquals(3, batch.savedCount)
+    }
+
+    /** A song that failed gets the recording that the listener picked, also after another request for it was on its way. */
+    @Test
+    fun aPickedRecordingIsSavedAsTheSong() {
+        val place = Place(emptySet(), again = true).apply { held = ArrayList() }
+        val batch = DownloadBatch(context, place, songs(3)).apply { applySaved(place.there) }
+        val item = batch.items.first()
+        val match = songs(1).first().copy(id = 99, url = "https://music.youtube.com/watch?v=abc")
+        batch.from(item, "qobuz")
+        batch.from(item, null, match)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(1 to match.url), place.matches)
+        assertEquals(DownloadBatch.Status.RUNNING, item.status)
+        place.held!!.last()(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(DownloadBatch.Status.DONE, item.status)
     }
 
     /** The song started once more from the source that was picked last. */

@@ -72,4 +72,20 @@ class CrossfadeFilterAudioProcessorTest {
         val next = run(fx, ShortArray(10) { 1_000 })
         assertEquals(1_000, next[9].toInt())
     }
+
+    @Test
+    fun theSpinBackPlaysWhatItRememberedBackwards() {
+        val fx = processor()
+        fx.remembers = true
+        val input = ShortArray(8_000) { (it * 4).toShort() }
+        // Before it turns around the song is heard as it is.
+        assertTrue(run(fx, input).contentEquals(input))
+        fx.rate = -2f
+        val out = run(fx, ShortArray(2_000) { 32_000 })
+        // Twice as fast and backwards: after 1,000 frames it stands 2,000 frames before the turn.
+        assertEquals(input[6_000].toDouble(), out[999].toDouble(), 30.0)
+        assertEquals(input[4_000].toDouble(), out[1_999].toDouble(), 30.0)
+        fx.clearEffects()
+        assertEquals(1_000, run(fx, ShortArray(10) { 1_000 })[9].toInt())
+    }
 }

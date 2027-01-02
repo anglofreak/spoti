@@ -43,21 +43,21 @@ class PlaybackTransitionGuardTest {
         assertTrue(state.repeatList)
         assertFalse(state.repeat.value)
         assertFalse(state.consumeTrackReplay())
-        state.cycleTrackRepeat()
-        assertEquals(TrackRepeat.ONCE, state.trackRepeat.value)
-        assertFalse(state.repeatList)
-        assertTrue(state.consumeTrackReplay())
-        assertEquals(TrackRepeat.OFF, state.trackRepeat.value)
-        assertFalse(state.consumeTrackReplay())
-        state.cycleTrackRepeat()
-        state.cycleTrackRepeat()
+        // Repeat list -> Repeat track: the song repeats after every completion.
         state.cycleTrackRepeat()
         assertEquals(TrackRepeat.ON, state.trackRepeat.value)
-        assertTrue(state.consumeTrackReplay())
-        assertTrue(state.consumeTrackReplay())
+        assertFalse(state.repeatList)
+        repeat(5) { assertTrue(state.consumeTrackReplay()) }
+        assertEquals(TrackRepeat.ON, state.trackRepeat.value)
+        // Repeat track -> Repeat once: one more time, then off.
         state.cycleTrackRepeat()
+        assertEquals(TrackRepeat.ONCE, state.trackRepeat.value)
+        assertTrue(state.consumeTrackReplay())
         assertEquals(TrackRepeat.OFF, state.trackRepeat.value)
         assertFalse(state.consumeTrackReplay())
+        state.setTrackRepeat(TrackRepeat.ONCE)
+        state.cycleTrackRepeat()
+        assertEquals(TrackRepeat.OFF, state.trackRepeat.value)
     }
 
     @Test

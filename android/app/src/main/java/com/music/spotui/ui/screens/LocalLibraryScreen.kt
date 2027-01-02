@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
@@ -39,6 +41,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
@@ -49,6 +52,8 @@ import com.music.spotui.di.SongPlayer
 import com.music.spotui.stream.Lang
 import com.music.spotui.ui.components.themedBackground
 import com.music.spotui.ui.navigation.Routes
+import com.music.spotui.ui.smart.SmartFlow
+import com.music.spotui.ui.smart.rememberSmartPlaylists
 import com.music.spotui.ui.theme.AppBackground
 import com.music.spotui.ui.theme.ZiroTextPrimary
 import com.music.spotui.ui.window.insidePage
@@ -70,6 +75,7 @@ internal enum class LocalLibraryTab(val label: String) {
 /** The library while only the music on this phone is used. */
 @Composable
 internal fun LocalLibraryScreen(navController: NavController) {
+    val context = LocalContext.current
     var searchActive by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var tabName by rememberSaveable { mutableStateOf(LocalLibraryTab.ALL.name) }
@@ -122,6 +128,9 @@ internal fun LocalLibraryScreen(navController: NavController) {
                             LibraryIconButton(label = Lang.t("Search"), onClick = { searchActive = true }) {
                                 Icon(painterResource(R.drawable.ic_search_big), contentDescription = null, modifier = Modifier.size(29.dp), tint = colour)
                             }
+                            LibraryIconButton(label = "Create a playlist", onClick = { SmartFlow.chooseWithoutAccount(context) }) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(30.dp), tint = colour)
+                            }
                             LibraryIconButton(label = Lang.t("Settings"), onClick = { navController.navigate(Routes.Settings.route) }) {
                                 Icon(painterResource(R.drawable.ic_settings), contentDescription = null, modifier = Modifier.size(26.dp), tint = colour)
                             }
@@ -143,7 +152,7 @@ internal fun LocalLibraryScreen(navController: NavController) {
             }
             }
             Box(Modifier.weight(1f), contentAlignment = Alignment.TopStart) {
-                LocalLibrarySection(navController, query = query, tab = activeTab, onSelectTab = { tabName = it.name })
+                LocalLibrarySection(navController, query = query, tab = activeTab, onSelectTab = { tabName = it.name }, smart = rememberSmartPlaylists())
             }
         }
     }

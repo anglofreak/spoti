@@ -37,6 +37,7 @@ import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import com.music.spotui.recognize.Recognition;
 import com.music.spotui.stream.Lang;
 import com.music.spotui.ui.components.Haptics;
 import com.music.spotui.ui.window.PageFrame;
@@ -53,6 +54,10 @@ final class SearchHeader {
     private final SearchStyle style;
     private final EditText field;
     private final ImageView clear;
+
+    /** Opens the page that listens to the music in the room, or null on a device that cannot. */
+    private final ImageView listen;
+
     private final HorizontalScrollView filterScroll;
     private final LinearLayout filterRow;
     private final ProgressLine progress;
@@ -69,6 +74,7 @@ final class SearchHeader {
         view.setClickable(true);
         field = createField();
         clear = createClearButton();
+        listen = Recognition.available(activity) ? createListenButton() : null;
         filterRow = createFilterRow();
         filterScroll = createFilterScroll();
         progress = new ProgressLine(activity, style.brand);
@@ -94,6 +100,13 @@ final class SearchHeader {
                 clear,
                 new FrameLayout.LayoutParams(
                         style.dp(42), MATCH, Gravity.END | Gravity.CENTER_VERTICAL));
+        if (listen != null) {
+            // The place of the Clear button, which has nothing to clear while the field is empty.
+            box.addView(
+                    listen,
+                    new FrameLayout.LayoutParams(
+                            style.dp(42), MATCH, Gravity.END | Gravity.CENTER_VERTICAL));
+        }
         row.addView(box, new LinearLayout.LayoutParams(0, style.dp(38), 1f));
         return row;
     }
@@ -130,6 +143,9 @@ final class SearchHeader {
                     @Override
                     public void afterTextChanged(Editable text) {
                         clear.setVisibility(text.length() > 0 ? View.VISIBLE : View.GONE);
+                        if (listen != null) {
+                            listen.setVisibility(text.length() > 0 ? View.GONE : View.VISIBLE);
+                        }
                         page.typed(text.toString().trim());
                     }
                 });
@@ -165,6 +181,17 @@ final class SearchHeader {
                     showKeyboard();
                 });
         return clear;
+    }
+
+    private ImageView createListenButton() {
+        ImageView listen = style.button(SearchIcons.MICROPHONE, style.subtext, 20, 0);
+        Lang.describe(listen, "Identify a song");
+        listen.setOnClickListener(
+                v -> {
+                    Recognition.ask();
+                    page.actions().goTo(Recognition.ROUTE);
+                });
+        return listen;
     }
 
     private LinearLayout createFilterRow() {

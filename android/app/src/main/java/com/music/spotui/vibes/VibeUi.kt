@@ -96,6 +96,7 @@ import com.music.spotui.ui.components.awaitFrameStep
 import com.music.spotui.ui.components.drawBehindSignal
 import com.music.spotui.ui.components.haptic
 import com.music.spotui.ui.components.redrawnAlone
+import com.music.spotui.ui.motion.QuickMotion
 import com.music.spotui.ui.theme.ZiroAccent
 import com.music.spotui.ui.theme.ZiroBackground
 import com.music.spotui.ui.theme.ZiroRed
@@ -116,21 +117,22 @@ import kotlin.math.sin
 
 /**
  * Draws the chosen particles and decoration over the app. It takes no touches, pauses while the
- * app is hidden, draws at the effect's own frame rate (lower on low-end phones and in Battery
- * Saver) and is left out entirely when the system asks for reduced motion. Falling effects are
- * only drawn while the listener has switched them on. [onPlayer] tells
- * whether Now Playing is the current screen, for the "Show on" choice.
+ * app is hidden and draws at the effect's own frame rate (lower on low-end phones and in Battery
+ * Saver). With reduced motion ([Vibes.reducedMotion]) the decoration hangs still, which asks for no
+ * frames, and falling effects are left out. Falling effects are only drawn while the listener has
+ * switched them on. [onPlayer] tells whether Now Playing is the current screen, for the "Show on"
+ * choice.
  */
 @Composable
 fun VibeLayer(onPlayer: Boolean, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
     val s = Vibes.effective
     val show = when (s.where) {
         Where.EVERYWHERE -> true
         Where.PLAYER -> onPlayer
         Where.TABS -> !onPlayer
     }
-    val particles = if (show && s.falling) s.particles else Particles.OFF
+    val still = rememberStillReason() != null
+    val particles = if (show && s.falling && !still) s.particles else Particles.OFF
     val decor = if (show) s.decor else Decor.NONE
     val density = LocalDensity.current
     val decorTop = with(density) { max(0f, WindowInsets.statusBars.getTop(this) - DECOR_OVER_STATUS_BAR.toPx()) }
@@ -139,17 +141,13 @@ fun VibeLayer(onPlayer: Boolean, modifier: Modifier = Modifier) {
         Spacer(modifier.fillMaxWidth().height(topPart + decor.editedReach).customizePart(Part.DECOR))
     }
     if (particles == Particles.OFF && decor == Decor.NONE) return
-    // Observe the battery mode so switching between Off and Battery saver hides or restores the
-    // layer immediately without waiting for activity recreation.
-    remember(context) { com.music.spotui.power.PowerMode.mode(context) }
-    val powerMode by com.music.spotui.power.PowerMode.state.collectAsState()
-    if (remember(powerMode) { Vibes.reducedMotion(context) }) return
     val playing = SongPlayer.currentState()?.playingState?.value ?: false
     VibeScene(
         particles = particles,
         amount = s.amount.scale,
         decor = decor,
         playing = playing,
+        animate = !still,
         restWhenPaused = true,
         // The wire hangs just under the status bar icons, so the decorations stay clear of titles.
         decorTop = decorTop,
@@ -164,8 +162,28 @@ fun VibeLayer(onPlayer: Boolean, modifier: Modifier = Modifier) {
     )
 }
 
+/**
+ * [Vibes.stillReason] while this is on screen. It observes the battery mode and the system's
+ * animation setting, so that a change of either shows at once and not only after the next start.
+ */
+@Composable
+internal fun rememberStillReason(): String? {
+    val context = LocalContext.current
+    remember(context) { com.music.spotui.power.PowerMode.mode(context) }
+    val powerMode by com.music.spotui.power.PowerMode.state.collectAsState()
+    val animations = QuickMotion.scale.scaleFactor
+    return remember(powerMode, animations) { Vibes.stillReason(context) }
+}
+
 /** How far the wire of a decoration hangs over the lower edge of the status bar. */
 private val DECOR_OVER_STATUS_BAR = 9.dp
+
+/** The space the tabs at the side of a low window leave above the first one while a decoration hangs over them. */
+@Composable
+internal fun tabsUnderDecor(): Dp {
+    val s = Vibes.effective
+    return if (s.decor == Decor.NONE || s.where == Where.PLAYER) 0.dp else 14.dp
+}
 
 /**
  * The space Now Playing leaves above its top row while a decoration hangs there, so that a chain
@@ -174,9 +192,7 @@ private val DECOR_OVER_STATUS_BAR = 9.dp
  */
 @Composable
 internal fun roomUnderDecor(): Dp {
-    val context = LocalContext.current
-    val s = Vibes.effective
-    if (s.decor == Decor.NONE || s.where == Where.TABS || remember(context) { Vibes.reducedMotion(context) }) return 0.dp
+    if (!Vibes.hangsInPlayer()) return 0.dp
     val statusBar = with(LocalDensity.current) { WindowInsets.statusBars.getTop(this).toDp() }
     return 16.dp + (DECOR_OVER_STATUS_BAR - statusBar).coerceAtLeast(0.dp)
 }
@@ -582,25 +598,45 @@ fun DrawScope.drawPlayPause(p: Float, color: Color, path: Path) {
 // Button faces
 // ---------------------------------------------------------------------------------------------
 
-/** Colours a button face needs from the theme and the playing song. */
+/**
+ * Colours a button face needs from the theme and the playing song. [symbol] is the colour of the
+ * plain round button and of symbols on a clear face.
+ */
 @Stable
-class FaceColors(val cover: Color, val accent: Color, val highlight: Color, val text: Color, val background: Color)
+class FaceColors(
+    val cover: Color,
+    val accent: Color,
+    val highlight: Color,
+    val text: Color,
+    val background: Color,
+    val symbol: Color = Color.White,
+)
 
 @Composable
 fun rememberFaceColors(cover: Color): FaceColors =
     FaceColors(cover, ZiroAccent, ZiroRed, ZiroTextPrimary, ZiroBackground)
 
-/** The face colours of Now Playing's controls. Its page is dark in every theme, so the text colour is white there. */
+/**
+ * The face colours of Now Playing's controls. Its page is dark in every theme, so the text colour is
+ * white there. The colour the listener chose for the buttons takes the place of the theme's.
+ */
 @Composable
-private fun playerFaceColors(cover: Color): FaceColors =
-    FaceColors(cover, accentOnDark(ZiroAccent), accentOnDark(ZiroRed), Color.White, if (ZiroBackground.luminance() > 0.3f) Color(0xFF101010) else ZiroBackground)
+internal fun playerFaceColors(cover: Color): FaceColors {
+    val choice = PageStyles.current.buttonColour
+    val background = if (ZiroBackground.luminance() > 0.3f) Color(0xFF101010) else ZiroBackground
+    if (choice == PartColour.OWN) return FaceColors(cover, accentOnDark(ZiroAccent), accentOnDark(ZiroRed), Color.White, background)
+    val colour = partColour(choice) { cover }
+    // The second colour of the gradient, as a theme made from this colour would have it.
+    val beside = remember(colour) { accentOnDark(Color(ColourMatch.around(colour.toArgb())[ColourMatch.HIGHLIGHT])) }
+    return FaceColors(cover, colour, beside, colour, background, symbol = colour)
+}
 
 private fun lum(c: Color): Float = VibeField.luminance(c.toArgb())
 
 /** The symbol colour that reads best on the face of [style]. */
 fun glyphColor(style: ButtonStyle, c: FaceColors): Color = when (style) {
-    ButtonStyle.CLASSIC -> Color.Black
-    ButtonStyle.GLASS, ButtonStyle.MINIMAL -> Color.White
+    ButtonStyle.CLASSIC -> PartColour.on(c.symbol)
+    ButtonStyle.GLASS, ButtonStyle.MINIMAL -> c.symbol
     ButtonStyle.NEON -> c.accent
     ButtonStyle.RING -> c.text
     ButtonStyle.CANDY -> Color(0xFFD62839)
@@ -627,7 +663,7 @@ fun DrawScope.drawFace(style: ButtonStyle, c: FaceColors, time: Float, glow: Flo
     val r = size.minDimension / 2f
     val center = Offset(size.width / 2f, size.height / 2f)
     when (style) {
-        ButtonStyle.CLASSIC -> drawCircle(Color.White, r, center)
+        ButtonStyle.CLASSIC -> drawCircle(c.symbol, r, center)
         ButtonStyle.MINIMAL -> Unit
         ButtonStyle.GLASS -> drawGlass(center, r, c.cover, small)
         ButtonStyle.NEON -> {

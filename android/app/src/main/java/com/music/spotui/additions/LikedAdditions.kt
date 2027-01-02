@@ -36,6 +36,9 @@ internal object LikedAdditions {
         return Additions.of(LIST)
     }
 
+    /** Whether any song outside of the Spotify catalog is liked. Blocking at the first call. */
+    fun exist(context: Context): Boolean = held(context).isNotEmpty()
+
     /** Whether the song with the local id [songId] is liked and not in the Spotify catalog. */
     fun holds(context: Context, songId: String): Boolean = held(context).any { it.song.id.toString() == songId }
 

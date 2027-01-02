@@ -17,6 +17,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
@@ -35,16 +38,23 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.music.spotui.automix.AutomixStore
 import com.music.spotui.data.entity.SongsModel
+import com.music.spotui.queue.QueueTools
+import com.music.spotui.replay.stats.ListeningStats
 import com.music.spotui.stream.Lang
+import com.music.spotui.stream.SoundFx
 import com.music.spotui.ui.theme.AppPalette
 import com.music.spotui.ui.theme.ZiroSurface
 import com.music.spotui.ui.theme.ZiroTextPrimary
 import com.music.spotui.ui.theme.ZiroTextSecondary
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * The field a playlist's tracks are ordered by. [CUSTOM] keeps the order Spotify returns.
@@ -62,6 +72,16 @@ enum class PlaylistSortField(
     ARTIST("Artist", "Artist names"),
     ALBUM("Album", "Album names"),
     DURATION("Duration", "Track length"),
+    BPM("BPM", "The tempo, as far as Automix knows it"),
+    MOST_PLAYED("Most played", "The songs played most first", defaultDescending = true),
+    LEAST_PLAYED("Least played", "The songs played least first"),
+    ;
+
+    /** Whether the order can be turned around. */
+    val turns: Boolean get() = this != CUSTOM && this != MOST_PLAYED && this != LEAST_PLAYED
+
+    /** Whether the order needs numbers that are not in the songs themselves; see [rememberSorted]. */
+    val counts: Boolean get() = this == BPM || this == MOST_PLAYED || this == LEAST_PLAYED
 }
 
 /**
@@ -75,6 +95,7 @@ data class PlaylistSort(val field: PlaylistSortField, val descending: Boolean = 
     /** The short label shown on the sort control. */
     fun label(): String = when (field) {
         PlaylistSortField.CUSTOM -> Lang.t("Sort")
+        PlaylistSortField.MOST_PLAYED, PlaylistSortField.LEAST_PLAYED -> Lang.t(field.label)
         else -> Lang.t(field.label) + if (descending) " ↓" else " ↑"
     }
 
@@ -118,20 +139,55 @@ object PlaylistSortStore {
  * mean nothing for one album's own songs; its custom order is the album's track order.
  */
 fun playlistSortFields(album: Boolean): List<PlaylistSortField> =
-    if (album) PlaylistSortField.entries.filter { it != PlaylistSortField.ADDED && it != PlaylistSortField.ALBUM }
-    else PlaylistSortField.entries
+    PlaylistSortField.entries.filter { !it.counts && (!album || it != PlaylistSortField.ADDED && it != PlaylistSortField.ALBUM) }
 
 /**
  * The choices of the Sort by sheet. A playlist offers the official app's five; Duration is listed
  * only while it is the playlist's current order, so the choice stays visible and can be changed.
- * An album offers its own list ([playlistSortFields]).
+ * An album offers its own list ([playlistSortFields]). The orders by play count follow, and that by
+ * tempo while [tempos] says that Automix knows that of one of the songs.
  */
-internal fun sortSheetFields(album: Boolean, current: PlaylistSort): List<PlaylistSortField> =
-    if (album) {
-        playlistSortFields(true)
-    } else {
-        playlistSortFields(false).filter { it != PlaylistSortField.DURATION || current.field == it }
+internal fun sortSheetFields(album: Boolean, current: PlaylistSort, tempos: Boolean = false): List<PlaylistSortField> =
+    PlaylistSortField.entries.filter {
+        when (it) {
+            PlaylistSortField.ADDED, PlaylistSortField.ALBUM -> !album
+            PlaylistSortField.DURATION -> album || current.field == it
+            PlaylistSortField.BPM -> tempos || current.field == it
+            else -> true
+        }
     }
+
+/**
+ * [songs] in the order [sort]. An order by tempo or play count reads its numbers once, when it is chosen or the
+ * page opens with it. Until they are there the list keeps the order it had; a page that has just opened gets null.
+ */
+@Composable
+internal fun rememberSorted(songs: List<SongsModel>, sort: PlaylistSort, newestFirst: Boolean = false): List<SongsModel>? {
+    val context = LocalContext.current
+    val numbers = if (!sort.field.counts) null else {
+        key(sort.field) {
+            produceState<((SongsModel) -> Float?)?>(null) {
+                value = withContext(Dispatchers.IO) { numbersFor(context, sort.field) }
+            }.value
+        }
+    }
+    val before = remember { arrayOfNulls<Pair<PlaylistSort, ((SongsModel) -> Float?)?>>(1) }
+    val order = if (sort.field.counts && numbers == null) before[0] ?: return null else sort to numbers
+    before[0] = order
+    return remember(songs, order) { sortPlaylistSongs(songs, order.first, newestFirst, order.second ?: { null }) }
+}
+
+/** What an order that [PlaylistSortField.counts] needs of each song, or null for one without a number. Blocking. */
+internal fun numbersFor(context: Context, field: PlaylistSortField): (SongsModel) -> Float? {
+    if (field == PlaylistSortField.BPM) {
+        val tempos = AutomixStore.tempos(context)
+        return { song -> SoundFx.automixKey(song)?.let(tempos::get) }
+    }
+    val plays = ListeningStats.playCounts()
+    return { song ->
+        maxOf(QueueTools.trackIdOf(song)?.let(plays::get) ?: 0, plays[ListeningStats.playKey(song.title, song.singer)] ?: 0).toFloat()
+    }
+}
 
 /**
  * Orders the tracks of a playlist. Text fields compare case-insensitively.
@@ -142,8 +198,16 @@ internal fun sortSheetFields(album: Boolean, current: PlaylistSort): List<Playli
  *
  * [newestFirst] is set for a list whose own order is already newest first (Liked Songs): its
  * date order is then the list's order, which also holds for tracks stored without a date.
+ *
+ * [number] gives the tempo or the play count for the orders that go by one. Songs without a number follow the
+ * others in both directions.
  */
-fun sortPlaylistSongs(songs: List<SongsModel>, sort: PlaylistSort, newestFirst: Boolean = false): List<SongsModel> {
+fun sortPlaylistSongs(
+    songs: List<SongsModel>,
+    sort: PlaylistSort,
+    newestFirst: Boolean = false,
+    number: (SongsModel) -> Float? = { null },
+): List<SongsModel> {
     val ordered: List<SongsModel> = when (sort.field) {
         PlaylistSortField.CUSTOM -> return songs
         PlaylistSortField.ADDED -> return when {
@@ -155,8 +219,19 @@ fun sortPlaylistSongs(songs: List<SongsModel>, sort: PlaylistSort, newestFirst: 
         PlaylistSortField.ARTIST -> songs.sortedBy { it.singer.lowercase(Locale.ROOT) }
         PlaylistSortField.ALBUM -> songs.sortedBy { it.album.lowercase(Locale.ROOT) }
         PlaylistSortField.DURATION -> songs.sortedBy { it.durationMs }
+        PlaylistSortField.BPM -> return sortByNumber(songs, sort.descending, number)
+        PlaylistSortField.MOST_PLAYED -> return sortByNumber(songs, true, number)
+        PlaylistSortField.LEAST_PLAYED -> return sortByNumber(songs, false, number)
     }
     return if (sort.descending) ordered.reversed() else ordered
+}
+
+/** Orders the songs with a [number] by it and appends the others in their own order. */
+private fun sortByNumber(songs: List<SongsModel>, descending: Boolean, number: (SongsModel) -> Float?): List<SongsModel> {
+    val numbers = songs.map(number)
+    val (known, unknown) = songs.indices.partition { numbers[it] != null }
+    val ordered = if (descending) known.sortedByDescending { numbers[it] } else known.sortedBy { numbers[it] }
+    return (ordered + unknown).map(songs::get)
 }
 
 /** Orders dated tracks by [SongsModel.addedAt] and appends the undated ones in their own order. */
@@ -171,14 +246,26 @@ private fun sortByAddedAt(songs: List<SongsModel>, descending: Boolean): List<So
  * Bottom sheet that lists the playlist sort fields, in the layout of the official app's "Sort by"
  * sheet ([SortBySheet]). Choosing a field starts it in its default direction (newest first for
  * Recently added). The chosen field's direction is a button beside the check, and choosing the
- * field again does the same: both turn the order around. The custom order has no direction.
+ * field again does the same: both turn the order around, unless the field has one direction only.
+ * The order by tempo is offered when Automix knows that of one of the [songs].
  */
 @Composable
-fun PlaylistSortSheet(current: PlaylistSort, onSelect: (PlaylistSort) -> Unit, onDismiss: () -> Unit, album: Boolean = false) {
+fun PlaylistSortSheet(
+    current: PlaylistSort,
+    songs: List<SongsModel>,
+    onSelect: (PlaylistSort) -> Unit,
+    onDismiss: () -> Unit,
+    album: Boolean = false,
+) {
+    val context = LocalContext.current
+    // The sheet opens once this is known, so no row joins the others later.
+    val tempos = produceState<Boolean?>(null) {
+        value = withContext(Dispatchers.IO) { AutomixStore.knowsTempo(context, songs.asSequence().mapNotNull(SoundFx::automixKey)) }
+    }.value ?: return
     SortBySheet(
-        rows = sortSheetFields(album, current).map { field ->
+        rows = sortSheetFields(album, current, tempos).map { field ->
             val selected = current.field == field
-            val next = if (selected && field != PlaylistSortField.CUSTOM) {
+            val next = if (selected && field.turns) {
                 PlaylistSort(field, descending = !current.descending)
             } else {
                 PlaylistSort(field, descending = field.defaultDescending)
@@ -186,8 +273,8 @@ fun PlaylistSortSheet(current: PlaylistSort, onSelect: (PlaylistSort) -> Unit, o
             SortSheetRow(
                 label = field.label,
                 selected = selected,
-                direction = if (selected && field != PlaylistSortField.CUSTOM) current.directionText() else null,
-                descending = if (selected && field != PlaylistSortField.CUSTOM) current.descending else null,
+                direction = if (selected && field.turns) current.directionText() else null,
+                descending = if (selected && field.turns) current.descending else null,
             ) { onSelect(next) }
         },
         onDismiss = onDismiss,
@@ -236,6 +323,45 @@ private fun SortDirectionButton(text: String, descending: Boolean, onClick: () -
     }
 }
 
+/** One [row] of a [SortBySheet]. */
+@Composable
+internal fun SortSheetChoice(row: SortSheetRow) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .clickable(onClick = row.onClick)
+            .padding(start = 12.dp, end = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            com.music.spotui.stream.Lang.t(row.label),
+            modifier = Modifier.weight(1f),
+            color = if (row.selected) AppPalette else ZiroTextPrimary,
+            fontSize = 16.sp,
+            maxLines = 1,
+        )
+        if (row.direction != null && row.descending != null) {
+            SortDirectionButton(com.music.spotui.stream.Lang.t(row.direction), row.descending, row.onClick)
+        } else if (row.direction != null) {
+            Text(
+                com.music.spotui.stream.Lang.t(row.direction),
+                modifier = Modifier.padding(end = 12.dp),
+                color = if (row.selected) AppPalette else ZiroTextSecondary,
+                fontSize = 13.sp,
+            )
+        }
+        if (row.selected) {
+            androidx.compose.material3.Icon(
+                PlaylistGlyphs.Check,
+                contentDescription = com.music.spotui.stream.Lang.t("Selected"),
+                tint = AppPalette,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+    }
+}
+
 /**
  * A sheet in the layout of the official app's "Sort by" sheet: a short heading ([title]), then
  * one plain row per choice; the chosen row is drawn in the accent colour with its direction and
@@ -261,42 +387,7 @@ internal fun SortBySheet(rows: List<SortSheetRow>, onDismiss: () -> Unit, title:
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
             )
-            rows.forEach { row ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .clickable(onClick = row.onClick)
-                        .padding(start = 12.dp, end = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        com.music.spotui.stream.Lang.t(row.label),
-                        modifier = Modifier.weight(1f),
-                        color = if (row.selected) AppPalette else ZiroTextPrimary,
-                        fontSize = 16.sp,
-                        maxLines = 1,
-                    )
-                    if (row.direction != null && row.descending != null) {
-                        SortDirectionButton(com.music.spotui.stream.Lang.t(row.direction), row.descending, row.onClick)
-                    } else if (row.direction != null) {
-                        Text(
-                            com.music.spotui.stream.Lang.t(row.direction),
-                            modifier = Modifier.padding(end = 12.dp),
-                            color = if (row.selected) AppPalette else ZiroTextSecondary,
-                            fontSize = 13.sp,
-                        )
-                    }
-                    if (row.selected) {
-                        androidx.compose.material3.Icon(
-                            PlaylistGlyphs.Check,
-                            contentDescription = com.music.spotui.stream.Lang.t("Selected"),
-                            tint = AppPalette,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                }
-            }
+            rows.forEach { SortSheetChoice(it) }
         }
     }
 }

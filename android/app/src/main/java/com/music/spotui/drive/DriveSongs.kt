@@ -141,7 +141,7 @@ internal object DriveSongs {
     fun holdsPart(context: Context, song: SongsModel, heardMs: Long): Boolean {
         if (!waits(context).contains(song.spotifyTrackId)) return false
         return PlaybackCache.cache(context).keys.any { key ->
-            song.spotifyTrackId in key && PlaybackCache.nameOf(key)?.provider?.let(::takes) == true &&
+            song.spotifyTrackId in key && PlaybackCache.nameOf(key, song.explicit)?.provider?.let(::takes) == true &&
                 !PlaybackCache.isFullyCached(context, key) &&
                 PlaybackCache.cachedPrefixBytes(context, key) * song.durationMs >= PlaybackCache.contentLength(context, key) * heardMs
         }
@@ -150,7 +150,7 @@ internal object DriveSongs {
     /** Whether the phone plays [song] without any source, because it is downloaded or lies in the cache as a whole. */
     fun onPhone(context: Context, song: SongsModel): Boolean =
         savedPlaybackPath(context, song, song.url) != null || PlaybackCache.cache(context).keys.any { key ->
-            song.spotifyTrackId in key && PlaybackCache.nameOf(key) != null && PlaybackCache.isFullyCached(context, key)
+            song.spotifyTrackId in key && PlaybackCache.nameOf(key, song.explicit) != null && PlaybackCache.isFullyCached(context, key)
         }
 
     /** Sends the played songs that took long to start and that Drive does not hold yet, the most useful first. Blocking. */
@@ -206,6 +206,8 @@ internal object DriveSongs {
         return PlaybackCache.cache(context).keys
             .mapNotNull(PlaybackCache::nameOf)
             .filter { takes(it.provider) && it.trackId in slow && it.trackId in played && it.trackId.length == 22 }
+            // One that may be the clean version of an explicit song is not worth a place in Drive.
+            .filter { PlaybackCache.nameOf(it.key, played.getValue(it.trackId).explicit) != null }
             .filter { !held(context, it) }
             .filter { PlaybackCache.isFullyCached(context, it.key) && !DriveLeftOut.contains(context, it.trackId) }
             .distinctBy { it.trackId to it.tier }
@@ -229,7 +231,10 @@ internal object DriveSongs {
 
     /** Whether the list on this phone has a copy that plays in place of [name]. */
     private fun held(context: Context, name: PlaybackCache.CopyName): Boolean =
-        DriveCopies.of(context, name.trackId).any { it.chosen || it.name.tier == name.tier || it.meets(name.tier) }
+        DriveCopies.of(context, name.trackId).any {
+            it.chosen || (it.name.tier == name.tier || it.meets(name.tier)) && !it.unchecked &&
+                PlaybackCache.isCurrent(it.name.provider, it.name.rules, name.explicit)
+        }
 
     /** Whether the phone can make the copies of a song of [bytes] that sending it takes. */
     fun phoneHasRoomFor(context: Context, bytes: Long): Boolean = context.cacheDir.usableSpace >= 2 * bytes + PHONE_SPARE
@@ -521,7 +526,8 @@ internal object DriveSongs {
     /** Whether the cache [key] names bytes that only Drive has. */
     fun owns(key: String): Boolean = PlaybackCache.nameOf(key)?.asset?.startsWith(OWN_ASSET) == true
 
-    private const val OWN_ASSET = "drive-"
+    /** How the names of such bytes begin. */
+    const val OWN_ASSET = "drive-"
 
     /** The bytes of [file], read while they are sent. */
     private class Bytes(

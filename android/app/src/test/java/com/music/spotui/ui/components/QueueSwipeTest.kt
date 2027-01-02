@@ -56,4 +56,19 @@ class QueueSwipeTest {
         assertFalse(swipe.counts())
         assertTrue(swipe.move(180f))
     }
+
+    /** A row of an opened search is used again for another song while it can still be aside. */
+    @Test
+    fun aRowThatIsUsedAgainStartsInItsPlace() {
+        var drawn = 0
+        val swipe = QueueSwipe { drawn++ }
+        swipe.start(1080, 0f)
+        swipe.move(300f)
+        val before = drawn
+        swipe.reset()
+        assertEquals(0f, swipe.offset, 0f)
+        assertFalse(swipe.active)
+        assertFalse(swipe.counts())
+        assertEquals("a view is drawn again", before + 1, drawn)
+    }
 }

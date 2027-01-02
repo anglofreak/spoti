@@ -93,7 +93,7 @@ class DiscoveryAndCompatibilityTest {
                 putString(PluginContract.MetaData.ID, "com.music.spotui.plugin.example.tone")
                 putString(PluginContract.MetaData.NAME, "Example Sine Tone")
                 putString(PluginContract.MetaData.DESCRIPTION, "Serves a synthesized sine tone.")
-                putString(PluginContract.MetaData.AUTHOR, "Spoti Contributors")
+                putString(PluginContract.MetaData.AUTHOR, "Spotishit Contributors")
                 putInt(PluginContract.MetaData.API_VERSION, 1)
                 putInt(PluginContract.MetaData.MIN_HOST_API_VERSION, 1)
                 putString(PluginContract.MetaData.CAPABILITIES, "media_match,media_stream,settings_schema,picker_activity")

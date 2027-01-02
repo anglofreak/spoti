@@ -171,6 +171,36 @@ object VersionWords {
     /** "AI" alone in brackets. The two letters are a common word and name anywhere else. */
     private val AI_TAG = Regex("[(\\[【]\\s*A\\.?I\\.?\\s*[)\\]】]")
 
+    /** Suffixes that mark a clean or censored edit of a recording, as opposed to another performance. */
+    private val CLEAN_SUFFIX = Regex(
+        "^(?:clean|edited|censored|clean ver|clean version|edited ver|edited version|clean edit|radio clean)$",
+    )
+
+    /** True when [suffix] (already extracted from brackets or after a dash) marks a clean edit. */
+    fun isCleanSuffix(suffix: String): Boolean = CLEAN_SUFFIX.matches(fold(suffix))
+
+    /**
+     * True when a bracketed or dashed suffix of [title] marks a clean or edited version
+     * (such as "(Clean)", "(Edited)", "[Clean Version]").
+     */
+    fun hasCleanSuffix(title: String): Boolean {
+        val suffixes = BRACKETED.findAll(title).map { it.value } +
+            title.replace(BRACKETED, " ").split(DASH).drop(1)
+        return suffixes.any(::isCleanSuffix)
+    }
+
+    /**
+     * True when [title] marks a clean version of the song [wanted], which carries no such mark
+     * itself. In "Taylor Swift - Clean" the last part is the name of the song "Clean" and no mark.
+     */
+    fun isCleanVersion(title: String, wanted: String): Boolean {
+        if (!hasCleanSuffix(title) || hasCleanSuffix(wanted)) return false
+        val name = fold(mainTitle(wanted))
+        val parts = title.replace(BRACKETED, " ").split(DASH)
+        return BRACKETED.findAll(title).any { isCleanSuffix(it.value) } ||
+            parts.drop(1).any { isCleanSuffix(it) && (fold(it) != name || fold(parts.first()) == name) }
+    }
+
     /** The marks of two titles of a song. */
     data class Marks(val wanted: Set<String>, val found: Set<String>) {
         /** True when [found] marks a version that [wanted] does not, or the other way round. */

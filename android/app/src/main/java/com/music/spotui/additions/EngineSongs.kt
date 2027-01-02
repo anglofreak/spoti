@@ -19,12 +19,16 @@ import com.music.spotui.plugin.host.registry.ProviderDefaults
  * Spotify id; its queue address names the engine and the item, so it stays the same song in the
  * queue, the history and the downloads.
  *
- * A song is always read from the engine it was found in. The exception is Apple Music, whose public
- * catalog only describes songs: those play from the listener's sources that can search for them.
+ * A song is always read from the engine it was found in. The exceptions are Apple Music, whose public
+ * catalog only describes songs, and a song that somebody in a Jam plays from a source of their own:
+ * those play from the listener's sources that can search for them.
  */
 object EngineSongs {
     /** The id of the Apple Music catalog among the engines. */
     const val APPLE_MUSIC = "apple-music"
+
+    /** The songs of a Jam that only their names describe; see [com.music.spotui.room.RoomMatch]. */
+    const val ROOM = "room"
 
     private const val YOUTUBE_MUSIC = "https://music.youtube.com/watch?v="
     private const val YOUTUBE = "https://www.youtube.com/watch?v="
@@ -54,11 +58,11 @@ object EngineSongs {
     }
 
     /** True for a song that is only described by its catalog and that any source may play. */
-    fun isDescribed(address: String?): Boolean = catalogOf(address) == APPLE_MUSIC
+    fun isDescribed(address: String?): Boolean = catalogOf(address).let { it == APPLE_MUSIC || it == ROOM }
 
     /** The source that streams the song with this queue [address], when the address fixes it. */
     fun sourceOf(address: String?): String? =
-        if (youTubeId(address) != null) ProviderDefaults.YOUTUBE_ID else catalogOf(address)?.takeIf { it != APPLE_MUSIC }
+        if (youTubeId(address) != null) ProviderDefaults.YOUTUBE_ID else catalogOf(address)?.takeUnless { isDescribed(address) }
 
     /** The engine the song with this queue [address] belongs to, or null for a song of Spotify. */
     fun engineOf(address: String?): String? = sourceOf(address) ?: catalogOf(address) ?: ServerLibrary.parse(address)?.first

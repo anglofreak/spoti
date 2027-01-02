@@ -52,8 +52,11 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
 import androidx.customview.widget.ExploreByTouchHelper;
 import com.music.spotui.lyrics.studio.ClassicLyricsSettings;
+import com.music.spotui.lyrics.studio.PageLook;
+import com.music.spotui.lyrics.studio.StudioSongBesideKt;
 import com.music.spotui.stream.Lang;
 import com.music.spotui.ui.components.TextFrameLoop;
+import com.music.spotui.vibes.Vibes;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -87,6 +90,8 @@ final class SpicyNativeLyricsView extends FrameLayout implements LyricsSurface {
     private final LyricsControls controls;
 
     private final ClassicLyricsSettings settings;
+    /** The look of the title and the controls that is shown, or null while it is the first one. */
+    private PageLook pageLook;
 
     private String trackId = "";
     private String stateTrackId = "";
@@ -109,6 +114,7 @@ final class SpicyNativeLyricsView extends FrameLayout implements LyricsSurface {
     private boolean wokeOnDown;
     private int lastHeaderHeight = -1;
     private int lastFooterHeight = -1;
+    private int lastStart;
 
     /** Whether the lines were moved to the song's position since they were built. */
     private boolean linesPlaced = true;
@@ -147,7 +153,7 @@ final class SpicyNativeLyricsView extends FrameLayout implements LyricsSurface {
         }
 
         header = new LyricsHeader(context, inline, measures, fonts);
-        cover = new LyricsCover(header.artView, measures);
+        cover = new LyricsCover(header.artView, measures, this::coverShown);
 
         // Scrollable lyrics viewport.
         viewport = new LyricsViewport(context);
@@ -181,14 +187,18 @@ final class SpicyNativeLyricsView extends FrameLayout implements LyricsSurface {
         vpLp.bottomMargin = dp(inline ? 48 : stage ? 16 : 146);
         addView(viewport, vpLp);
         if (stage) {
+            settings.withoutFrame();
             addView(controls, new LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.RIGHT));
             return;
         }
-        addView(header, new LayoutParams(-1, -2, Gravity.TOP));
-        addView(controls, new LayoutParams(-1, -2, Gravity.BOTTOM));
+        addView(header, new LayoutParams(-1, -2, Gravity.TOP | Gravity.START));
+        addView(controls, new LayoutParams(-1, -2, Gravity.BOTTOM | Gravity.START));
 
         header.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> syncInsets());
-        controls.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> syncInsets());
+        controls.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (measures.beside() && b - t != ob - ot) post(this::fitPage);
+            syncInsets();
+        });
     }
 
     private TextView makeRetryButton(Context context, LyricsFonts fonts) {
@@ -225,22 +235,70 @@ final class SpicyNativeLyricsView extends FrameLayout implements LyricsSurface {
         if (hHeight <= 0) hHeight = dp(inline ? 102 : 182);
         if (fHeight <= 0) fHeight = dp(inline ? 48 : 146);
         int bottom = inline ? dp(48) : (minimal ? 0 : fHeight);
-        if (hHeight != lastHeaderHeight || bottom != lastFooterHeight) {
+        int start = 0;
+        if (measures.beside()) {
+            // The lines have the whole height beside the cover and the controls.
+            hHeight = dp(16);
+            bottom = 0;
+            start = columnWidth();
+        }
+        if (start != lastStart || hHeight != lastHeaderHeight || bottom != lastFooterHeight) {
             lastHeaderHeight = hHeight;
             lastFooterHeight = bottom;
+            lastStart = start;
             LayoutParams lp = (LayoutParams) viewport.getLayoutParams();
-            if (lp.topMargin != hHeight || lp.bottomMargin != bottom) {
+            if (lp.topMargin != hHeight || lp.bottomMargin != bottom || lp.getMarginStart() != start) {
                 lp.topMargin = hHeight;
                 lp.bottomMargin = bottom;
+                lp.setMarginStart(start);
                 viewport.setLayoutParams(lp);
             }
         }
     }
 
+    private int columnWidth() {
+        return Math.round(dpF(StudioSongBesideKt.besideWidth(measures.window().getWidthDp())));
+    }
+
+    /**
+     * Fits the head and the controls to the page: above and below the lines, or in a low window, such as a
+     * phone on its side, in a column beside them.
+     */
+    private void fitPage() {
+        int width = getWidth() - getPaddingLeft() - getPaddingRight();
+        if (inline || stage || width <= 0) return;
+        boolean beside = measures.beside();
+        header.standBeside(beside, dp(Vibes.hangsInPlayer() ? 40 : 24));
+        controls.standBeside(beside);
+        if (!beside || !minimal) header.setTranslationY(0f);
+        header.fitTo(width);
+        place(header, beside ? columnWidth() : -1, beside ? -1 : -2, beside ? controls.getHeight() : 0);
+        place(controls, beside ? columnWidth() : -1, -2, 0);
+        syncInsets();
+    }
+
+    private static void place(View part, int width, int height, int bottomMargin) {
+        LayoutParams place = (LayoutParams) part.getLayoutParams();
+        if (place.width == width && place.height == height && place.bottomMargin == bottomMargin) return;
+        place.width = width;
+        place.height = height;
+        place.bottomMargin = bottomMargin;
+        part.setLayoutParams(place);
+    }
+
+    /** The lines and the controls keep clear of the buttons and the cutout; the background lies behind them. */
+    @Override
+    public boolean setNavigationButtons(int left, int right, int bottom) {
+        if (inline || stage) return false;
+        setPadding(left, 0, right, bottom);
+        fitPage();
+        return true;
+    }
+
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
-        if (!inline && !stage && w > 0) header.fitTo(w);
+        fitPage();
         canvasView.invalidateLayout();
         settle(1000L);
     }
@@ -409,6 +467,7 @@ final class SpicyNativeLyricsView extends FrameLayout implements LyricsSurface {
 
         motion.configure(next);
         settings.configure(json);
+        showPageLook();
         boolean rebuildRows = prev.romanized != next.romanized || prev.reducedMotion != next.reducedMotion;
         boolean relayout = rebuildRows
                 || prev.horizontal != next.horizontal
@@ -426,6 +485,21 @@ final class SpicyNativeLyricsView extends FrameLayout implements LyricsSurface {
 
     @Override public void setCatalogConnectionState(String note, boolean connected) {
         if (note != null && !note.isEmpty()) settings.setCatalogNote(note);
+    }
+
+    /** Another cover is shown, whose colour the title and the controls can have. */
+    private void coverShown(Integer accent) {
+        settings.setAccent(accent);
+        showPageLook();
+    }
+
+    /** Draws the title and the controls as the listener chose, when that has changed. */
+    private void showPageLook() {
+        PageLook look = stage ? null : settings.pageLook();
+        if (look == null || look.equals(pageLook)) return;
+        pageLook = look;
+        header.setLook(look);
+        controls.setLook(look);
     }
 
     @Override public void setCover(SpicyArt.Entry entry) {
@@ -553,6 +627,8 @@ final class SpicyNativeLyricsView extends FrameLayout implements LyricsSurface {
         if (inline || minimal == value) return;
         minimal = value;
         controls.setFaded(value);
+        // Beside the lines the title goes to the middle of the column while the controls are away.
+        header.animate().translationY(value && measures.beside() ? controls.getHeight() / 2f : 0f).setDuration(value ? 350L : 250L).start();
         syncInsets();
         settle(600L);
     }

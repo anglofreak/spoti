@@ -53,6 +53,7 @@ import com.music.spotui.di.CurrentSongState
 import com.music.spotui.drive.online
 import com.music.spotui.ui.PhoneWindow
 import com.music.spotui.ui.ShownPage
+import com.music.spotui.ui.artist.ArtistsSheetHost
 import com.music.spotui.ui.components.CoveredBySheets
 import com.music.spotui.ui.components.InWindowSheetHost
 import com.music.spotui.ui.components.LocalSheetCover
@@ -124,7 +125,7 @@ class SearchSongMenuTest {
         openMenu("Night Talk")
         val rows = texts()
         for (wanted in EPISODE_ROWS) assertTrue("$wanted in $rows", wanted in rows)
-        for (songOnly in listOf("Add to Liked Songs", "Add to playlist", "Sources and quality")) assertFalse(songOnly, songOnly in rows)
+        for (songOnly in listOf("Add to Liked Songs", "Sources and quality")) assertFalse(songOnly, songOnly in rows)
     }
 
     @Test
@@ -140,7 +141,7 @@ class SearchSongMenuTest {
     fun theLastRowCanBeReachedOnAPhoneOnItsSide() = search(PhoneWindow(800, 360, buttons = 48)) {
         openMenu("Midnight Train")
         repeat(8) { scroll(200f) }
-        val last = controls().single { it.name == "Share" }
+        val last = controls().single { it.name == "Show Spotify Code" }
         assertFalse("cut off: $last", last.cut)
         assertTrue("clear of the navigation buttons: $last", last.seen.bottom <= 360 - 48)
     }
@@ -156,7 +157,16 @@ class SearchSongMenuTest {
     }
 
     @Test
-    fun theArtistOpensWithTheIdOfTheResult() = search {
+    fun severalArtistsAreOfferedInASheet() = search {
+        openMenu("Midnight Train")
+        press("Go to artists")
+        val rows = texts()
+        for (artist in listOf("Artists", "First Artist", "Second Artist")) assertTrue("$artist in $rows", artist in rows)
+        assertFalse("Play next" in rows)
+    }
+
+    @Test
+    fun theArtistOpensWithTheIdOfTheResult() = search(song = song().apply { artists = "First Artist" }) {
         openMenu("Midnight Train")
         press("Go to artist")
         assertEquals("First Artist", shown("name"))
@@ -192,7 +202,8 @@ class SearchSongMenuTest {
     }
 
     /** Opens the results of a search and hands its window to [use]. */
-    private fun <T> search(window: PhoneWindow = PhoneWindow(400, 800), use: ShownPage.() -> T): T = window.open(shell()) {
+    private fun <T> search(window: PhoneWindow = PhoneWindow(400, 800), song: SearchApi.Hit = song(), use: ShownPage.() -> T): T = window.open(shell()) {
+        catalog().getValue(QUERY).apply { top = listOf(song, episode()); tracks = listOf(song) }
         val content = activity.findViewById<ViewGroup>(android.R.id.content)
         SearchOverlay.capture(SearchViewModel(AppRepository(Api(context)), state), activity, pages, mutableStateOf(""))
         SearchOverlay.openResults(pages, QUERY)
@@ -234,6 +245,7 @@ class SearchSongMenuTest {
                 InWindowSheetHost(cover)
                 SheetsAboveSearch(cover)
                 SongMenuHost(nav, "search")
+                ArtistsSheetHost(nav)
             }
         }
     }
@@ -302,9 +314,9 @@ class SearchSongMenuTest {
         const val QUERY = "night"
         const val ARTIST_ID = "0OdUWJ0sBjDrqHygGUXeCF"
         val SONG_ROWS = listOf(
-            "Play next", "Add to queue", "Add to playlist", "Add to Liked Songs", "More like this", "Download",
-            "Sources and quality", "Go to artist", "Go to album", "Show Spotify Code", "Share",
+            "Play next", "Add to Queue", "Add to playlist", "Add to Liked Songs", "More like this", "Download",
+            "Sources and quality", "Go to artists", "Go to album", "View song credits", "Show Spotify Code", "Share",
         )
-        val EPISODE_ROWS = listOf("Play next", "Add to queue", "Add to Your Episodes", "Download", "Go to episode", "Go to podcast", "Share")
+        val EPISODE_ROWS = listOf("Play next", "Add to Queue", "Add to Your Episodes", "Add to playlist", "Download", "Go to episode", "Go to podcast", "Share")
     }
 }

@@ -82,6 +82,9 @@ class DownloadSheetTest {
             asked += song.id to providerId
             running += done
         }
+        override fun saveMatch(context: Context, song: SongsModel, match: SongsModel, done: (Boolean) -> Unit) {
+            running += done
+        }
         override fun upgrade(context: Context, song: SongsModel, done: (Boolean, String?) -> Unit) = done(false, null)
         override fun losslessSource(context: Context): String? = null
         override val rests = MutableStateFlow(0)

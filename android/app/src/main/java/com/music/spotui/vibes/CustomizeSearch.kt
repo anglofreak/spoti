@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -101,7 +102,8 @@ internal object CustomizeSearch {
         add(CustomizeEntry("Library background", Part.LIBRARY_BACKDROP, words = "glow blur " + names(LibraryBackdrop.entries.map { it.label })))
         add(CustomizeEntry("Now Playing background", Part.BACKDROP, words = "backdrop blur player " + names(PlayerBackdrop.entries.map { it.label })))
         add(CustomizeEntry("Now Playing cover", Part.COVER, words = "artwork album art vinyl record"))
-        part(Part.TITLE, "name artist centre center size")
+        part(Part.TITLE, "name artist centre center size font colour color")
+        add(CustomizeEntry("Lyrics under the cover", Part.LYRICS, words = "lyric line sung strip font colour color"))
         part(Part.LIKE, "heart plus save burst animation " + names(LikeEffect.entries.map { it.label }))
         part(Part.SEEK, "progress slider timeline scrubber")
         part(Part.BUTTONS, "play pause skip controls")
@@ -121,7 +123,7 @@ internal object CustomizeSearch {
         at(Part.LAYOUT, "Blocks", "order reorder hide sections " + names(com.music.spotui.home.HomeModules.Module.entries.map { it.title }))
         at(Part.TABS, "Bar styles", names(Looks.PRESETS.toList()))
         at(Part.TABS, "Current tab", names(Looks.KEYS[Looks.NAV_INDICATOR].options.toList()))
-        at(Part.MINI, "Song colour", "color cover glow tint " + names(Looks.KEYS[Looks.MINI_COLOUR].options.toList()))
+        at(Part.MINI, "Song color", "color cover glow tint " + names(Looks.KEYS[Looks.MINI_COLOUR].options.toList()))
         at(Part.MINI, "Snow on top", "christmas winter")
         at(Part.LIBRARY_LAYOUT, "Rows", names(LibraryRows.entries.map { it.label }))
         at(Part.LIBRARY_LAYOUT, "When it opens", "animation entrance " + names(LibraryEnter.entries.map { it.label }))
@@ -132,9 +134,12 @@ internal object CustomizeSearch {
         at(Part.COVER, "Song change", "skip animation " + names(Skip.entries.map { it.label }))
         at(Part.COVER, "Cover shape", names(CoverShape.entries.map { it.label }), heading = "Shape")
         at(Part.COVER, "Cover size", names(CoverSize.entries.map { it.label }), heading = "Size")
+        at(Part.TITLE, "Song title font", names(AppFonts.BUILT_IN.map { it.name }), heading = "Font")
+        at(Part.TITLE, "Song title color", "color", heading = "Color")
         at(Part.SEEK, "Winamp skins", "skin winamp", heading = "seek-skins/Winamp skins", fold = "seek-skins" to "Winamp skins")
         at(Part.SEEK, "Seek bar styles", names((0 until SeekStudio.presetCount()).map { SeekStudio.presetName(it) }), heading = "Style")
         at(Part.BUTTONS, "Play button", names(ButtonStyle.entries.map { it.label }))
+        at(Part.BUTTONS, "Button color", "color shuffle repeat previous next", heading = "Color")
         at(Part.BUTTONS, "Play and pause", "animation " + names(Glyph.entries.map { it.label }))
         at(Part.BUTTONS, "Tap feel", names(Press.entries.map { it.label }))
         at(Part.BUTTONS, "Vibrate on taps", "haptics vibration", heading = "Tap feel")
@@ -166,8 +171,8 @@ internal object CustomizeSearch {
         val asked = split(query)
         if (asked.isEmpty()) return entries.filter { it.heading == null }
         return entries.mapNotNull { entry ->
-            val name = split(entry.title) + split(translate(entry.title)) + split(translate(entry.part.title))
-            val all = name + split(entry.words)
+            val name = inBothSpellings(split(entry.title) + split(translate(entry.title)) + split(translate(entry.part.title)))
+            val all = name + inBothSpellings(split(entry.words))
             when {
                 asked.all { word -> name.any { it.startsWith(word) } } -> entry to 0
                 asked.all { word -> all.any { it.startsWith(word) } } -> entry to 1
@@ -175,6 +180,14 @@ internal object CustomizeSearch {
             }
         }.sortedBy { it.second }.map { it.first }.distinctBy { it.part to it.title }
     }
+
+    /** [words] and the British form of those that have one, so that both are found while they are typed. */
+    private fun inBothSpellings(words: List<String>): List<String> = words + words.mapNotNull { word ->
+        val (american, british) = SPELLINGS.firstOrNull { word.startsWith(it.first) } ?: return@mapNotNull null
+        british + word.removePrefix(american)
+    }
+
+    private val SPELLINGS = listOf("color" to "colour", "center" to "centre", "gray" to "grey", "favorite" to "favourite")
 
     private fun split(text: String): List<String> = text.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
 }
@@ -221,7 +234,7 @@ internal fun SearchResults(editor: Editor, modifier: Modifier) {
     val manager = LocalFocusManager.current
     val found = remember(ui.query) { CustomizeSearch.find(ui.query) { Lang.t(it) } }
     Box(modifier.background(Kit.Background)) {
-        LazyColumn(Modifier.fillMaxSize().imePadding().navigationBarsPadding(), contentPadding = PaddingValues(vertical = 8.dp)) {
+        LazyColumn(Modifier.fillMaxSize().windowInsetsPadding(windowSides()).imePadding().navigationBarsPadding(), contentPadding = PaddingValues(vertical = 8.dp)) {
             items(found, key = { it.part.name + "/" + it.title }) { entry ->
                 ResultRow(entry) {
                     manager.clearFocus()

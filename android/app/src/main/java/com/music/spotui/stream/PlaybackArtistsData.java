@@ -14,11 +14,9 @@ package com.music.spotui.stream;
 import android.util.Log;
 import com.metrolist.spotify.models.SpotifyArtist;
 import com.metrolist.spotify.models.SpotifyImage;
-import com.metrolist.spotify.models.SpotifySimpleAlbum;
 import com.metrolist.spotify.models.SpotifySimpleArtist;
 import com.metrolist.spotify.models.SpotifyTrack;
 import com.music.spotui.cache.RecentMap;
-import com.music.spotui.data.entity.LibraryEntry;
 import com.music.spotui.play.SearchApi;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -27,7 +25,7 @@ import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Looks up the artists and the album of a track in the catalog, and keeps the latest answers. */
+/** Looks up the artists of a track in the catalog, and keeps the latest answers. */
 final class PlaybackArtistsData {
     private static final String TRACK_URI = "spotify:track:";
     private static final int MAX_ARTISTS = 24;
@@ -40,46 +38,17 @@ final class PlaybackArtistsData {
 
     private PlaybackArtistsData() {}
 
-    /** An artist or the album of a track, as the sheet "Artists &amp; release" lists it. */
+    /** An artist of a track. */
     static final class Entry {
-        static final String ARTIST = "Artist";
-
         final String id;
         final String name;
-        /** What it is, as the sheet shows it: {@link #ARTIST}, "Album", "Single" or "EP". */
-        final String kind;
-        /** The names of an album's artists in one line; empty for an artist. */
-        final String artists;
-        /** The first of an album's artists, or null for an artist. */
-        final Entry firstArtist;
         /** The address of the picture, or "" as long as none is known. */
         String image;
 
-        Entry(String id, String name, String kind, String image, String artists) {
-            this(id, name, kind, image, artists, null);
-        }
-
-        Entry(
-                String id, String name, String kind, String image, String artists,
-                Entry firstArtist) {
+        Entry(String id, String name, String image) {
             this.id = id;
             this.name = name;
-            this.kind = kind;
             this.image = image;
-            this.artists = artists;
-            this.firstArtist = firstArtist;
-        }
-
-        boolean artist() {
-            return ARTIST.equals(kind);
-        }
-
-        /** The row of this album in Your Library. */
-        LibraryEntry libraryEntry() {
-            return new LibraryEntry(
-                    id, name, "Album • " + artists, image, false, artists,
-                    firstArtist == null ? "" : firstArtist.name,
-                    firstArtist == null ? "" : firstArtist.id);
         }
     }
 
@@ -135,7 +104,7 @@ final class PlaybackArtistsData {
     }
 
     /**
-     * The artists of a track and then its album. The list belongs to the caller, who may set the
+     * The artists of a track in their order. The list belongs to the caller, who may set the
      * pictures in it.
      */
     static List<Entry> load(String trackId) throws Exception {
@@ -161,8 +130,7 @@ final class PlaybackArtistsData {
     private static List<Entry> copy(List<Entry> entries) {
         List<Entry> result = new ArrayList<>();
         for (Entry entry : entries) {
-            result.add(new Entry(entry.id, entry.name, entry.kind, entry.image, entry.artists,
-                    entry.firstArtist));
+            result.add(new Entry(entry.id, entry.name, entry.image));
         }
         return result;
     }
@@ -198,7 +166,7 @@ final class PlaybackArtistsData {
         }
     }
 
-    /** Reads the answer of {@link PlaybackGql#track}. Empty when it names no artist or album. */
+    /** Reads the answer of {@link PlaybackGql#track}. Empty when it names no artist. */
     static List<Entry> parsePage(JSONObject track) {
         ArtistList artists = new ArtistList();
         for (String group : new String[] {"firstArtist", "otherArtists"}) {
@@ -216,22 +184,7 @@ final class PlaybackArtistsData {
                         PlaybackGql.image(avatar, 300));
             }
         }
-        JSONObject album = track.optJSONObject("albumOfTrack");
-        String albumId = album == null ? "" : idOf(album, "album");
-        if (albumId.isEmpty()) {
-            return artists.entries();
-        }
-        String kind = albumKind(album.optString("type", ""));
-        String cover = PlaybackGql.image(album.optJSONObject("coverArt"), 300);
-        return artists.withAlbum(albumId, PlaybackGql.text(album, "name"), kind, cover);
-    }
-
-    /** What the sheet calls an album of [type]. */
-    private static String albumKind(String type) {
-        if ("single".equalsIgnoreCase(type)) {
-            return "Single";
-        }
-        return "ep".equalsIgnoreCase(type) ? "EP" : "Album";
+        return artists.entries();
     }
 
     private static List<Entry> parseMetadata(SpotifyTrack track) {
@@ -239,15 +192,7 @@ final class PlaybackArtistsData {
         for (SpotifySimpleArtist artist : track.getArtists()) {
             artists.add(artist.getId(), artist.getName(), "");
         }
-        SpotifySimpleAlbum album = track.getAlbum();
-        List<Entry> result;
-        if (album != null && isId(album.getId())) {
-            String kind = albumKind(album.getAlbumType());
-            String cover = firstImage(album.getImages());
-            result = artists.withAlbum(album.getId(), album.getName(), kind, cover);
-        } else {
-            result = artists.entries();
-        }
+        List<Entry> result = artists.entries();
         if (result.isEmpty()) {
             throw new IllegalStateException("No artist metadata");
         }
@@ -260,24 +205,12 @@ final class PlaybackArtistsData {
 
         void add(String id, String name, String image) {
             if (isId(id) && !name.isEmpty() && artists.size() < MAX_ARTISTS) {
-                artists.putIfAbsent(id, new Entry(id, name, Entry.ARTIST, image, ""));
+                artists.putIfAbsent(id, new Entry(id, name, image));
             }
         }
 
         List<Entry> entries() {
             return new ArrayList<>(artists.values());
-        }
-
-        /** The artists and, as the last entry, their album. */
-        List<Entry> withAlbum(String id, String name, String kind, String cover) {
-            List<String> names = new ArrayList<>();
-            for (Entry artist : artists.values()) {
-                names.add(artist.name);
-            }
-            List<Entry> result = entries();
-            Entry first = result.isEmpty() ? null : result.get(0);
-            result.add(new Entry(id, name, kind, cover, String.join(", ", names), first));
-            return result;
         }
     }
 
@@ -287,7 +220,7 @@ final class PlaybackArtistsData {
 
     /** Asks for the picture of an artist whose entry came without one, and sets it there. */
     static void portrait(Entry entry) {
-        if (!entry.artist() || !entry.image.isEmpty()) {
+        if (!entry.image.isEmpty()) {
             return;
         }
         synchronized (PORTRAITS) {

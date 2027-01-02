@@ -33,22 +33,25 @@ public final class SettingsIndex {
 
     // Targets: the pages SettingsHome knows how to open for a result.
     public static final String APPEARANCE = "appearance", SOUND = "sound", PLAYBACK = "playback", CONTROLS = "controls",
-            STORAGE = "storage", BATTERY = "battery", ACCOUNT = "account", ABOUT = "about", LANGUAGE = "language", EXTENSIONS = "extensions", TV = "tv",
+            STORAGE = "storage", BATTERY = "battery", ACCOUNT = "account", ABOUT = "about", LANGUAGE = "language", EXTENSIONS = "extensions", TV = "tv", COMPUTER = "computer",
             VIBES = "vibes", STYLE = "style", COLOURS = "colours", GLOW = "glow", SEEK_BAR = "seek-bar", DESIGNS = "designs", FONT = "font", LIBRARY = "library", MINI = "mini", APP_ICON = "app-icon",
             WIDGETS = "widgets", LOCK_SCREEN = "lock-screen", HOME_LAYOUT = "home-layout", NOW_LAYOUT = "now-layout",
             EQUALIZER = "equalizer", EQ_DEVICES = "equalizer-devices", HEADPHONES = "headphones",
-            LEVELLING = "levelling", SPEED = "speed", BALANCE = "balance", EFFECTS = "effects", TRANSITIONS = "transitions",
+            LEVELLING = "levelling", SPEED = "speed", BALANCE = "balance", EFFECTS = "effects", TRANSITIONS = "transitions", BIT_PERFECT = "bit-perfect",
             QUALITY = "quality", SOURCES = "sources", ORDER = "order", RULES = "rules", NEVER = "never",
             GESTURES = "gestures", NAVIGATION = "navigation", BACKUP = "backup", ACCOUNTS = "accounts", SYNC = "sync",
             REPLAY = "replay", SCROBBLING = "scrobbling", NEW_RELEASES = "new-releases", KEPT_DOWNLOADS = "kept-downloads",
             PODCASTS = "podcasts", MUSIC_FOLDER = "music-folder", DOWNLOAD_QUALITY = "download-quality",
-            CATCHUP = "catchup", DATA_USE = "data-use", DRIVE = "drive", BEDTIME = "bedtime", HISTORY = "history";
+            CATCHUP = "catchup", DATA_USE = "data-use", DRIVE = "drive", BEDTIME = "bedtime", HISTORY = "history", LOG = "debug-log";
 
     /** Every target above, for the unit test that checks SettingsHome opens each one. */
-    static final String[] TARGETS = {APPEARANCE, SOUND, PLAYBACK, CONTROLS, STORAGE, BATTERY, ACCOUNT, ABOUT, LANGUAGE, EXTENSIONS, TV,
+    static final String[] TARGETS = {APPEARANCE, SOUND, PLAYBACK, CONTROLS, STORAGE, BATTERY, ACCOUNT, ABOUT, LOG, LANGUAGE, EXTENSIONS, TV, COMPUTER,
             VIBES, STYLE, COLOURS, GLOW, SEEK_BAR, DESIGNS, FONT, LIBRARY, MINI, APP_ICON, WIDGETS, LOCK_SCREEN, HOME_LAYOUT, NOW_LAYOUT, EQUALIZER, EQ_DEVICES, HEADPHONES, LEVELLING, SPEED, BALANCE,
-            EFFECTS, TRANSITIONS, QUALITY, SOURCES, ORDER, RULES, NEVER, GESTURES, NAVIGATION, BACKUP, ACCOUNTS, SYNC, REPLAY, SCROBBLING, NEW_RELEASES, KEPT_DOWNLOADS,
+            EFFECTS, TRANSITIONS, BIT_PERFECT, QUALITY, SOURCES, ORDER, RULES, NEVER, GESTURES, NAVIGATION, BACKUP, ACCOUNTS, SYNC, REPLAY, SCROBBLING, NEW_RELEASES, KEPT_DOWNLOADS,
             PODCASTS, MUSIC_FOLDER, DOWNLOAD_QUALITY, CATCHUP, DATA_USE, DRIVE, BEDTIME, HISTORY};
+
+    /** The switch of the page Playback that keeps AI-generated music out of what the app chooses. */
+    static final String AI_MUSIC = "Block AI-generated music";
 
     /** Pages a few common words lead to, shown as suggestions when a query finds nothing. */
     static final String[] SUGGESTIONS = {"Equalizer", "Crossfade", "Widgets", "Themes", "Language", "Cache"};
@@ -63,6 +66,14 @@ public final class SettingsIndex {
             entries = ready;
         }
         return ready;
+    }
+
+    /** The target of the page called [name], or null when the search knows no page of that name. */
+    static String pageCalled(String name) {
+        for (SettingsSearch.Entry entry : entries()) {
+            if (entry.row == null && entry.title.equals(name)) return entry.target;
+        }
+        return null;
     }
 
     /** Collects entries with a shared page path. */
@@ -110,7 +121,7 @@ public final class SettingsIndex {
                 + "hanging garland fairy lights lanterns baubles icicles bats pumpkins tinsel bunting look appearance customise personalize editor", appearance);
         String[] customize = {appearance, "Customize"};
         b.row("Designs", DESIGNS, "premade design ready made look preset og spotify original classic liquid glass synthwave sakura arcade terminal", customize);
-        b.row("Colours", COLOURS, "colour color palette accent tint hex code picker colour scheme catppuccin dracula nord midnight iris theme file import export code share make your own", customize);
+        b.row("Colors", COLOURS, "colour color palette accent tint hex code picker colour scheme catppuccin dracula nord midnight iris theme file import export code share make your own", customize);
         b.row("Font", FONT, "fonts typeface text size bigger smaller letters montserrat add your own ttf otf", customize);
         b.row("Library", LIBRARY, "your library grid list columns rows cards covers shape shelf title chips background", customize);
         b.row("Now Playing bar", MINI, "mini player song colour color glow cover colour pill snow", customize);
@@ -121,6 +132,7 @@ public final class SettingsIndex {
         b.page("App icon", APP_ICON, "launcher icon logo home screen icon", appearance);
         b.page("Widgets", WIDGETS, "home screen widget player widget cover widget lyrics widget", appearance);
         b.page("Lock screen", LOCK_SCREEN, "lockscreen wallpaper live wallpaper lock glow", appearance);
+        b.row("Lock screen player", LOCK_SCREEN, "lockscreen lyrics clock controls now playing display over other apps", appearance, "Lock screen");
         b.row("Show the song on the lock screen", LOCK_SCREEN, "wallpaper live wallpaper now playing", appearance, "Lock screen");
         b.row("Show lyrics", LOCK_SCREEN, "lock screen lyrics", appearance, "Lock screen");
         b.row("Height on screen", LOCK_SCREEN, "lock screen lyrics position", appearance, "Lock screen");
@@ -146,6 +158,7 @@ public final class SettingsIndex {
         b.row("About the artist", NOW_LAYOUT, "artist bio biography", appearance, "Now Playing layout");
         b.row("Credits", NOW_LAYOUT, "songwriters producers", appearance, "Now Playing layout");
         b.row("Reset Now Playing layout", NOW_LAYOUT, "restore default player", appearance, "Now Playing layout");
+        b.row("Rotate with phone", APPEARANCE, "landscape portrait orientation turn sideways horizontal auto-rotate rotation lock", appearance);
 
         // Sound.
         b.page("Equalizer", EQUALIZER, "eq equaliser bass treble presets frequencies graphic equalizer curve", sound);
@@ -159,8 +172,10 @@ public final class SettingsIndex {
         b.row("Reset equalizer", EQUALIZER, "flat eq", equalizer);
         b.page("Equalizer devices", EQ_DEVICES, "headphones bluetooth car speaker per device eq", equalizer);
         b.row("Separate equalizer for each device", EQ_DEVICES, "per device headphones car", sound, "Equalizer", "Equalizer devices");
-        b.page("Volume levelling", LEVELLING, "normalise normalisation loudness replay gain same volume", sound);
-        String[] levelling = {sound, "Volume levelling"};
+        b.row("When it connects", EQ_DEVICES, "autoplay auto play start music bluetooth headphones car resume", sound, "Equalizer", "Equalizer devices");
+        b.row("Volume limit", EQ_DEVICES, "maximum loudness hearing protection quieter bluetooth headphones", sound, "Equalizer", "Equalizer devices");
+        b.page("Volume leveling", LEVELLING, "normalise normalisation loudness replay gain same volume", sound);
+        String[] levelling = {sound, "Volume leveling"};
         b.row("Each song", LEVELLING, "track levelling", levelling);
         b.row("Whole albums", LEVELLING, "album levelling", levelling);
         b.row("Loudness", LEVELLING, "quiet normal loud", levelling);
@@ -200,11 +215,15 @@ public final class SettingsIndex {
         b.row("Only when shuffling", TRANSITIONS, "crossfade shuffle", transitions);
         b.row("Keep albums seamless", TRANSITIONS, "gapless album", transitions);
         b.row("Transition style", TRANSITIONS, "smart rise echo tape stop brake dj filter bass swap beat cut mix effect", transitions);
+        b.row("Mix length", TRANSITIONS, "automix short medium long blend", transitions);
         b.row("Match tempo", TRANSITIONS, "bpm beat speed sync dj", transitions);
+        b.row("Always mix", TRANSITIONS, "automix overlap every transition", transitions);
+        b.row("DJ tricks", TRANSITIONS, "spin back tape stop drop riser automix effects", transitions);
         b.row("Next transition", TRANSITIONS, "preview hear try", transitions);
         b.row("Fade curve", TRANSITIONS, "crossfade curve style", transitions);
         b.row("Skip silence", TRANSITIONS, "trim silence gaps quiet", transitions);
-        b.row("Bit-perfect USB output", SOUND, "dac usb hi-res hifi audiophile exclusive sample rate resampling bitperfect", sound);
+        b.row("Fade on pause and resume", TRANSITIONS, "fade in out play stop volume soft", transitions);
+        b.page("Bit-perfect", BIT_PERFECT, "dac usb hi-res hifi audiophile exclusive sample rate resampling bitperfect direct driver aaudio", sound);
         b.row("Reset sound settings", SOUND, "restore default sound", sound);
 
         // Playback.
@@ -221,12 +240,18 @@ public final class SettingsIndex {
         b.page("Never play list", NEVER, "blocked songs blocked artists ban hide", playback, "Skip rules");
         b.row("Skip them for me", RULES, "auto skip automatic skip", playback, "Skip rules");
         b.row("Same artist again after", RULES, "artist gap shuffle repeat artist", playback, "Skip rules");
+        b.row("Play each track once", RULES, "shuffle duplicate duplicates same song twice double repeat", playback, "Skip rules");
+        b.row("Forgotten songs first", RULES, "shuffle forgotten unplayed old neglected rediscover replay", playback, "Skip rules");
+        b.row("Recently played songs last", RULES, "shuffle recent recently played protection fresher", playback, "Skip rules");
         b.row("Leave out recent songs", RULES, "recent fresher shuffle", playback, "Skip rules");
         b.row("Preload upcoming songs", PLAYBACK, "gapless prepare next buffer prefetch", playback);
         b.row("Skip unavailable tracks", PLAYBACK, "unplayable greyed out missing", playback);
+        b.row("Ask when tapping a song", PLAYBACK, "tap song ask play now next queue sheet", playback);
         b.row("Cool down when the phone is hot", PLAYBACK, "thermal heat hot overheating temperature warm throttle battery", playback);
+        b.row("Play when the app opens", PLAYBACK, "autoplay start automatically open launch resume android auto car routine modes", playback);
         b.row("Autoplay similar songs", PLAYBACK, "radio keep playing end of list recommendations", playback);
-        b.row("Play alongside other audio", PLAYBACK, "mix audio focus duck other apps pause interrupt", playback);
+        b.row(AI_MUSIC, PLAYBACK, "ai generated artificial intelligence slop block radio recommendations suno", playback);
+        b.row("Play alongside other audio", PLAYBACK, "mix audio focus duck lower quieter volume other apps pause interrupt", playback);
         b.page("Podcasts", PODCASTS, "podcast episodes shows podcast speed settings");
         b.row("Podcast speed", PODCASTS, "episode speed faster slower talk", "Podcasts");
         b.row("Headset and car buttons skip", PODCASTS, "skip 15 seconds forward back rewind headphones bluetooth car", "Podcasts");
@@ -276,7 +301,7 @@ public final class SettingsIndex {
         b.row("Let the screen sleep", BATTERY, "keep screen on awake lyrics idle display timeout", "Battery");
         b.row("Storage limit", STORAGE, "cache limit size maximum data saver space", storage);
         b.row("Smart caching", STORAGE, "prefetch predictive cache ahead", storage);
-        b.row("Keep favourites whole on Wi-Fi", STORAGE, "favorites offline cache", storage);
+        b.row("Keep favorites whole on Wi-Fi", STORAGE, "favorites offline cache", storage);
         b.row("Whole songs on mobile data", STORAGE, "cache mobile data", storage);
         b.page("Storage location", MUSIC_FOLDER, "music download folder location path directory sd card move downloads", storage);
         b.row("Move existing downloads here", MUSIC_FOLDER, "move downloads folder", storage, "Storage location");
@@ -304,6 +329,7 @@ public final class SettingsIndex {
         b.row("Keep slow-loading songs", DRIVE, "cloud songs cache google", drive);
         b.row("Restore", DRIVE, "backup restore settings new phone google", drive);
         b.row("Bedtime", BEDTIME, "night sleep schedule wake up google drive catchup upload", account);
+        b.row("Alarm", BEDTIME, "music alarm clock wake up morning snooze ring", account, "Bedtime");
         b.page("Scrobbling", SCROBBLING, "scrobble scrobbler last.fm lastfm listenbrainz listening history now playing", account);
         String[] scrobbling = {account, "Scrobbling"};
         b.row("Sign in to Last.fm", SCROBBLING, "lastfm last.fm account connect", scrobbling);
@@ -320,7 +346,14 @@ public final class SettingsIndex {
         b.row("Website", ABOUT, "obeliskbots", about);
         b.row("GitHub", ABOUT, "source code open source", about);
         b.row("Discord", ABOUT, "community server chat support", about);
-        b.row("Share log", ABOUT, "debug logs diagnostics bug report troubleshooting", about);
+        b.row("Buy Me a Coffee", ABOUT, "support donate tip donation", about);
+        b.row("What's new", ABOUT, "release notes changelog version update thank you contributors", about);
+        b.page("Debug log", LOG, "logs diagnostics logcat bug report troubleshooting", about);
+        String[] log = {about, "Debug log"};
+        b.row("View log", LOG, "debug logs diagnostics lines errors mark bug", log);
+        b.row("Share log", LOG, "debug logs diagnostics bug report troubleshooting send", log);
+        b.row("Keep for", LOG, "log retention time days delete old", log);
+        b.row("Size", LOG, "log retention size storage megabytes", log);
         return b.out;
     }
 }

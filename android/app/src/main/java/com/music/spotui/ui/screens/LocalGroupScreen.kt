@@ -61,6 +61,7 @@ import com.music.spotui.ui.theme.AppBackground
 import com.music.spotui.ui.theme.ZiroTextSecondary
 import com.music.spotui.ui.viewmodel.PlayerViewModel
 import com.music.spotui.ui.window.pagePadding
+import com.music.spotui.ui.window.toWindowEdge
 
 /**
  * The page of an album, artist or folder of the phone's own music, named by [kind] and [key]
@@ -92,13 +93,13 @@ private fun LocalGroupPage(navController: NavController, group: LocalGroup, id: 
 
     var sortKey by remember(id) { mutableStateOf(PlaylistSortStore.load(context, id).key()) }
     val sort = PlaylistSort.fromKey(sortKey)
-    val songs: List<SongsModel> = remember(group.songs, sort) {
-        sortPlaylistSongs(group.songs.map { it.toSongsModel() }, sort)
-    }
+    val listed = remember(group.songs) { group.songs.map { it.toSongsModel() } }
+    val songs = rememberSorted(listed, sort) ?: return Loader()
     var sortOpen by rememberSaveable { mutableStateOf(false) }
     if (sortOpen) {
         PlaylistSortSheet(
             current = sort,
+            songs = listed,
             onSelect = {
                 sortOpen = sortSheetStays(sort, it)
                 sortKey = it.key()
@@ -150,9 +151,9 @@ private fun LocalGroupPage(navController: NavController, group: LocalGroup, id: 
 
     Box(Modifier.fillMaxSize().themedBackground(AppBackground)) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize().nestedScroll(findReveal.connection),
+            modifier = Modifier.toWindowEdge().fillMaxSize().nestedScroll(findReveal.connection),
             state = listState,
-            contentPadding = pagePadding(bottom = bottomChromeInset()),
+            contentPadding = pagePadding(bottom = bottomChromeInset(), toEdge = true),
         ) {
             PlaybackPlaylistUi.enter(queryState, paletteState.value)
             playlistFindBarItem(reveal = findReveal, queryState = queryState, paletteState = paletteState, album = isAlbum)
@@ -181,6 +182,7 @@ private fun LocalGroupPage(navController: NavController, group: LocalGroup, id: 
                         collapse = collapse,
                         showShare = false,
                         showDownload = false,
+                        showAlbumShuffle = !isAlbum,
                     )
                     PlaylistToolChips(tools, Modifier.padding(top = 14.dp, bottom = 10.dp).collapseTools(collapse), scroll = toolScroll)
                 }
@@ -237,6 +239,7 @@ private fun LocalGroupPage(navController: NavController, group: LocalGroup, id: 
             leadItems = if (albumsAbove) 3 else 2,
             top = PLAYLIST_BAR_CLEARANCE,
             bottom = bottomChromeInset(),
+            listed = ListedSongs(shown, playerViewModel.currentSongId),
         )
     }
 
@@ -246,7 +249,7 @@ private fun LocalGroupPage(navController: NavController, group: LocalGroup, id: 
             title = group.title,
             subtitle = if (isAlbum) group.artist else Lang.t(group.kind.label),
             options = buildList {
-                add(PlaylistOption(PlaylistGlyphs.Queue, Lang.t("Add to queue")) { playerViewModel.addAllToQueue(songs) })
+                add(PlaylistOption(PlaylistGlyphs.Queue, Lang.t("Add to Queue")) { playerViewModel.addAllToQueue(songs) })
                 if (isAlbum) add(PlaylistOption(MenuGlyphs.Artist, Lang.t("Go to artist"), onClick = openArtist))
                 add(PlaylistOption(PlaylistGlyphs.Sort, Lang.t("Sort")) { sortOpen = true })
             },

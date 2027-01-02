@@ -46,4 +46,7 @@ include(":innertube")
 // Plugin discovery, trust, ordering and dispatch for the Phase 5 Plugins area.
 include(":plugin-host")
 project(":plugin-host").projectDir = file("../modules/plugin-host")
+// Records what each unit test uses, so only those that a change can affect run again.
+include(":test-records")
+project(":test-records").projectDir = file("tools/test-records")
  

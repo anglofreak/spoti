@@ -23,10 +23,16 @@ object ServerFailures {
     private val PHRASES = listOf(
         "service unavailable", "bad gateway", "gateway time", "internal server error", "did not answer", "could not be reached",
     )
+    /** A service of several servers of which none takes the request now, such as "no available instance". */
+    private val NONE_FREE = Regex(
+        """\bno (?:(?:available|free|working|healthy|online) (?:instance|server|node|backend)s?|(?:instance|server|node|backend)s?(?: is| are)?(?: currently)? (?:available|free|online))\b""",
+        RegexOption.IGNORE_CASE,
+    )
 
     /** Whether the HTTP status [code] is the answer of a server that has a fault of its own or is asked too often. */
     fun isStatus(code: Int): Boolean = code == 408 || code == 429 || code in 500..599
 
     /** Whether [text] names a server failure. */
-    fun named(text: String): Boolean = STATUS.containsMatchIn(text) || PHRASES.any { text.contains(it, ignoreCase = true) }
+    fun named(text: String): Boolean =
+        STATUS.containsMatchIn(text) || PHRASES.any { text.contains(it, ignoreCase = true) } || NONE_FREE.containsMatchIn(text)
 }

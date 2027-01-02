@@ -92,6 +92,7 @@ import com.music.spotui.ui.theme.ZiroSurface
 import com.music.spotui.ui.theme.ZiroSurfaceRaised
 import com.music.spotui.ui.theme.ZiroTextPrimary
 import com.music.spotui.ui.theme.ZiroTextSecondary
+import com.music.spotui.ui.window.backgroundToEdge
 import com.music.spotui.update.AppNotice
 
 /** Height of the bar at the top of the editing pages, below the status bar. */
@@ -125,7 +126,7 @@ internal fun QuietDialogWindow() {
 
 /**
  * The bar at the top of the editing pages: the raised surface colour from the top of the screen,
- * a back arrow, a centred title and an optional control at the end.
+ * a back arrow, a centred title and an optional control at the end. It grows with large texts.
  */
 @Composable
 internal fun EditPageTopBar(
@@ -138,9 +139,9 @@ internal fun EditPageTopBar(
     Box(
         Modifier
             .fillMaxWidth()
-            .background(ZiroSurface)
+            .backgroundToEdge(ZiroSurface)
             .statusBarsPadding()
-            .height(EditPageBarHeight),
+            .heightIn(min = EditPageBarHeight),
     ) {
         Box(
             Modifier
@@ -162,9 +163,11 @@ internal fun EditPageTopBar(
                 title,
                 color = ZiroTextPrimary,
                 fontSize = 16.sp,
+                lineHeight = 20.sp,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
-                maxLines = 1,
+                // A second line only with large text, where a longer name does not fit on one.
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.align(Alignment.Center).padding(horizontal = 76.dp),
             )

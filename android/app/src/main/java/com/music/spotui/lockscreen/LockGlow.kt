@@ -11,17 +11,22 @@
 
 package com.music.spotui.lockscreen
 
+import android.Manifest
 import android.app.WallpaperManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.drawable.BitmapDrawable
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import androidx.core.graphics.drawable.toBitmap
 import java.io.File
 import java.io.FileOutputStream
 
@@ -41,6 +46,7 @@ object LockGlow {
     private const val PREFS = "spotishit_lockglow"
     private const val KEY_ENABLED = "enabled"
     private const val KEY_LYRICS = "lyrics"
+    private const val KEY_OWN_PICTURE = "own_picture"
 
     /** In [CONFIG_FILE]: whether a battery saving mode is chosen, in which the glow holds still. */
     internal const val KEY_SAVING = "saving"
@@ -191,8 +197,16 @@ object LockGlow {
         WallpaperManager.getInstance(context).wallpaperInfo?.component == component(context)
     }.getOrDefault(false)
 
-    /** True when Android lets this app read the current wallpaper. */
-    fun canReadWallpaper(): Boolean = Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()
+    /** True when the listener has allowed "All files access", which reading the wallpaper requires. */
+    fun hasFilesAccess(): Boolean = Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()
+
+    /**
+     * True when Android lets this app read the current wallpaper. Android 13 and later require
+     * access to photos besides "All files access"; with one of them the read is refused.
+     */
+    fun canReadWallpaper(context: Context): Boolean = hasFilesAccess() &&
+        (Build.VERSION.SDK_INT < 33 ||
+            context.checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED)
 
     /**
      * Copies the current lock screen and home screen wallpapers into [folder]. Returns true when
@@ -200,33 +214,55 @@ object LockGlow {
      * is showing, since that is not the user's picture.
      */
     fun rememberCurrentWallpaper(context: Context): Boolean {
-        if (!canReadWallpaper()) return false
+        if (!canReadWallpaper(context)) return false
         val manager = WallpaperManager.getInstance(context)
         val homeIsOurs = activeOnHomeScreen(context)
         val lockIsOurs = activeOnLockScreen(context)
-        val home = if (homeIsOurs) null else readWallpaper(manager, WallpaperManager.FLAG_SYSTEM)
+        val home = if (homeIsOurs) null else readWallpaper(manager, WallpaperManager.FLAG_SYSTEM) ?: standardWallpaper(manager)
         // When the lock screen shares the home wallpaper, Android has no separate lock picture.
         val lock = if (lockIsOurs) null else readWallpaper(manager, WallpaperManager.FLAG_LOCK) ?: home
         var saved = false
         if (lock != null) saved = savePicture(context, LOCK_PICTURE, lock)
         if (home != null) savePicture(context, HOME_PICTURE, home)
         Log.i(TAG, "remembered wallpaper lock=${lock != null} home=${home != null}")
-        if (saved) changedPictures(context)
+        if (saved) {
+            prefs(context).edit().putBoolean(KEY_OWN_PICTURE, false).apply()
+            changedPictures(context)
+        }
         return saved
     }
+
+    /**
+     * The picture of the home screen when Android has no file for it, which is so for the wallpaper
+     * the phone came with. Null for a live wallpaper, which is a program and has no picture.
+     */
+    private fun standardWallpaper(manager: WallpaperManager): Bitmap? = runCatching {
+        if (manager.wallpaperInfo != null) return null
+        val picture = manager.drawable ?: manager.builtInDrawable ?: return null
+        (picture as? BitmapDrawable)?.bitmap ?: picture.toBitmap(
+            picture.intrinsicWidth.takeIf { it > 0 } ?: Resources.getSystem().displayMetrics.widthPixels,
+            picture.intrinsicHeight.takeIf { it > 0 } ?: Resources.getSystem().displayMetrics.heightPixels,
+        )
+    }.onFailure { Log.w(TAG, "standard wallpaper not readable: ${it.javaClass.simpleName} ${it.message}") }.getOrNull()
 
     private fun readWallpaper(manager: WallpaperManager, which: Int): Bitmap? = runCatching {
         manager.getWallpaperFile(which)?.use { descriptor ->
             BitmapFactory.decodeFileDescriptor(descriptor.fileDescriptor)
         }
-    }.onFailure { Log.w(TAG, "wallpaper $which not readable: ${it.javaClass.simpleName}") }.getOrNull()
+    }.onFailure { Log.w(TAG, "wallpaper $which not readable: ${it.javaClass.simpleName} ${it.message}") }.getOrNull()
 
     /** Saves a picture the user chose for both screens that have no picture yet (lock always). */
     fun rememberPicture(context: Context, picture: Bitmap): Boolean {
         val saved = savePicture(context, LOCK_PICTURE, picture)
-        if (saved) changedPictures(context)
+        if (saved) {
+            prefs(context).edit().putBoolean(KEY_OWN_PICTURE, true).apply()
+            changedPictures(context)
+        }
         return saved
     }
+
+    /** Whether the remembered picture is one the listener chose, and not a copy of the wallpaper. */
+    fun ownPicture(context: Context): Boolean = prefs(context).getBoolean(KEY_OWN_PICTURE, false)
 
     private fun savePicture(context: Context, name: String, picture: Bitmap): Boolean = runCatching {
         val screen = context.resources.displayMetrics

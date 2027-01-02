@@ -73,8 +73,8 @@ public class SettingsIndexTest {
         assertNear("lyrics", "Show lyrics", 3);
         assertFirst("widget", "Widgets");
         assertFirst("theme", "Customize");
-        assertFirst("colours", "Colours");
-        assertFirst("colors", "Colours");
+        assertFirst("colours", "Colors");
+        assertFirst("colors", "Colors");
         assertFirst("skip silence", "Skip silence");
         assertFirst("wifi", "Wi-Fi quality");
         assertFirst("lock screen", "Lock screen");
@@ -95,8 +95,10 @@ public class SettingsIndexTest {
     public void typosAndSpellingStillFindTheSetting() {
         assertFirst("equalzer", "Equalizer");
         assertFirst("crosfade", "Crossfade");
-        assertFirst("normalize", "Volume levelling");
-        assertNear("favorites", "Keep favourites whole on Wi-Fi", 3);
+        assertFirst("normalize", "Volume leveling");
+        assertFirst("volume levelling", "Volume leveling");
+        assertNear("favourites", "Keep favorites whole on Wi-Fi", 3);
+        assertNear("favorites", "Keep favorites whole on Wi-Fi", 3);
     }
 
     @Test
@@ -127,14 +129,12 @@ public class SettingsIndexTest {
 
     @Test
     public void titlesAndPageNamesAppearInTheAppSources() throws IOException {
-        StringBuilder all = new StringBuilder();
-        collect(sources(), all);
-        String text = all.toString();
         Set<String> missing = new java.util.TreeSet<>();
         for (SettingsSearch.Entry entry : SettingsIndex.entries()) {
-            if (!text.contains('"' + entry.title + '"')) missing.add(entry.title);
-            for (String part : entry.path) if (!text.contains('"' + part + '"')) missing.add(part);
+            missing.add(entry.title);
+            missing.addAll(Arrays.asList(entry.path));
         }
+        removeFound(sources(), missing);
         for (String word : SettingsIndex.SUGGESTIONS) if (titles(word, 1).isEmpty()) missing.add("suggestion " + word);
         if (!missing.isEmpty()) fail("not found as a string in the app sources (renamed?): " + missing);
     }
@@ -157,15 +157,17 @@ public class SettingsIndexTest {
         throw new AssertionError("app sources not found from " + new File("").getAbsolutePath());
     }
 
-    private static void collect(File dir, StringBuilder out) throws IOException {
+    /** Takes the names that a source file holds as a string out of {@code names}. One file at a time, as all of them together fill the memory. */
+    private static void removeFound(File dir, Set<String> names) throws IOException {
         File[] files = dir.listFiles();
         if (files == null) return;
         for (File file : files) {
             if (file.isDirectory()) {
-                collect(file, out);
+                removeFound(file, names);
             } else if ((file.getName().endsWith(".java") || file.getName().endsWith(".kt"))
                     && !file.getName().equals("SettingsIndex.java")) {
-                out.append(read(file)).append('\n');
+                String text = read(file);
+                names.removeIf(name -> text.contains('"' + name + '"'));
             }
         }
     }

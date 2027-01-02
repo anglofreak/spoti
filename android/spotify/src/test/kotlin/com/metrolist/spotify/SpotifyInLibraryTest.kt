@@ -29,6 +29,14 @@ class SpotifyInLibraryTest {
     }
 
     @Test
+    fun aTrackInLikedSongsOrAPlaylistIsAdded() {
+        val answer = """{"data":{"lookup":[{"__typename":"TrackResponseWrapper","data":{"__typename":"Track","isCurated":true}},
+            {"data":{"__typename":"Track","isCurated":false}},{"__typename":"NotFound"}]}}"""
+        assertEquals(listOf(true, false, false), LibraryCatalog.parseAdded(Json.parseToJsonElement(answer).jsonObject, 3))
+        assertThrows(Spotify.SpotifyException::class.java) { LibraryCatalog.parseAdded(Json.parseToJsonElement(answer).jsonObject, 2) }
+    }
+
+    @Test
     fun anAnswerThatDoesNotFitTheQuestionIsAnError() {
         assertThrows(Spotify.SpotifyException::class.java) { read("""{"data":{"lookup":[]}}""", 1) }
         assertThrows(Spotify.SpotifyException::class.java) { read("""{"data":{}}""", 1) }

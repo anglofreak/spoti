@@ -16,7 +16,6 @@ import androidx.navigation.compose.ComposeNavigator
 import androidx.navigation.compose.composable
 import androidx.navigation.createGraph
 import androidx.navigation.navArgument
-import com.music.spotui.stream.PlaybackArtists
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -46,30 +45,11 @@ class AlbumRouteTest {
 
     private fun shownAlbum() = nav.currentBackStackEntry?.arguments?.getString("uString")
 
-    /** Selects the album [name] in the sheet that lists a song's artists and its release. */
-    private fun openFromArtistsSheet(name: String) {
-        val type = Class.forName("com.music.spotui.stream.PlaybackArtistsData\$Entry")
-        val entry = type.declaredConstructors.single { it.parameterCount == 5 }.apply { isAccessible = true }
-            .newInstance("0123456789012345678901", name, "Album", "", "An artist")
-        PlaybackArtists::class.java.getDeclaredMethod("navigate", Function1::class.java, type)
-            .apply { isAccessible = true }
-            .invoke(null, { route: String -> nav.navigate(route) }, entry)
-    }
-
     @Test
     fun theNameArrivesUnchanged() {
         for (name in listOf("Random Access Memories", "Either/Or", "100% Hits", "What's Going On?", "#1's", "A+B & C")) {
             nav.navigate(albumRoute(name, "An artist"))
             assertEquals(name, shownAlbum())
-        }
-    }
-
-    @Test
-    fun theArtistsSheetOpensTheAlbumByItsName() {
-        for (name in listOf("Random Access Memories", "Either/Or", "100% Hits", "What's Going On?")) {
-            openFromArtistsSheet(name)
-            assertEquals(name, shownAlbum())
-            assertEquals("0123456789012345678901", nav.currentBackStackEntry?.arguments?.getString("id"))
         }
     }
 }

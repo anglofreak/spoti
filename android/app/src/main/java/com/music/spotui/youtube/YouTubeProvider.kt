@@ -37,6 +37,7 @@ import com.music.spotui.plugin.api.v1.StreamResult
 import com.music.spotui.plugin.api.v1.TrackDescriptor
 import com.music.spotui.plugin.host.PluginHostError
 import com.music.spotui.plugin.host.PluginHostResult
+import com.music.spotui.plugin.host.match.RecordingIdentity
 import com.music.spotui.plugin.host.media.PluginStreamBridge
 import com.music.spotui.plugin.host.media.RangedReadDataSource
 import com.music.spotui.plugin.host.registry.BuiltInProvider
@@ -94,15 +95,31 @@ internal class YouTubeProvider(context: Context) : BuiltInProvider {
         EngineSongs.youTubeId(track.uri)?.let { named ->
             return@reported MatchResult(matched = true, providerTrackId = named, displayLabel = displayName)
         }
-        val upload = uploadOf(track)
-        MatchResult(
-            matched = true,
-            providerTrackId = upload.videoId,
-            matchedTitle = upload.title,
-            matchedArtists = upload.artists,
-            matchedDurationMs = upload.durationMs,
-            displayLabel = displayName,
-        )
+        val allowExplicitMismatch = RecordingIdentity.allowsOtherVersion(track)
+        when (val result = recordingResultOf(track, allowExplicitMismatch)) {
+            is YouTubeTrackMatch.RecordingResult.Found -> {
+                val upload = result.candidate
+                MatchResult(
+                    matched = true,
+                    providerTrackId = upload.videoId,
+                    matchedTitle = upload.title,
+                    matchedArtists = upload.artists,
+                    matchedDurationMs = upload.durationMs,
+                    displayLabel = displayName,
+                    extras = Bundle().apply {
+                        upload.explicit?.let { putBoolean(RecordingIdentity.EXTRA_MATCHED_EXPLICIT, it) }
+                    },
+                )
+            }
+            YouTubeTrackMatch.RecordingResult.ExplicitMismatch -> MatchResult(
+                matched = false,
+                extras = Bundle().apply { putBoolean(RecordingIdentity.EXTRA_EXPLICIT_MISMATCH, true) },
+            )
+            YouTubeTrackMatch.RecordingResult.NetworkFailed ->
+                throw NotServed(ErrorCode.ERROR_NETWORK, "The YouTube search failed")
+            YouTubeTrackMatch.RecordingResult.NotFound ->
+                throw NotServed(ErrorCode.ERROR_NOT_FOUND, "YouTube has no upload of this song")
+        }
     }
 
     override suspend fun resolveStream(track: TrackDescriptor, previousMatch: MatchResult?): PluginHostResult<StreamResult> =
@@ -138,18 +155,30 @@ internal class YouTubeProvider(context: Context) : BuiltInProvider {
 
     /** The upload of [track] to read: its song upload, or a video of the same length. */
     private suspend fun uploadOf(track: TrackDescriptor): YouTubeTrackMatch.Candidate {
+        val allowExplicitMismatch = RecordingIdentity.allowsOtherVersion(track)
+        return when (val result = recordingResultOf(track, allowExplicitMismatch)) {
+            is YouTubeTrackMatch.RecordingResult.Found -> result.candidate
+            YouTubeTrackMatch.RecordingResult.ExplicitMismatch ->
+                throw NotServed(ErrorCode.ERROR_NOT_FOUND, RecordingIdentity.EXPLICIT_MISMATCH_MARKER)
+            YouTubeTrackMatch.RecordingResult.NetworkFailed ->
+                throw NotServed(ErrorCode.ERROR_NETWORK, "The YouTube search failed")
+            YouTubeTrackMatch.RecordingResult.NotFound ->
+                throw NotServed(ErrorCode.ERROR_NOT_FOUND, "YouTube has no upload of this song")
+        }
+    }
+
+    private suspend fun recordingResultOf(
+        track: TrackDescriptor,
+        allowExplicitMismatch: Boolean,
+    ): YouTubeTrackMatch.RecordingResult {
         val target = YouTubeTrackMatch.Target(
             trackId = track.spotifyTrackId ?: track.spotishitTrackId,
             title = track.title,
             artist = track.artists.joinToString(", "),
             durationMs = track.durationMs,
+            explicit = RecordingIdentity.statedExplicit(track),
         )
-        YouTubeTrackMatch.recording(appContext, target)?.let { return it }
-        // A search that was answered is remembered as a miss; one that failed is not.
-        if (YouTubeTrackMatch.knownRecording(target) == null) {
-            throw NotServed(ErrorCode.ERROR_NETWORK, "The YouTube search failed")
-        }
-        throw NotServed(ErrorCode.ERROR_NOT_FOUND, "YouTube has no upload of this song")
+        return YouTubeTrackMatch.recordingResult(appContext, target, allowExplicitMismatch)
     }
 
     private suspend fun soundOf(videoId: String, lowData: Boolean, aacOnly: Boolean): SongPlaybackData =

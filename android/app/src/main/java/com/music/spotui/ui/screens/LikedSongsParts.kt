@@ -17,6 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,9 +37,11 @@ import com.music.spotui.downloads.KeptDownloadSync
 import com.music.spotui.downloads.KeptDownloads
 import com.music.spotui.playlistedit.PlaylistEdit
 import com.music.spotui.playlistedit.PlaylistPicker
+import com.music.spotui.queue.QueueTools
 import com.music.spotui.stream.DownloadPanel
 import com.music.spotui.stream.Lang
 import com.music.spotui.stream.NativePrefetch
+import com.music.spotui.tags.SongTags
 import com.music.spotui.ui.components.MenuGlyphs
 import com.music.spotui.ui.create.NamePlaylistScreen
 import com.music.spotui.ui.viewmodel.LikedSongsViewModel
@@ -51,12 +54,15 @@ internal class ShownLikedSongs(
     val all: List<SongsModel>,
     /** Those that the page works with: all of them, or the songs of the chosen genre. */
     val songs: List<SongsModel>,
-    /** Null for the moment in which a genre chosen earlier is read. */
+    /** Null for the moment in which a genre chosen earlier, or what the order needs, is read. */
     val filter: LikedFilter.State?,
     /** The rows shown are the first ones only. */
     val arriving: Boolean,
 ) {
     val genre: Filter? get() = filter?.chosen
+
+    /** The listener's own tag that is chosen in place of a genre. */
+    val ownTag: String? get() = filter?.ownTag
 }
 
 /** Loads Liked Songs when the page opens and when the connection returns, and what goes with them; [filtering] says that the genres are open. */
@@ -79,6 +85,10 @@ internal fun KeepLikedSongsRead(model: LikedSongsViewModel, liked: ShownLikedSon
     // The songs' tags are only read for a listener who uses the filter.
     LaunchedEffect(all, filtering, liked.genre) {
         if (all.isNotEmpty() && (filtering || liked.genre != null)) model.filter.look(all)
+    }
+    val ownTags by SongTags.revision.collectAsState()
+    LaunchedEffect(all, ownTags) {
+        if (all.isNotEmpty()) model.filter.lookForOwn(all)
     }
 }
 
@@ -148,13 +158,16 @@ internal class LikedSongsActions(
 
     /** Plays row [index] of the rows [shown]. */
     fun playRow(shown: List<SongsModel>, index: Int) {
-        model.updateQueue(shown)
-        start(shown[index], index)
+        val picked = shown.getOrNull(index) ?: return
+        com.music.spotui.ui.components.SongTapAsk.handle(picked) {
+            model.updateQueue(shown)
+            start(picked, index, picked = true)
+        }
     }
 
-    private fun start(song: SongsModel, index: Int) {
+    private fun start(song: SongsModel, index: Int, picked: Boolean = false) {
         model.updateSongState(song.coverUri, song.title, song.singer, true, song.id, index, "Liked Songs")
-        SongPlayer.playChosen(song.url, context)
+        if (picked) SongPlayer.playPicked(song.url, context) else SongPlayer.playChosen(song.url, context)
         NativePrefetch.row(song)
     }
 
@@ -222,14 +235,14 @@ internal fun rememberLikedSongsView(): LikedSongsView {
 
 /** The tool chips under the header, as in the official app. */
 internal fun likedSongsTools(liked: ShownLikedSongs, view: LikedSongsView, sort: PlaylistSort): List<PlaylistTool> = buildList {
-    val genre = liked.genre
     add(PlaylistTool(Lang.t("Add"), PlaylistGlyphs.Plus) { PlaylistEdit.openAddToLiked(liked.all.map { it.spotifyTrackId }) })
-    if (liked.filter?.filters?.isNotEmpty() == true) {
-        // Once the list of genres is closed, the chip names the chosen one.
-        val picked = genre != null && !view.filtering
+    val chosen = liked.ownTag?.let { Lang.name(it) } ?: liked.genre?.title
+    if (liked.filter?.filters?.isNotEmpty() == true || liked.filter?.ownTags?.isNotEmpty() == true) {
+        // Once the list of genres and tags is closed, the chip names the chosen one.
+        val picked = chosen != null && !view.filtering
         add(
             PlaylistTool(
-                label = if (picked) genre.title else Lang.t("Filter"),
+                label = if (picked) chosen else Lang.t("Filter"),
                 icon = MenuGlyphs.Sliders,
                 on = view.filtering,
                 picked = picked,
@@ -237,7 +250,7 @@ internal fun likedSongsTools(liked: ShownLikedSongs, view: LikedSongsView, sort:
             ),
         )
     }
-    if (genre != null && liked.songs.isNotEmpty()) {
+    if (chosen != null && liked.songs.isNotEmpty()) {
         add(PlaylistTool(Lang.t("Make this a playlist"), MenuGlyphs.Notes) { view.naming = true })
     }
     add(PlaylistTool(sort.label(), PlaylistGlyphs.Sort) { view.sorting = true })
@@ -252,10 +265,15 @@ internal fun OpenLikedSongsSheets(liked: ShownLikedSongs, view: LikedSongsView) 
     val context = LocalContext.current
     if (view.naming) {
         NamePlaylistScreen(
-            initial = liked.genre?.title.orEmpty(),
+            initial = liked.ownTag ?: liked.genre?.title.orEmpty(),
             onCreated = { id, name ->
                 view.naming = false
-                PlaylistPicker.fillNew(context, liked.songs, id, name)
+                if (liked.ownTag == null) {
+                    PlaylistPicker.fillNew(context, liked.songs, id, name)
+                } else {
+                    // Own tags are also on songs that are not in the catalog; those are kept on this phone.
+                    QueueTools.fillNewPlaylist(context, QueueTools.saveableForPlaylist(liked.songs), id, name)
+                }
             },
             onDismiss = { view.naming = false },
         )

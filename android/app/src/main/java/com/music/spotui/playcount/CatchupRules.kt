@@ -11,6 +11,7 @@
 
 package com.music.spotui.playcount
 
+import com.music.spotui.ui.SpotifyAgain
 import kotlin.math.max
 import kotlin.math.min
 
@@ -70,8 +71,22 @@ object CatchupRules {
     /** Plays waiting longer than this are let go: Spotify would record them long after they happened. */
     const val MAX_AGE_MS = 60L * 24 * 60 * 60_000L
 
-    /** What Catchup says while its plays wait for the night. */
+    /** What Catchup waits for; the Catchup page explains each of them ([CatchupWords]). */
     const val WAITS_FOR_BEDTIME = "Waiting for bedtime"
+    const val OFF = "Spotify Catchup is off"
+    const val NOT_COUNTING = "Count plays on Spotify is off"
+    const val SIGN_IN = "Sign in to Spotify to catch up"
+    const val WHILE_LISTENING = "Waiting while you listen"
+    const val OFFLINE = "Waiting for a connection"
+    const val WEAK = "Waiting for a steadier connection"
+    const val DATA_SAVER = "Waiting for Wi-Fi (Data saver is on)"
+    const val FOR_WIFI = "Waiting for Wi-Fi"
+    const val BATTERY_SAVER = "Waiting while battery saver is on"
+    const val BATTERY_LOW = "Waiting for more battery"
+    const val OTHER_DEVICE = "Waiting while Spotify plays on another device"
+    const val NO_WEBVIEW = "This phone's WebView can't play Spotify"
+    const val PAUSED = "Paused"
+    const val GETTING_READY = "Getting ready"
 
     /** One part of a listen: the track was heard from [startMs] to [endMs]. */
     data class Segment(val startMs: Long, val endMs: Long) {
@@ -230,6 +245,8 @@ object CatchupRules {
         val enabled: Boolean,
         val countingOn: Boolean,
         val signedIn: Boolean,
+        /** Whether Spotify no longer accepts the saved login. */
+        val loginRefused: Boolean = false,
         val online: Boolean,
         val steady: Boolean,
         val metered: Boolean,
@@ -252,20 +269,21 @@ object CatchupRules {
      * manual start ("Catch up now") passes the Wi-Fi, bedtime and battery saver checks, never the others.
      */
     fun blocker(c: Conditions): String? = when {
-        !c.enabled -> "Spotify Catchup is off"
-        !c.countingOn -> "Count plays on Spotify is off"
-        !c.signedIn -> "Sign in to Spotify to catch up"
-        c.listening -> "Waiting while you listen"
-        !c.online -> "Waiting for a connection"
-        !c.steady -> "Waiting for a steadier connection"
-        c.dataSaver -> "Waiting for Wi-Fi (Data saver is on)"
-        c.metered && !c.mobileAllowed && !c.manual -> "Waiting for Wi-Fi"
+        !c.enabled -> OFF
+        !c.countingOn -> NOT_COUNTING
+        !c.signedIn -> SIGN_IN
+        c.loginRefused -> SpotifyAgain.SIGNED_OUT
+        !c.online -> OFFLINE
+        c.listening -> WHILE_LISTENING
+        !c.steady -> WEAK
+        c.dataSaver -> DATA_SAVER
+        c.metered && !c.mobileAllowed && !c.manual -> FOR_WIFI
         c.beforeBedtime && !c.manual -> WAITS_FOR_BEDTIME
-        c.batterySaver && !c.manual -> "Waiting while battery saver is on"
-        c.batteryLow -> "Waiting for more battery"
-        c.otherDevicePlaying -> "Waiting while Spotify plays on another device"
+        c.batterySaver && !c.manual -> BATTERY_SAVER
+        c.batteryLow -> BATTERY_LOW
+        c.otherDevicePlaying -> OTHER_DEVICE
         c.backedOff && !c.manual -> "Taking a short break"
-        !c.pageSupported() -> "This phone's WebView can't play Spotify"
+        !c.pageSupported() -> NO_WEBVIEW
         else -> null
     }
 
@@ -275,6 +293,10 @@ object CatchupRules {
      * own, so while nothing changes the looks move from one to eight minutes apart.
      */
     fun waitMs(looks: Int): Long = 60_000L shl (looks - 3).coerceIn(0, 3)
+
+    /** [pending] with the plays of earlier logins of the same user, told by [sameUser], given to the login [owner]. */
+    fun givenTo(pending: List<CatchupStore.Entry>, owner: String, sameUser: (owner: String) -> Boolean): List<CatchupStore.Entry> =
+        pending.map { if (it.owner != owner && sameUser(it.owner)) it.copy(owner = owner) else it }
 
     /** "1 play" or "N plays". */
     fun plays(count: Int): String = if (count == 1) "1 play" else "$count plays"

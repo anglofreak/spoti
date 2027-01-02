@@ -27,6 +27,8 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
 import java.io.RandomAccessFile
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -60,6 +62,9 @@ import okhttp3.Request
  * metered network only the bytes the player has already cached are read, so no data is spent.
  * Each advertisement found is added to the library. An Undo on a skipped part keeps that part,
  * here and in later episodes (`kept.bin`).
+ *
+ * A download is checked as soon as its file is complete ([clean]), and what the host added is cut out of
+ * the file when it accounts for the whole difference to the episode's length ([Mp3Cut]).
  *
  * Only MP3 files are read; other formats are left alone. Everything is stored on this device in
  * `no_backup/podcast-ads`, results in `spotishit_inserted_ad_results` and settings in
@@ -105,6 +110,12 @@ object InsertedAds {
     /** Found time may exceed the length difference by this much (catalog lengths are approximate). */
     private const val EXCESS_SLACK_MS = 45_000L
 
+    /** Parts are cut out of a downloaded file only when they are as long as the added time, give or take this much. */
+    private const val CUT_SLACK_MS = 3_000L
+
+    /** Storage that stays free while the shorter file is written beside the whole one. */
+    private const val SPARE_BYTES = 32L * 1024L * 1024L
+
     /** Library passes during reading, after this many new bytes. */
     private const val PASS_BYTES = 1_500_000L
 
@@ -138,6 +149,9 @@ object InsertedAds {
 
     /** How long the second copy may still take after the first one was read. */
     private const val COMPARE_WAIT_MS = 4L * 60_000L
+
+    /** How long the first copy may take while the second one is read beside it. */
+    private const val READ_WITH_FIRST_MS = 10L * 60_000L
 
     private val worker = Workers.single("SpotishitAds")
     private val copyWorker = Workers.single("SpotishitAdsCopy")
@@ -230,6 +244,61 @@ object InsertedAds {
         begin(context, episodeId, file.path, expectedMs, file)
     }
 
+    /** How a check of a downloaded file ended. */
+    internal enum class Cleaned {
+        /** The parts are cut out of the file. */
+        CUT,
+
+        /** Nothing was added, or it was found and is skipped when the episode plays, or the file cannot be read. */
+        DONE,
+
+        /** Parts are missing, because there was no unmetered network or no answer; a later check can find them. */
+        LATER,
+    }
+
+    /**
+     * Looks for inserted advertisements in the complete [file] of [episodeId], which does not play, and cuts
+     * them out. [address] is where the file came from; a second copy is requested only on an unmetered network
+     * and only when the file is longer than the episode ([expectedMs]) by more than what is found without it.
+     *
+     * The file is changed only when the parts found are as long as that difference. Otherwise it stays whole,
+     * and what was found is skipped when the episode plays, where Undo brings a part back. Blocks the calling
+     * thread; [stopped] is asked while it reads.
+     */
+    internal fun clean(context: Context, episodeId: String, file: File, address: String, expectedMs: Long, stopped: () -> Boolean = { false }): Cleaned {
+        val app = context.applicationContext
+        if (!enabled(app) || !file.isFile) return Cleaned.DONE
+        val job = Job(app, episodeId, address, expectedMs, file, playing = false, stopped = stopped)
+        job.run()
+        val check = job.checked ?: return if (job.unreadable) Cleaned.DONE else Cleaned.LATER
+        if (check.missingMs > CUT_SLACK_MS) return Cleaned.LATER
+        if (check.ranges.isEmpty() || !check.exact || stopped()) return Cleaned.DONE
+        if (file.parentFile.let { it == null || it.usableSpace < file.length() + SPARE_BYTES }) return Cleaned.DONE
+        val shorter = File(file.parentFile, file.name + ".cut")
+        if (!Mp3Cut.write(file, check.frames, check.ranges, shorter)) {
+            Log.w(TAG, "$episodeId: the parts could not be cut out; they are skipped")
+            return Cleaned.DONE
+        }
+        val before = file.length()
+        // From here on the file has no such parts, and a result for its old form would skip the wrong ones.
+        forget(app, episodeId)
+        val replaced = !stopped() && runCatching { Files.move(shorter.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING) }.isSuccess
+        if (!replaced) {
+            shorter.delete()
+            return Cleaned.LATER
+        }
+        Log.i(TAG, "$episodeId: ${check.ranges.size} part(s) cut out, ${(before - file.length()) / 1024} KB")
+        Mp3Cut.read(file)?.let { store(app, episodeId, it, emptyList()) }
+        return Cleaned.CUT
+    }
+
+    /** Stores the result for the file of [frames]: the [ranges] to skip and a few frames that recognise the file. */
+    private fun store(context: Context, episodeId: String, frames: Mp3FrameHashes, ranges: List<LongRange>) {
+        val count = frames.count
+        val picks = (listOf(0, 1, 2) + List(SAMPLES) { it * (count - 1) / (SAMPLES - 1).coerceAtLeast(1) }).distinct().filter { it in 0 until count }
+        store(context, episodeId, frames.bytesRead, ranges, picks.map { frames.offset(it) to frames.hash(it) })
+    }
+
     private fun begin(context: Context, episodeId: String, url: String, expectedMs: Long, file: File?) {
         val running = current
         if (running != null && !running.cancelled && !running.finished && running.episodeId == episodeId && running.url == url) return
@@ -277,6 +346,15 @@ object InsertedAds {
      */
     @JvmStatic
     fun toCatalogMs(fileMs: Long): Long = toCatalogMs(fileMs, currentRanges())
+
+    /** [toCatalogMs] for the file that plays now, also after another copy of the episode has taken over. */
+    internal fun catalogClock(): (Long) -> Long {
+        val ranges = currentRanges()
+        return { toCatalogMs(it, ranges) }
+    }
+
+    /** Whether the episode that plays comes from the publisher's file, to which its host may have added parts. */
+    internal fun playsFile(): Boolean = SongPlayer.currentSource in FILE_SOURCES
 
     /** Converts a catalog time (a transcript line or a chapter) to the position in the playing file. */
     @JvmStatic
@@ -343,9 +421,20 @@ object InsertedAds {
         val expectedMs: Long,
         /** The downloaded file the player plays, or null when it streams from [url]. */
         val file: File?,
+        /** Whether the episode plays. Otherwise nothing is published, and [checked] holds what was found. */
+        val playing: Boolean = true,
+        private val stopped: () -> Boolean = { false },
     ) : Runnable {
         @Volatile
         var cancelled = false
+            get() = field || stopped()
+
+        /** What was found in a file that was read to its end, and whether that is all that was added to it. */
+        class Check(val frames: Mp3FrameHashes, val ranges: List<IntRange>, val exact: Boolean, val missingMs: Long)
+
+        var checked: Check? = null
+            private set
+        val unreadable: Boolean get() = frames.unsupported
 
         @Volatile
         var finished = false
@@ -370,7 +459,7 @@ object InsertedAds {
         private fun stillPlaying(): Boolean =
             SongPlayer.currentRequest.removePrefix("episode:").substringBefore('?') == episodeId
 
-        private fun active(): Boolean = !cancelled && stillPlaying()
+        private fun active(): Boolean = !cancelled && (!playing || stillPlaying())
 
         override fun run() {
             try {
@@ -385,11 +474,12 @@ object InsertedAds {
 
         private fun work() {
             val cache = PlaybackCache.cache(app)
-            if (reuseStored(cache)) return
+            if (playing && reuseStored(cache)) return
             val unmetered = unmetered(app)
-            val playerMs = waitFor(5_000L) { observedDurationMs.takeIf { observedEpisode == episodeId && it > 0L } } ?: 0L
+            val playerMs = if (!playing) 0L else waitFor(5_000L) { observedDurationMs.takeIf { observedEpisode == episodeId && it > 0L } } ?: 0L
             val excessMs = if (expectedMs > 0L && playerMs > 0L) playerMs - expectedMs else -1L
-            val compare = unmetered && compareEnabled(app) && (excessMs < 0L || excessMs >= COMPARE_MIN_UNEXPLAINED_MS)
+            // The length of a file that does not play is known once it was read, which takes a moment only.
+            val compare = playing && unmetered && compareEnabled(app) && (excessMs < 0L || excessMs >= COMPARE_MIN_UNEXPLAINED_MS)
             Log.i(
                 TAG,
                 "$episodeId: checking (${if (unmetered) "whole file" else "cached bytes only"}, file ${playerMs / 1000} s, " +
@@ -437,6 +527,9 @@ object InsertedAds {
             val excess = if (expectedMs > 0L && complete) frames.durationMs() - expectedMs else -1L
             var copyRanges = emptyList<IntRange>()
             var sandwichRanges = emptyList<IntRange>()
+            if (!playing && complete && unmetered && compareEnabled(app) && excess - explainedMs >= COMPARE_MIN_UNEXPLAINED_MS) {
+                second = SecondCopy(this).also { it.run() }
+            }
             val copyJob = second
             if (copyJob != null) {
                 if (excess >= 0L && excess - explainedMs < 10_000L) {
@@ -489,7 +582,11 @@ object InsertedAds {
                 .filter { it.last - it.first + 1 >= minFrames && frames.timeMs(it.last + 1) - frames.timeMs(it.first) <= MAX_AD_RUN_MS }
             learn(a, withoutKept(a, count, learned))
             rememberEpisode(a, count)
-            if (complete) store(ranges)
+            if (!complete) return
+            store(app, episodeId, frames, ranges.map { frames.timeMs(it.first)..frames.timeMs(it.last + 1) })
+            if (playing) return
+            val foundMs = msOf(ranges)
+            checked = Check(frames, ranges, exact = excess >= 0L && kotlin.math.abs(excess - foundMs) <= CUT_SLACK_MS, missingMs = excess - foundMs)
         }
 
         /**
@@ -669,6 +766,7 @@ object InsertedAds {
         }
 
         private fun show(ranges: List<IntRange>) {
+            if (!playing) return
             publish(episodeId, ranges.map { frames.timeMs(it.first)..frames.timeMs(it.last + 1) })
         }
 
@@ -779,13 +877,6 @@ object InsertedAds {
             }
         }
 
-        private fun store(ranges: List<IntRange>) {
-            val count = frames.count
-            val picks = (listOf(0, 1, 2) + List(SAMPLES) { it * (count - 1) / (SAMPLES - 1).coerceAtLeast(1) }).distinct().filter { it in 0 until count }
-            val samples = picks.map { frames.offset(it) to frames.hash(it) }
-            store(app, episodeId, frames.bytesRead, ranges.map { frames.timeMs(it.first)..frames.timeMs(it.last + 1) }, samples)
-        }
-
         /** Adds the frames of [startMs, endMs) to the kept library and drops library entries inside them. */
         fun keep(startMs: Long, endMs: Long) {
             val reader = frames
@@ -857,7 +948,7 @@ object InsertedAds {
             try {
                 if (stopped || job.cancelled) return
                 // A downloaded episode is compared with the file its publisher serves now.
-                val address = if (job.file == null) job.url else runBlocking { Podcasts.audioUrl(job.app, job.episodeId) }?.first ?: return
+                val address = if (job.file == null || !job.playing) job.url else runBlocking { Podcasts.audioUrl(job.app, job.episodeId) }?.first ?: return
                 val request = Request.Builder().url(address)
                     .header("User-Agent", "Spoti/${com.music.spotui.BuildConfig.VERSION_NAME} (Android; podcast comparison)")
                     .header("Accept-Encoding", "identity")
@@ -872,7 +963,9 @@ object InsertedAds {
                     val input = response.body.byteStream()
                     val buffer = ByteArray(64 * 1024)
                     var checked = 0L
+                    val until = System.currentTimeMillis() + COMPARE_WAIT_MS + READ_WITH_FIRST_MS
                     while (!stopped && !job.cancelled) {
+                        if (System.currentTimeMillis() > until) return
                         val n = input.read(buffer)
                         if (n < 0) break
                         copy.feed(buffer, 0, n)

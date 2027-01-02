@@ -31,9 +31,11 @@ import com.music.spotui.data.preferences.setLibraryCustomOrder
 import com.music.spotui.data.preferences.setLibraryPlaylistFilterActive
 import com.music.spotui.data.preferences.setLibrarySortOrder
 import com.music.spotui.data.preferences.setPodcastSortOrder
+import com.music.spotui.desk.DeskOrder
 import com.music.spotui.podcast.Podcasts
 import com.music.spotui.podcast.ShowDates
 import com.music.spotui.podcast.ShowInfo
+import kotlinx.coroutines.flow.drop
 
 /**
  * What the listener chose on the Library page: filters, search, order, and an order that is being
@@ -91,6 +93,13 @@ internal class LibraryView(
         ownerName = PlaylistOwnerFilter.ALL.name
     }
 
+    /** Shows only what is downloaded while the app is [on] Offline mode, and the filter from before afterwards. */
+    fun offline(on: Boolean) {
+        if (!on && filter != LibraryFilter.DOWNLOADED) return
+        filterName = (if (on) LibraryFilter.DOWNLOADED else firstFilter(context)).name
+        ownerName = PlaylistOwnerFilter.ALL.name
+    }
+
     fun closeSearch() {
         searchActive = false
         query = ""
@@ -137,6 +146,11 @@ internal class LibraryView(
         draftOrder = null
     }
 
+    /** A linked computer changed the saved order. */
+    fun readOrder() {
+        customOrder = getLibraryCustomOrder(context)
+    }
+
     fun restoreDefaultOrder() {
         customOrder = emptyList()
         sortName = LibrarySortOrder.RECENTS.name
@@ -148,6 +162,9 @@ internal class LibraryView(
         LibrarySortOrder.entries.firstOrNull { it.name == name } ?: LibrarySortOrder.RECENTS
 }
 
+/** The filter the Library opens with. */
+private fun firstFilter(context: Context) = if (isLibraryPlaylistFilterActive(context)) LibraryFilter.PLAYLISTS else LibraryFilter.ALL
+
 /** The choices of the Library page; those that are not settings survive the page being left as well. */
 @Composable
 internal fun rememberLibraryView(context: Context): LibraryView {
@@ -155,29 +172,28 @@ internal fun rememberLibraryView(context: Context): LibraryView {
     val searchActive = rememberSaveable { mutableStateOf(false) }
     val query = rememberSaveable { mutableStateOf("") }
     val filterName = rememberSaveable {
-        mutableStateOf((if (isLibraryPlaylistFilterActive(context)) LibraryFilter.PLAYLISTS else LibraryFilter.ALL).name)
+        mutableStateOf(firstFilter(context).name)
     }
     val ownerName = rememberSaveable { mutableStateOf(PlaylistOwnerFilter.ALL.name) }
     val sortName = rememberSaveable { mutableStateOf(getLibrarySortOrder(context)) }
     val podcastSortName = rememberSaveable { mutableStateOf(getPodcastSortOrder(context)) }
-    return remember { LibraryView(context, searchActive, query, sortSheetOpen, filterName, ownerName, sortName, podcastSortName) }
+    val view = remember { LibraryView(context, searchActive, query, sortSheetOpen, filterName, ownerName, sortName, podcastSortName) }
+    LaunchedEffect(view) { DeskOrder.taken.drop(1).collect { view.readOrder() } }
+    return view
 }
 
 /**
  * The followed podcast shows in [order], or null before they were read. They are read from the
- * account at most every few minutes; their newest episodes only for the order that needs them.
+ * account at most every few minutes, and so are the days of their [latest] episodes.
  */
 @Composable
-internal fun rememberFollowedShows(order: LibrarySortOrder): List<ShowInfo>? {
+internal fun rememberFollowedShows(order: LibrarySortOrder, latest: Map<String, Long>): List<ShowInfo>? {
     val context = LocalContext.current
     val followed by Podcasts.followed.collectAsState()
-    val latestEpisodes by ShowDates.latest.collectAsState()
-    val shows = remember(followed, order, latestEpisodes) {
-        followed?.let { sortedShows(it, order, latestEpisodes) }
-    }
-    LaunchedEffect(order == LibrarySortOrder.UPDATED) {
-        Podcasts.refreshFollowed(context)
-        if (order == LibrarySortOrder.UPDATED) ShowDates.refresh(context)
-    }
+    val shows = remember(followed, order, latest) { followed?.let { sortedShows(it, order, latest) } }
+    LaunchedEffect(Unit) { Podcasts.refreshFollowed(context) }
+    // A podcast that was followed just now gets its date as well.
+    val ids = remember(followed) { followed?.mapTo(HashSet()) { it.id } }
+    LaunchedEffect(ids) { if (ids != null) ShowDates.refresh(context) }
     return shows
 }

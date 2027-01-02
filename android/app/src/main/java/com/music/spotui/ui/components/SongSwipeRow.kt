@@ -64,6 +64,9 @@ fun SongSwipeRow(
     }
 }
 
+/** The colour behind a row that is swiped to the queue. */
+internal val QueueStripColor = Color(0xff1ed760)
+
 /** The strip that a swiped row uncovers, with the queue mark moving towards its middle. */
 @Composable
 private fun BoxScope.QueueStrip(swipe: QueueSwipe) {
@@ -71,7 +74,7 @@ private fun BoxScope.QueueStrip(swipe: QueueSwipe) {
         Modifier
             .matchParentSize()
             .drawWithContent { clipRect(right = swipe.offset) { this@drawWithContent.drawContent() } }
-            .background(Color(0xff1ed760)),
+            .background(QueueStripColor),
         contentAlignment = Alignment.CenterStart,
     ) {
         Icon(

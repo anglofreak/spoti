@@ -57,8 +57,14 @@ internal object WidgetLinks {
     /** Opens Search. */
     const val KIND_SEARCH = "search"
 
+    /** Listens to the music in the room and shows which song it is. */
+    const val KIND_RECOGNIZE = "recognize"
+
     /** Opens Settings > Appearance > Widgets. */
     const val KIND_WIDGET_SETTINGS = "widget_settings"
+
+    /** Opens the bedtime with its alarm. */
+    const val KIND_BEDTIME = "bedtime"
 
     /**
      * A tap intent that starts MainActivity with the destination in its extras. Each destination gets

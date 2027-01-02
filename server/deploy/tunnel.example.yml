@@ -1,0 +1,19 @@
+# Spotishit - an open music player framework.
+# Copyright (C) 2026 Spotishit contributors. Portions are derived from the
+# upstream projects listed in NOTICE.md, whose authors retain their copyright.
+#
+# This file is part of Spotishit and is distributed under the terms of the
+# GNU Affero General Public License version 3. See LICENSE and NOTICE.md in
+# the project root. Spotishit is not affiliated with, endorsed by, or
+# sponsored by any music streaming service.
+
+# An example of the rule in the configuration of cloudflared (config.yml). It stands above the last
+# rule, which answers everything else with 404. The first rule that fits is used.
+ingress:
+  # - the rules that are there already
+  - hostname: together.example.org
+    path: ^/(ws$|health$|sound/)
+    service: http://127.0.0.1:7780
+    originRequest:
+      connectTimeout: 5s
+  - service: http_status:404

@@ -12,12 +12,18 @@
 package com.music.spotui.stream
 
 import android.app.Application
+import android.content.Context
+import android.os.Looper
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.ExoPlayer
 import com.music.spotui.audio.BeatVisualizerAudioProcessor
 import com.music.spotui.audio.CrossfadeFilterAudioProcessor
 import com.music.spotui.cache.PlaybackCache
+import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.plugin.host.media.Media3StreamSource
 import com.music.spotui.plugin.host.media.ProducerLease
@@ -31,6 +37,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
@@ -141,6 +148,101 @@ class CrossfadeAbortTest {
 
         assertFalse(SongPlayer.isCrossfadeActive())
         assertNull(SongPlayer.standbyExoPlayer())
+    }
+
+    /** Its audio track stays open after the end, and the next song may get the only offloaded output. */
+    @Test
+    fun aPlayerThatPlayedToItsEndIsStoppedBeforeTheNextOneStarts() {
+        val calls = ArrayList<String>()
+        val offloaded = TrackSelectionParameters.DEFAULT.buildUpon().setAudioOffloadPreferences(
+            TrackSelectionParameters.AudioOffloadPreferences.Builder()
+                .setAudioOffloadMode(TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED).build(),
+        ).build()
+        val ended = Proxy.newProxyInstance(ExoPlayer::class.java.classLoader, arrayOf(ExoPlayer::class.java)) { _, method, _ ->
+            calls += method.name
+            when (method.name) {
+                "getPlaybackState" -> Player.STATE_ENDED
+                "getTrackSelectionParameters" -> offloaded
+                "hashCode" -> 1
+                "equals" -> true
+                else -> null
+            }
+        } as ExoPlayer
+        val current = SongPlayer::class.java.getDeclaredField("player").apply { isAccessible = true }
+        val before = current.get(SongPlayer)
+        current.set(SongPlayer, ended)
+        try {
+            val pending = pending(player(), null).also { set(it, "outgoing", ended) }
+            CrossfadeStart::class.java.getDeclaredMethod("stopOutgoing", pending.javaClass).apply { isAccessible = true }.invoke(null, pending)
+            assertTrue("stop" in calls)
+        } finally {
+            current.set(SongPlayer, before)
+        }
+    }
+
+    /** Some audio chips stay silent when the volume is raised while their output starts. */
+    @Test
+    fun aSongWithoutABlendHasItsFullVolumeBeforeItPlays() {
+        val calls = ArrayList<String>()
+        val incoming = Proxy.newProxyInstance(ExoPlayer::class.java.classLoader, arrayOf(ExoPlayer::class.java)) { self, method, arguments ->
+            if (method.name == "setVolume" || method.name == "setPlayWhenReady") calls += method.name + arguments[0]
+            when (method.name) {
+                "equals" -> self === arguments[0]
+                "hashCode" -> System.identityHashCode(self)
+                "getTrackSelectionParameters" -> TrackSelectionParameters.DEFAULT
+                "getPlaybackParameters" -> PlaybackParameters.DEFAULT
+                "getApplicationLooper" -> Looper.getMainLooper()
+                else -> when (method.returnType) {
+                    Int::class.javaPrimitiveType -> 0
+                    Long::class.javaPrimitiveType -> 0L
+                    Float::class.javaPrimitiveType -> 0f
+                    Boolean::class.javaPrimitiveType -> false
+                    else -> null
+                }
+            }
+        } as ExoPlayer
+        val pending = pending(incoming, null)
+        set(pending, "bundle", SongPlayer.NativePlayerBundle(incoming, CrossfadeFilterAudioProcessor(), BeatVisualizerAudioProcessor(1f)))
+        set(pending, "song", SongsModel(1, "Album", "Song", "Artist", "", "song"))
+        try {
+            CrossfadeStart::class.java.getDeclaredMethod("start", Context::class.java, pending.javaClass, Int::class.javaPrimitiveType)
+                .apply { isAccessible = true }.invoke(null, RuntimeEnvironment.getApplication(), pending, 0)
+            assertEquals(listOf("setVolume1.0", "setPlayWhenReadytrue"), calls.take(2))
+        } finally {
+            SongPlayer.cancelCrossfade()
+        }
+    }
+
+    /** The search used to end after 28 s as well, and the song then began with a silence instead of at once. */
+    @Test
+    fun onlyLoadingHasALimitNotTheSearchForASource() {
+        val waiting = pending(player(), null)
+        fun tooLong(after: Long) = ask("loadsTooLong", waiting, after)
+        assertTrue(tooLong(28_001L))
+        assertFalse(tooLong(28_000L))
+        set(waiting, "player", null)
+        assertFalse(tooLong(40_000L))
+    }
+
+    /** Nothing else ends a search, so an answer for another sign-in has to make way for a new attempt. */
+    @Test
+    fun anAnswerForAnotherSignInMakesWayForANewAttempt() {
+        val waiting = pending(player(), null)
+        set(waiting, "player", null)
+        set(waiting, "epoch", static("epoch"))
+        set(waiting, "bearer", NbStream.bearer())
+        set(waiting, "account", NativePrefetch.account())
+        static("pending", waiting)
+        assertFalse(ask("outdated", waiting))
+        set(waiting, "bearer", "another")
+        assertTrue(ask("outdated", waiting))
+        assertNull(static("pending"))
+    }
+
+    private fun ask(name: String, pending: Any, vararg now: Long): Boolean {
+        val types = listOf(pending.javaClass) + now.map { Long::class.javaPrimitiveType!! }
+        return CrossfadeStart::class.java.getDeclaredMethod(name, *types.toTypedArray()).apply { isAccessible = true }
+            .invoke(null, pending, *now.toTypedArray()) as Boolean
     }
 
     private fun source(lease: ProducerLease) = Media3StreamSource(

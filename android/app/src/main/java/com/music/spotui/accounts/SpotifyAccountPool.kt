@@ -462,6 +462,72 @@ object SpotifyAccountPool {
         Log.i(TAG, "Removed an added Spotify account; ${addedCount()} remain")
     }
 
+    /**
+     * Makes the added account [id] the main one, whose library the app shows and whose plays count.
+     * The account that was main takes its place in the list, so the two can be switched back; what
+     * rests or was used up for either of them stays with it. The list holds both while the session
+     * changes, so neither login is lost when the process ends in between. Runs off the main thread.
+     * Returns false when there is no such account or it is signed out.
+     */
+    fun makeMain(context: Context, id: String): Boolean {
+        install(context)
+        val app = context.applicationContext
+        val session = com.music.spotui.data.api.SpotifySession
+        val oldDc = session.spDc(app)
+        val oldKey = session.spKey(app)
+        val refused = SpotifyTokenProvider.sessionRefused.value
+        if (oldDc.isNotBlank()) resolveMainUserId(app)
+        val oldId = UUID.randomUUID().toString()
+        val next: Stored
+        synchronized(lock) {
+            next = accounts.firstOrNull { it.id == id && it.health != Health.SIGNED_OUT } ?: return false
+            if (oldDc.isNotBlank()) {
+                accounts.add(
+                    accounts.indexOf(next) + 1,
+                    Stored(
+                        id = oldId,
+                        label = com.music.spotui.data.api.ProfileCache.name?.takeIf { it.isNotBlank() } ?: "Spotify account",
+                        userId = mainUserId,
+                        imageUrl = com.music.spotui.data.api.ProfileCache.imageUrl.orEmpty(),
+                        addedAtMs = System.currentTimeMillis(),
+                        spDc = oldDc,
+                        spKey = oldKey,
+                        health = if (refused) Health.SIGNED_OUT else Health.READY,
+                    ),
+                )
+            }
+        }
+        save(app)
+        session.setSession(app, next.spDc, next.spKey)
+        synchronized(lock) { accounts.remove(next) }
+        minted.remove(id)
+        assigned.clear()
+        lastIssued.clear()
+        val moved = HashMap<String, Long>()
+        for (key in cooldowns.keys.toList()) {
+            val owner = key.substringAfterLast('|')
+            val now = if (owner == MAIN_ID) oldId else if (owner == id) MAIN_ID else continue
+            cooldowns.remove(key)?.let { moved[key.substringBeforeLast('|') + "|" + now] = it }
+        }
+        cooldowns.putAll(moved)
+        swap(speculative, id, oldId)
+        swap(libraryUses, id, oldId)
+        mainUserId = next.userId
+        mainUserSession = next.spDc
+        save(app)
+        publish()
+        syncDirectAsync(app)
+        Log.i(TAG, "An added account is the main one now")
+        return true
+    }
+
+    /** What [uses] holds for the main account goes to [oldId], and what it holds for [id] to the main account. */
+    private fun <T : Any> swap(uses: ConcurrentHashMap<String, T>, id: String, oldId: String) {
+        val main = uses.remove(MAIN_ID)
+        uses.remove(id)?.let { uses[MAIN_ID] = it }
+        if (main != null) uses[oldId] = main
+    }
+
     /** Checks the account [id] again, for example after it was marked as signed out. */
     fun recheck(context: Context, id: String) {
         val stored = synchronized(lock) { accounts.firstOrNull { it.id == id } } ?: return

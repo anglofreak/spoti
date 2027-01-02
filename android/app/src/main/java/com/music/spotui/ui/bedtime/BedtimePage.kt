@@ -47,6 +47,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.music.spotui.bedtime.Bedtime
@@ -68,6 +69,8 @@ import com.music.spotui.ui.onboarding.ToggleRow
 import com.music.spotui.ui.onboarding.headingScrolls
 import com.music.spotui.ui.onboarding.riseIn
 import com.music.spotui.ui.theme.AppTitle
+import com.music.spotui.ui.window.fadedWhereItGoesOn
+import com.music.spotui.ui.window.toWindowEdge
 import kotlin.random.Random
 
 /** The question for a bedtime on the first start. [onDone] goes on, with or without one. */
@@ -102,7 +105,7 @@ internal fun BedtimeScreen(onBack: () -> Unit) {
     val stored by Bedtime.state(context).collectAsState()
     val plan = stored ?: BedtimePlan()
     Box(Modifier.fillMaxSize()) {
-        BedtimeFrame(plan, { Bedtime.set(context, it) }) {
+        BedtimeFrame(plan, { Bedtime.set(context, it) }, withAlarm = true) {
             if (plan.on) GhostButton(Lang.t("Turn off"), onClick = { Bedtime.set(context, plan.copy(on = false)) })
             else GlowButton(Lang.t("Turn on"), onClick = { Bedtime.set(context, plan.copy(on = true)) })
         }
@@ -128,21 +131,34 @@ internal fun bedtimeOption(open: () -> Unit): MenuOption {
 
 /** The dial above the title, what is done at night, and the [buttons]. */
 @Composable
-private fun BedtimeFrame(plan: BedtimePlan, onChange: (BedtimePlan) -> Unit, buttons: @Composable () -> Unit) {
+private fun BedtimeFrame(plan: BedtimePlan, onChange: (BedtimePlan) -> Unit, withAlarm: Boolean = false, buttons: @Composable () -> Unit) {
     val context = LocalContext.current
-    Box(Modifier.fillMaxSize().nightSky()) {
+    Box(Modifier.fillMaxSize()) {
+        Spacer(Modifier.toWindowEdge().fillMaxSize().nightSky())
         OnboardingFrame(
             horizontalPadding = 22.dp,
             art = { side, height ->
-                if (!side) Spacer(Modifier.height(if (headingScrolls(height)) 8.dp else 44.dp))
-                BedtimeDial(plan, (height * if (side) 0.78f else 0.38f).coerceIn(196.dp, 300.dp), onChange, Modifier.riseIn(60))
+                if (!scrollsAsAWhole(withAlarm, side, height)) {
+                    if (!side) Spacer(Modifier.height(if (headingScrolls(height)) 8.dp else 44.dp))
+                    BedtimeDial(plan, (height * if (side) 0.78f else 0.38f).coerceIn(196.dp, 300.dp), onChange, Modifier.riseIn(60))
+                }
             },
-        ) { side, _ ->
+        ) { side, height ->
+            val whole = scrollsAsAWhole(withAlarm, side, height)
+            val scroll = rememberScrollState()
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                modifier = Modifier.weight(1f).fillMaxWidth().fadedWhereItGoesOn(scroll).verticalScroll(scroll),
             ) {
+                if (whole) {
+                    Spacer(Modifier.height(8.dp))
+                    BedtimeDial(plan, 196.dp, onChange, Modifier.riseIn(60))
+                }
                 Heading(Modifier.padding(top = if (side) 16.dp else 26.dp, bottom = 22.dp).riseIn(140))
+                if (withAlarm) {
+                    AlarmRow(Modifier.riseIn(180, 16.dp))
+                    Spacer(Modifier.height(10.dp))
+                }
                 if (Drive.available(context)) {
                     val drive by DriveStore.state(context).collectAsState()
                     ToggleRow(
@@ -172,11 +188,15 @@ private fun BedtimeFrame(plan: BedtimePlan, onChange: (BedtimePlan) -> Unit, but
                 }
             }
             Spacer(Modifier.height(12.dp))
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.heightIn(min = 100.dp).riseIn(380, 30.dp)) { buttons() }
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.heightIn(min = if (side || whole) 0.dp else 100.dp).riseIn(380, 30.dp)) { buttons() }
             Spacer(Modifier.height(14.dp))
         }
     }
 }
+
+/** In a low window, or with large text, nothing but the button stays in place: the rows had no room beside the dial. */
+@Composable
+private fun scrollsAsAWhole(withAlarm: Boolean, side: Boolean, height: Dp): Boolean = withAlarm && !side && headingScrolls(height)
 
 @Composable
 private fun Heading(modifier: Modifier) {

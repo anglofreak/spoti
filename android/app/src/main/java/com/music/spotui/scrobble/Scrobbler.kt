@@ -20,6 +20,7 @@ import android.util.Log
 import com.music.spotui.BuildConfig
 import com.music.spotui.accounts.AccountVault
 import com.music.spotui.data.entity.SongsModel
+import com.music.spotui.play.PrivateSession
 import com.music.spotui.replay.PlaybackObserver
 import com.music.spotui.replay.compat.isSong
 import com.music.spotui.replay.stats.TrackFacts
@@ -135,10 +136,14 @@ object Scrobbler {
     // ── Playback ──────────────────────────────────────────────────────────
 
     private fun sample(song: SongsModel, positionMs: Long, durationMs: Long) {
+        if (PrivateSession.active()) {
+            session.onStopped()
+            return
+        }
         if (!anyEnabled()) return
         if (!song.isSong()) return
         val key = song.spotifyTrackId.ifBlank { song.url.ifBlank { "track:${song.id}" } }
-        val events = session.onSample(key, { describe(song) }, positionMs, durationMs, System.currentTimeMillis())
+        val events = session.onSample(key, { describe(song) }, com.music.spotui.abloop.AbLoops.heardPosition(positionMs), durationMs, System.currentTimeMillis())
         events.forEach { event ->
             // The catalog's own name of the first artist, for names with a comma ("Tyler, The Creator").
             val track = TrackFacts.known(event.track.spotifyId)?.artistName

@@ -31,6 +31,7 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.FutureTask
 import java.util.concurrent.PriorityBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -115,9 +116,10 @@ class OrpheonEngine(
         0L,
         TimeUnit.MILLISECONDS,
         PriorityBlockingQueue(),
-    ) { runnable ->
-        Thread(runnable, "orpheon-${pkg.manifest.id}").apply { isDaemon = true }
-    }
+        { runnable -> Thread({ runScripts(runnable) }, "orpheon-${pkg.manifest.id}").apply { isDaemon = true } },
+        // A call that comes while the engine closes ends at once instead of at its time limit.
+        { task, _ -> (task as? Future<*>)?.cancel(false) },
+    )
     private val hooks = ConcurrentHashMap<String, Function>()
     private val listeners = ConcurrentHashMap<String, CopyOnWriteArrayList<Function>>()
     private val shared: SharedState = sharedStates.getOrPut(pkg.manifest.id) { SharedState() }.also { state ->
@@ -126,13 +128,22 @@ class OrpheonEngine(
         if (!lookupOnly) synchronized(state.storageLock) { state.storage = null }
     }
     private val httpTimes get() = shared.httpTimes
-    private val storageFile = File(appContext.filesDir, "orpheon-data/${pkg.manifest.id}/storage.json")
-    private val httpClient = sharedHttpClient.newBuilder()
-        .followRedirects(false)
-        .followSslRedirects(false)
-        .dns(LocalNetworkAccess.dns(appContext, SystemOrder))
-        .build()
+    private val storageFile = storageFile(appContext, pkg.manifest.id)
+
+    /** Made at the script's first request, because engines are also made on the main thread. */
+    private val httpClient by lazy {
+        sharedHttpClient.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .dns(LocalNetworkAccess.dns(appContext, SystemOrder))
+            .build()
+    }
+
+    /** Set after [rhinoScope], so whoever sees the context also has its scope. */
+    @Volatile
     private var rhinoContext: RhinoContext? = null
+
+    @Volatile
     private var rhinoScope: Scriptable? = null
 
     /** True while the script's top-level code runs for the first time on this instance. */
@@ -303,7 +314,7 @@ class OrpheonEngine(
                 activeCallHttp.getAndSet(null)?.cancel()
             }
             lastCallFailure.set(CALL_FAILED)
-            if (!isPrefetch || !cancelPrefetch.get()) {
+            if (!closed && (!isPrefetch || !cancelPrefetch.get())) {
                 Log.w(TAG, "${pkg.manifest.id}: $name failed: ${error.cause?.message ?: error.message}")
                 debug(ExtensionDebug.Level.ERROR, "$name failed: ${error.cause?.message ?: error.message}")
             }
@@ -420,6 +431,7 @@ class OrpheonEngine(
 
     /** Loads the script on the engine thread. Returns the Rhino context, or null on failure. */
     private fun ensureLoaded(): RhinoContext? {
+        if (closed) return null
         rhinoContext?.let { return it }
         if (loadError != null) return null
         val context = try {
@@ -457,8 +469,8 @@ class OrpheonEngine(
                 loadingScript = false
                 forgetRegExpInput()
             }
-            rhinoContext = context
             rhinoScope = scope
+            rhinoContext = context
             Log.i(
                 TAG,
                 "loaded ${pkg.manifest.id} ${pkg.manifest.version} with hooks ${hooks.keys}" +
@@ -478,9 +490,25 @@ class OrpheonEngine(
             loadError = error.message ?: error.javaClass.simpleName
             Log.e(TAG, "${pkg.manifest.id}: could not load ${pkg.manifest.main}: $loadError", error)
             debug(ExtensionDebug.Level.ERROR, "Could not load ${pkg.manifest.main}: $loadError")
-            runCatching { RhinoContext.exit() }
+            leaveContext()
             null
         }
+    }
+
+    /** What the engine's thread does until the engine is closed. The script's variables go with it. */
+    private fun runScripts(tasks: Runnable) {
+        try {
+            tasks.run()
+        } finally {
+            leaveContext()
+        }
+    }
+
+    /** Lets go of the script's context and variables. Runs on the engine's thread, which entered the context. */
+    private fun leaveContext() {
+        rhinoContext = null
+        rhinoScope = null
+        if (RhinoContext.getCurrentContext() != null) RhinoContext.exit()
     }
 
     /**
@@ -512,6 +540,8 @@ class OrpheonEngine(
 
     override fun close() {
         closed = true
+        activeCallCancelled.get()?.set(true)
+        activeCallHttp.getAndSet(null)?.cancel()
         // The main instance is closed when its extension is removed, disabled or replaced, so the
         // compiled copy is no longer needed; a new instance of the same files compiles it again.
         if (!lookupOnly && !raceLane) compiledScripts.remove(pkg.manifest.id)
@@ -521,10 +551,8 @@ class OrpheonEngine(
                 raceEngines[index] = null
             }
         }
-        runCatching {
-            submitPriority(PRIORITY_INTERACTIVE) { runCatching { RhinoContext.exit() } }
-        }
-        executor.shutdownNow()
+        // Callers wait for the calls that have not begun; they end now instead of at their time limit.
+        executor.shutdownNow().forEach { (it as? Future<*>)?.cancel(false) }
     }
 
     /** Adds a line from the script to the extension debug journal under its provider ID. */
@@ -780,7 +808,7 @@ class OrpheonEngine(
             .build()
         val isPrefetchCall = runningPrefetch.get()
         val callCancelFlag = activeCallCancelled.get()
-        if (callCancelFlag?.get() == true || (isPrefetchCall && cancelPrefetch.get())) {
+        if (closed || callCancelFlag?.get() == true || (isPrefetchCall && cancelPrefetch.get())) {
             throw HookAbortedError()
         }
         val call = client.newCall(builder.build())
@@ -788,7 +816,7 @@ class OrpheonEngine(
         if (isPrefetchCall) {
             activePrefetchCall.set(call)
         }
-        if (callCancelFlag?.get() == true || (isPrefetchCall && cancelPrefetch.get())) {
+        if (closed || callCancelFlag?.get() == true || (isPrefetchCall && cancelPrefetch.get())) {
             call.cancel()
             throw HookAbortedError()
         }
@@ -1153,24 +1181,9 @@ class OrpheonEngine(
             val map = optionMap(options)
             val url = (map["url"] as? String)?.trim().orEmpty()
             val callback = (map["callback"] as? String)?.trim().orEmpty()
-            val startUri = runCatching { URI(url) }.getOrNull()
-                ?: run {
-                    Log.w(TAG, "${pkg.manifest.id}: auth.open invalid url: $url")
-                    throw RhinoContext.reportRuntimeError("auth.open: invalid url")
-                }
-            if (startUri.scheme?.lowercase() != "https" || startUri.host.isNullOrBlank()) {
-                Log.w(TAG, "${pkg.manifest.id}: auth.open non-https url: $url")
-                throw RhinoContext.reportRuntimeError("auth.open: url must be https")
-            }
-            val endUri = runCatching { URI(callback) }.getOrNull()
-                ?: run {
-                    Log.w(TAG, "${pkg.manifest.id}: auth.open invalid callback: $callback")
-                    throw RhinoContext.reportRuntimeError("auth.open: invalid callback")
-                }
-            val scheme = endUri.scheme?.lowercase().orEmpty()
-            if (scheme.isBlank() || scheme in setOf("http", "javascript", "data", "file", "content", "intent", "about")) {
-                Log.w(TAG, "${pkg.manifest.id}: auth.open bad callback scheme: $callback")
-                throw RhinoContext.reportRuntimeError("auth.open: callback scheme not allowed")
+            OrpheonAuthHost.refusal(url, callback)?.let { why ->
+                Log.w(TAG, "${pkg.manifest.id}: auth.open refused ($why): $url, $callback")
+                throw RhinoContext.reportRuntimeError("auth.open: $why")
             }
             val hidden = map["hidden"] == true
             if (OrpheonAuthHost.busy()) {
@@ -1383,6 +1396,9 @@ class OrpheonEngine(
             if (!com.music.spotui.cache.BackgroundBudget.lowEndDevice(context)) add("sources.race")
             addAll(listOf("settings.section", "util.sleep", "lyrics.romanize"))
         }
+
+        /** Where the package [id] keeps what it stores. */
+        fun storageFile(context: Context, id: String) = File(context.filesDir, "orpheon-data/$id/storage.json")
 
         const val PRIORITY_INTERACTIVE = 0
         const val PRIORITY_EVENT = 1

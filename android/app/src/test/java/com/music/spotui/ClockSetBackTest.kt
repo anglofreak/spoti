@@ -73,23 +73,20 @@ class ClockSetBackTest {
     }
 
     @Test
-    fun aRefusalOfTheDeviceIsCheckedAgain() {
-        val until = DirectDeviceVerdict::class.java.getDeclaredField("cachedUntil").apply { isAccessible = true }
+    fun aFormerDeviceRefusalDoesNotHideDirect() {
+        DirectDeviceVerdict.noteSuccess(app)
         val prefs = app.getSharedPreferences("spotishit_direct_device", 0)
-        // The first look notes the build of the system, which clears what another build left.
-        until.setLong(null, -1L)
-        DirectDeviceVerdict.unavailable(app)
-        fun refusedUntil(time: Long): Boolean {
-            until.setLong(null, -1L)
-            prefs.edit().putLong("unavailable_until", time).commit()
-            return DirectDeviceVerdict.unavailable(app)
-        }
-        try {
-            assertTrue(refusedUntil(now + HOUR))
-            assertFalse(refusedUntil(ahead))
-        } finally {
-            until.setLong(null, -1L)
-        }
+        prefs.edit()
+            .putLong("unavailable_until", now + HOUR)
+            .putStringSet("refused_tracks", setOf("a", "b", "c"))
+            .putBoolean("declined", true)
+            .commit()
+        assertFalse(DirectDeviceVerdict.unavailable(app))
+        assertFalse(DirectDeviceVerdict.declined(app))
+        DirectDeviceVerdict.noteSuccess(app)
+        assertFalse(prefs.contains("unavailable_until"))
+        assertFalse(prefs.contains("refused_tracks"))
+        assertFalse(prefs.contains("declined"))
     }
 
     @Test

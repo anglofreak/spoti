@@ -38,6 +38,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -793,7 +794,15 @@ private fun AddedAccountCard(
     onRemove: () -> Unit,
     onRecheck: () -> Unit,
 ) {
-    CardShell(highlighted = account.inUseBy > 0 || account.direct) {
+    val switchable = account.health != SpotifyAccountPool.Health.SIGNED_OUT
+    val hold = if (!switchable) Modifier else Modifier.combinedClickable(
+        interactionSource = remember { MutableInteractionSource() },
+        indication = null,
+        onLongClickLabel = Lang.t("Switch account"),
+        onLongClick = { AccountSwitch.to(account.id) },
+        onClick = {},
+    )
+    CardShell(highlighted = account.inUseBy > 0 || account.direct, modifier = hold) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Avatar(name = account.label, imageUrl = account.imageUrl, seed = account.id, size = 48.dp)
             Spacer(Modifier.width(14.dp))

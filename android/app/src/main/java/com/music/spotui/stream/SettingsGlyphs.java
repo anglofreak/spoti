@@ -42,7 +42,7 @@ public final class SettingsGlyphs extends Drawable {
     /** Every icon name, in the order of the drawings below. Used by the unit test. */
     static final String[] NAMES = {
             "palette", "layout", "sound", "playback", "controls", "storage", "account", "about", "language", "extensions",
-            "tv", "spark", "glow", "seekbar", "widgets", "lockscreen", "appicon", "equalizer", "gauge", "balance",
+            "tv", "computer", "qr", "spark", "glow", "seekbar", "widgets", "lockscreen", "appicon", "equalizer", "gauge", "balance",
             "crossfade", "quality", "cloud", "mic", "block", "eye", "eyeoff", "swipe", "tabs", "upload", "download",
             "chart", "clock", "history", "reset", "people", "sync", "broadcast", "bell", "lyrics", "toggle", "search",
             "heart", "gear", "star", "chevron", "home", "cards", "device", "timer", "trash", "headphones", "moon",
@@ -254,6 +254,10 @@ public final class SettingsGlyphs extends Drawable {
                 return "M6 6.5h3a2 2 0 1 1 4 0h3a1.5 1.5 0 0 1 1.5 1.5v3a2 2 0 1 1 0 4v3a1.5 1.5 0 0 1-1.5 1.5H6"
                         + "A1.5 1.5 0 0 1 4.5 18v-3a2 2 0 1 0 0-4V8A1.5 1.5 0 0 1 6 6.5z";
             case "tv": return box(3f, 4.75f, 21f, 16.25f, 2.25f) + "M8.5 19.75h7";
+            case "computer": return box(4.5f, 4.75f, 19.5f, 15.5f, 2f) + "M2.75 19h18.5";
+            case "qr":
+                return box(3.75f, 3.75f, 10f, 10f, 1.75f) + box(14f, 3.75f, 20.25f, 10f, 1.75f) + box(3.75f, 14f, 10f, 20.25f, 1.75f)
+                        + "M14 17V14h3M20.25 14v3M14 20.25h3M20.25 20.25h.01";
             case "spark":
                 return "M11 3c.6 4.4 2.1 5.9 6.5 6.5-4.4.6-5.9 2.1-6.5 6.5-.6-4.4-2.1-5.9-6.5-6.5 4.4-.6 5.9-2.1 6.5-6.5z"
                         + "M18.25 15.25c.2 1.45.6 1.85 2 2-1.4.2-1.8.6-2 2-.2-1.4-.6-1.8-2-2 1.4-.15 1.8-.55 2-2z";
@@ -311,6 +315,8 @@ public final class SettingsGlyphs extends Drawable {
             case "home": return "M4 10.25L12 3.75l8 6.5V19a1.25 1.25 0 0 1-1.25 1.25H14.5v-5.5h-5v5.5H5.25A1.25 1.25 0 0 1 4 19z";
             case "cards": return box(4f, 9f, 20f, 20.5f, 2.5f) + "M6 6h12M8.5 3.5h7";
             case "device": return box(6.5f, 2.75f, 17.5f, 21.25f, 2.6f) + "M10.5 18.25h3";
+            case "rotate": return box(8f, 5.5f, 16f, 18.5f, 2f) + "M15.5 2.5a8 8 0 0 1 5.75 5.75M21.5 4.5l-.25 3.75-3.7-.55"
+                    + "M8.5 21.5a8 8 0 0 1-5.75-5.75M2.5 19.5l.25-3.75 3.7.55";
             case "timer": return circle(12f, 13.25f, 7.5f) + "M12 9.75v3.5l2.25 1.5M9.75 2.75h4.5M18.25 6.75l1.25-1.25";
             case "trash":
                 return "M4.5 6.5h15M9.5 6.5V4.75a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V6.5M6.5 6.5l.8 12.2a1.5 1.5 0 0 0 1.5 1.4h6.4"

@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -61,6 +62,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -71,7 +73,9 @@ import com.music.spotui.R
 import com.music.spotui.plugin.api.PluginContract
 import com.music.spotui.plugin.api.v1.RadioStation
 import com.music.spotui.stream.Lang
+import com.music.spotui.ui.components.CardText
 import com.music.spotui.ui.components.choice
+import com.music.spotui.ui.components.tallestText
 import com.music.spotui.ui.components.themedBackground
 import com.music.spotui.ui.navigation.Routes
 import com.music.spotui.ui.navigation.bottomChromeInset
@@ -204,13 +208,14 @@ fun RadioScreen(navController: NavController) {
                     if (recent.isNotEmpty()) {
                         item {
                             SectionTitle(Lang.t("Recently played"), action = Lang.t("Clear")) { vm.clearRecent(context) }
+                            val textHeight = textHeight(recent) { it.station }
                             LazyRow(
                                 modifier = Modifier.acrossPage(),
                                 contentPadding = pagePadding(side = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 items(recent.distinctBy { it.pluginId + "/" + it.station.id }, key = { "p:" + it.pluginId + "/" + it.station.id }) { item ->
-                                    StationTile(item.station, isCurrent(item.pluginId, item.station), playing) {
+                                    StationTile(item.station, isCurrent(item.pluginId, item.station), playing, textHeight) {
                                         play(item.station, recent.filter { it.pluginId == item.pluginId }.map { it.station }, item.pluginId)
                                     }
                                 }
@@ -226,13 +231,14 @@ fun RadioScreen(navController: NavController) {
                             if (section.kind == PluginContract.Radio.SECTION_TAGS) {
                                 Tags(section.tags) { vm.openTag(it) }
                             } else {
+                                val textHeight = textHeight(section.stations) { it }
                                 LazyRow(
                                     modifier = Modifier.acrossPage(),
                                     contentPadding = pagePadding(side = 16.dp),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
                                     items(section.stations.distinctBy { it.id }, key = { it.id }) { station ->
-                                        StationTile(station, isCurrent(pluginId, station), playing) { play(station, section.stations) }
+                                        StationTile(station, isCurrent(pluginId, station), playing, textHeight) { play(station, section.stations) }
                                     }
                                 }
                             }
@@ -328,21 +334,28 @@ private fun Chip(text: String, selected: Boolean, onClick: () -> Unit) {
     )
 }
 
+/** What every [StationTile] of a row keeps free for its texts. */
+@Composable
+private fun <T> textHeight(row: List<T>, station: (T) -> RadioStation): Dp =
+    tallestText(row, 128.dp) { listOf(CardText(Lang.name(station(it).name), 14f, weight = FontWeight.SemiBold), CardText("", 12f)) }
+
 /** A square station tile for the horizontal rows. */
 @Composable
-private fun StationTile(station: RadioStation, current: Boolean, playing: Boolean, onClick: () -> Unit) {
+private fun StationTile(station: RadioStation, current: Boolean, playing: Boolean, textHeight: Dp, onClick: () -> Unit) {
     Column(modifier = Modifier.width(128.dp).clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick)) {
         Artwork(station, current && playing, Modifier.size(128.dp))
         Spacer(Modifier.height(8.dp))
-        Text(
-            Lang.name(station.name),
-            color = if (current) Accent else ZiroTextPrimary,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(RadioDirectory.subtitle(station), color = PageGrey, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.heightIn(min = textHeight)) {
+            Text(
+                Lang.name(station.name),
+                color = if (current) Accent else ZiroTextPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(RadioDirectory.subtitle(station), color = PageGrey, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 

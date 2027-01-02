@@ -40,15 +40,21 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <!-- Optional "All files access", which Android requires before an app may read the current
          wallpaper. Lock screen glow asks for it only to remember the user's background; without it
-         the user picks the picture instead. -->
+         the user picks the picture instead. Android 13 and later also require access to photos. -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage"/>
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
 
     <!-- Android Auto: lets the car app service show the templated media player (see
          com.music.spotui.auto.SpotishitCarAppService). -->
     <uses-permission android:name="androidx.car.app.MEDIA_TEMPLATES"/>
+    <!-- Android Auto: the lyrics page draws its words on a surface of the car, which the car
+         offers together with this template (see com.music.spotui.auto.CarLyricsScreen). -->
+    <uses-permission android:name="androidx.car.app.NAVIGATION_TEMPLATES"/>
+    <uses-permission android:name="androidx.car.app.ACCESS_SURFACE"/>
     <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <uses-feature android:name="android.hardware.audio.low_latency" android:required="false"/>
+    <uses-feature android:name="android.hardware.usb.host" android:required="false"/>
     <uses-feature android:glEsVersion="0x00020000" android:required="true"/>
 
     <!-- Package visibility for opening links and sharing files. -->
@@ -73,6 +79,19 @@
         </intent>
         <!-- Lets the playback service read whether Android Auto is projecting (CarConnection). -->
         <provider android:authorities="androidx.car.app.connection"/>
+        <!-- Lets the share sheet find the apps that take a link, a picture or a video. -->
+        <intent>
+            <action android:name="android.intent.action.SEND"/>
+            <data android:mimeType="text/plain"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SEND"/>
+            <data android:mimeType="image/png"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SEND"/>
+            <data android:mimeType="video/mp4"/>
+        </intent>
     </queries>
 
     <application
@@ -119,6 +138,30 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="spotishit" android:host="tv-pair" />
+            </intent-filter>
+
+            <!-- Opens spotishit://pc-link?... QR links scanned from Spotishit on a computer. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="spotishit" android:host="pc-link" />
+            </intent-filter>
+
+            <!-- Opens spotishit://join#CODE invite links for Listen together (Jam). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="spotishit" android:host="join" />
+            </intent-filter>
+
+            <!-- Opens https://obeliskbots.us/spotishit/join#CODE verified app links for Listen together. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="obeliskbots.us" android:pathPrefix="/spotishit/join" />
             </intent-filter>
 
             <!-- Opens downloaded .sxt extension bundles with Spotishit MIME type from browsers. -->
@@ -666,6 +709,10 @@
             android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:theme="@android:style/Theme.Material.NoActionBar" />
+
+        <receiver
+            android:name="com.music.spotui.room.RoomNotificationReceiver"
+            android:exported="false" />
 
         <!-- Eight isolated process slots for sandboxed .sxt extensions (no network, no storage). -->
         <service

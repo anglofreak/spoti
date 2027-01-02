@@ -101,7 +101,7 @@ public final class PlaybackAccountActivity extends Activity {
     }
     private void intro() {
         started = false; captured = null; Lang.setText(step, "Playback account · optional"); progress.setVisibility(View.INVISIBLE);
-        LinearLayout column = panel("YOUR ACCOUNTS", "Your library.\nSeparate playback.", "Connect a second Spotify account to handle playback in Spoti.");
+        LinearLayout column = panel("YOUR ACCOUNTS", "Your library.\nSeparate playback.", "Connect a second Spotify account to handle playback in Spotishit.");
         PlaybackSetupUi.roles(this, column, "Second account · audio, downloads and licenses");
         PlaybackSetupUi.add(column, PlaybackSetupUi.button(this, "Sign in to Spotify", true, () -> open(false)), 28);
         PlaybackSetupUi.add(column, PlaybackSetupUi.button(this, "Not now", false, this::finish), 12);
@@ -128,7 +128,7 @@ public final class PlaybackAccountActivity extends Activity {
             LinearLayout column = panel("JUST A MOMENT", "Connecting your\nplayback account", event.message);
             ProgressBar spinner = new ProgressBar(this); spinner.setIndeterminateTintList(ColorStateList.valueOf(ThemeStore.map(PlaybackSetupUi.ACCENT)));
             LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(dp(44), dp(44)); layout.topMargin = dp(28); column.addView(spinner, layout);
-            TextView note = PlaybackSetupUi.text(this, "This completes automatically. Playback stays inside Spoti.", 14, false);
+            TextView note = PlaybackSetupUi.text(this, "This completes automatically. Playback stays inside Spotishit.", 14, false);
             note.setTextColor(ThemeStore.map(PlaybackSetupUi.MUTED)); PlaybackSetupUi.add(column, note, 24);
             PlaybackSetupUi.add(column, PlaybackSetupUi.button(this, "Cancel", false, this::back), 28);
         }

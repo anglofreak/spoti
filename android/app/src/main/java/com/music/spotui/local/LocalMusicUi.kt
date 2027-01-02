@@ -74,10 +74,12 @@ import com.bumptech.glide.integration.compose.GlideImage
 import com.music.spotui.R
 import com.music.spotui.di.PhoneList
 import com.music.spotui.di.SongPlayer
+import com.music.spotui.queue.SavedQueues
 import com.music.spotui.stream.Lang
 import com.music.spotui.stream.LookUi
 import com.music.spotui.ui.components.SongOptionsSheet
 import com.music.spotui.ui.components.SongSwipeRow
+import com.music.spotui.ui.components.SongTapAsk
 import com.music.spotui.ui.components.choice
 import com.music.spotui.ui.components.rememberPermissionQuestion
 import com.music.spotui.ui.components.themedBackground
@@ -94,22 +96,33 @@ import com.music.spotui.ui.theme.ZiroTextSecondary
 import com.music.spotui.ui.viewmodel.PlayerViewModel
 import kotlin.math.ceil
 
-/** Starts playback of [songs] from [startIndex] using the native local-file path. */
+/**
+ * Starts playback of [songs] from [startIndex] using the native local-file path. [fromTap] is false
+ * for a button that plays the whole list, which never asks (see [SongTapAsk]).
+ */
 fun playLocalSongs(
     songs: List<LocalSong>,
     startIndex: Int,
     playerViewModel: PlayerViewModel,
     context: Context,
+    fromTap: Boolean = true,
 ) {
     if (songs.isEmpty()) return
     val index = startIndex.coerceIn(0, songs.lastIndex)
+    if (fromTap && SongTapAsk.enabled()) {
+        SongTapAsk.handle(songs[index].toSongsModel()) { playLocalSongs(songs, index, playerViewModel, context, fromTap = false) }
+        return
+    }
     val models = songs.map { it.toSongsModel() }
     val selected = models[index]
     SongPlayer.registerSongs(models)
     // Starting local files is a new list the listener chose, so a pick that is still loading its
     // list does not replace it; the queue keeps the shuffle and repeat settings.
-    SongPlayer.currentState()?.noteUserChoice()
-    playerViewModel.restoreQueue(models, null, playerViewModel.shuffleState.value, playerViewModel.trackRepeat.value)
+    val state = SongPlayer.currentState()
+    val replaced = state?.let { SavedQueues.replacedBy(it, models, null) }
+    state?.noteUserChoice()
+    playerViewModel.restoreQueue(models, null, playerViewModel.shuffleState.value, playerViewModel.keptRepeat)
+    SavedQueues.keep(replaced)
     playerViewModel.nameStartedList(PhoneList("Local Files", Routes.Library.route))
     playerViewModel.updateSongState(
         selected.coverUri,

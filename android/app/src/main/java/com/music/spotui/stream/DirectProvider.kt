@@ -42,13 +42,8 @@ internal class DirectProvider : BuiltInProvider {
     override val capabilities: Set<ProviderCapability> =
         setOf(ProviderCapability.STREAM, ProviderCapability.DOWNLOAD)
 
-    /**
-     * Direct is left out of the candidates on a device whose DRM module the license service
-     * refuses ([DirectDeviceVerdict]), so the dispatcher asks the other sources instead of
-     * deferring to Direct.
-     */
-    override fun supportsQuality(qualityTier: String): Boolean =
-        !DirectDeviceVerdict.unavailable(PlaybackAccounts.context())
+    /** Direct takes part in every quality tier the user allows; a refusal is tracked per track. */
+    override fun supportsQuality(qualityTier: String): Boolean = true
 
     suspend fun claimPlayback(context: Context, query: String, song: SongsModel, token: Long): PluginHostResult<PlaybackClaim> =
         withContext(Dispatchers.Main.immediate) {

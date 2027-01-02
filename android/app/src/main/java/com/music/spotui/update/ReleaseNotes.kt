@@ -53,11 +53,11 @@ import com.music.spotui.dj.DjScreens
 import com.music.spotui.playlistedit.onAccent
 import com.music.spotui.stream.Lang
 import com.music.spotui.ui.components.MenuGlyphs
-import com.music.spotui.ui.drive.DriveMenuGlyph
 import com.music.spotui.ui.theme.ZiroBackground
 import com.music.spotui.ui.theme.ZiroRed
 import com.music.spotui.ui.theme.ZiroTextPrimary
 import com.music.spotui.ui.theme.ZiroTextSecondary
+import com.music.spotui.ui.window.backgroundToEdge
 
 /** One subject of the release notes: a mark, a heading and what is new, a few words for each. */
 internal class NotesPart(val icon: ImageVector, val title: String, vararg val points: String)
@@ -67,85 +67,38 @@ internal object ReleaseNotes {
     val new: List<NotesPart> by lazy {
         listOf(
             NotesPart(
-                MenuGlyphs.Battery, "Lighter",
-                "Cooler and smaller while music plays",
-                "13 MB instead of 28 MB to download",
-                "Lyrics on screen use about a third of the power",
-                "Albums open in half the time",
-                "Data saver uses about half the data",
-                "Runs on Android 8 and later",
+                MenuGlyphs.Checked, "Fixed",
+                "A notice when Spotify signs you out",
+                "Spotify Connect asks you to log in again",
+                "Songs that looked paused while they played",
+                "Silence between songs",
+                "The order of Recents in Your Library",
+                "Your wallpaper on the lock screen",
             ),
             NotesPart(
-                DriveMenuGlyph, Lang.name("Google Drive"),
-                "Backs up playlists, history and settings",
-                "Everything back on a new phone",
-                "Songs from slow sources play from your Drive",
-            ),
-            NotesPart(
-                MenuGlyphs.Download, "Downloads",
-                "Source, quality and progress of every song",
-                "Several at once, and a search",
-                "Save to an SD card or any folder",
-            ),
-            NotesPart(
-                MenuGlyphs.Lines, "Playlists",
-                "Folders in Your Library",
-                "Songs from extensions and your phone in any playlist",
-                "Recommended songs at the end",
-                "More like this, in the menu of every song",
-            ),
-            NotesPart(
-                MenuGlyphs.Album, "Now Playing",
-                "The queue opens as a sheet",
-                "Lyrics in your language",
-                "New lights, flowers and snow along the top",
-                "6,033 headphone profiles",
-            ),
-            NotesPart(
-                MenuGlyphs.Microphone, "Podcasts",
-                "Show and episode pages, chapters and downloads",
-                "Episodes go on where you stopped",
-            ),
-            NotesPart(
-                MenuGlyphs.Tablet, "Tablets and foldables",
-                "Now Playing beside your music",
-            ),
-            NotesPart(
-                MenuGlyphs.Moon, "Bedtime",
-                "Google Drive and Spotify Catchup work while you sleep",
-            ),
-            NotesPart(
-                MenuGlyphs.Watch, "Watch",
-                "A tenth of the power on its player page",
-                "Plays on when the phone app is closed",
-            ),
-            NotesPart(
-                MenuGlyphs.Globe, "21 languages",
-                "Read through and corrected",
+                MenuGlyphs.PlusCircle, "Also new",
+                "Hold your profile picture to switch accounts",
+                "Tap the song title to open its album",
+                "Spotify Catchup shows what it sends",
             ),
         )
     }
+
+    /** The heading above the card of the supporters. */
+    val thanks: NotesPart by lazy { NotesPart(MenuGlyphs.Credits, "Thank you, contributors") }
 
     /** Shown folded, for those who want to read on. */
     val more: List<NotesPart> by lazy {
         listOf(
             NotesPart(
-                MenuGlyphs.Checked, "Fixed",
-                "Songs that skipped again and again",
-                "Local songs that played something else",
-                "Pause, shuffle and repeat that got out of step",
-                "Music that came back during a call",
-                "Saved accounts that were lost",
-                "The missing queue button",
-                "\"Back online\" each time you opened the app",
-                "Songs you skipped in your Spotify history",
-            ),
-            NotesPart(
-                MenuGlyphs.Info, "In case you missed 2.2",
-                "The new playlist page",
-                "Quality in one word on Now Playing",
-                "Cached songs in Your Library",
-                "New releases on Home, where you want them",
+                MenuGlyphs.Info, "In case you missed 2.4",
+                "Friends hear the same song in sync",
+                "A new store with top charts",
+                "Smart playlists that follow your rules",
+                "Albums play without pauses",
+                "Bit-perfect output for USB DACs",
+                "An alarm that plays your music",
+                "Identify songs around you",
             ),
         )
     }
@@ -157,7 +110,7 @@ internal fun openReleaseNotes(activity: Activity, version: String, onClosed: Run
 
 @Composable
 internal fun ReleaseNotesPage(version: String, close: () -> Unit) {
-    Column(Modifier.fillMaxSize().background(ZiroBackground).systemBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxSize().backgroundToEdge(ZiroBackground).systemBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         Column(
             Modifier.weight(1f).widthIn(max = 640.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 28.dp),
         ) {
@@ -166,6 +119,8 @@ internal fun ReleaseNotesPage(version: String, close: () -> Unit) {
                 "What's new", Modifier.padding(top = 6.dp, bottom = 4.dp).semantics { heading() },
                 color = ZiroTextPrimary, fontSize = 32.sp, fontWeight = FontWeight.Black,
             )
+            Part(ReleaseNotes.thanks)
+            Supporters(Modifier.padding(top = 14.dp, bottom = 12.dp))
             ReleaseNotes.new.forEach { Part(it) }
             ReleaseNotes.more.forEach { FoldedPart(it) }
         }

@@ -33,4 +33,7 @@ interface PlaybackCommands {
 
     /** Publishes the notification's buttons again after their state changed. */
     fun refreshSystemMediaButtons()
+
+    /** Stops after the current song reached its trimmed end, cueing the next song paused. */
+    fun stopAfterCurrentSong() {}
 }

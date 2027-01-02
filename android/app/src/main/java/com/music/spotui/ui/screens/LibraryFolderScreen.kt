@@ -56,9 +56,13 @@ import com.music.spotui.data.preferences.setLibrarySortOrder
 import com.music.spotui.data.api.Response
 import com.music.spotui.di.PhoneList
 import com.music.spotui.library.LibraryFolders
+import com.music.spotui.library.LibraryRecents
 import com.music.spotui.stream.Lang
 import com.music.spotui.ui.create.CreateFlow
 import com.music.spotui.ui.navigation.folderRoute
+import com.music.spotui.ui.smart.rememberSmartPlaylists
+import com.music.spotui.ui.smart.with
+import com.music.spotui.ui.smart.withSmart
 import com.music.spotui.ui.theme.AppBackground
 import com.music.spotui.ui.theme.ZiroTextPrimary
 import com.music.spotui.ui.theme.ZiroTextSecondary
@@ -90,15 +94,19 @@ fun LibraryFolderScreen(navController: NavController, folderId: String) {
     val player: PlayerViewModel = hiltViewModel()
     val entriesResponse by viewModel.entries.collectAsState()
     val accountResponse by viewModel.account.collectAsState()
-    val entries = (entriesResponse as? Response.Success<List<LibraryEntry>>)?.data.orEmpty()
+    val saved = (entriesResponse as? Response.Success<List<LibraryEntry>>)?.data.orEmpty()
+    val smart = rememberSmartPlaylists()
+    val entries = remember(saved, smart) { withSmart(saved, smart) }
     val account = (accountResponse as? Response.Success<AccountModel>)?.data ?: AccountModel()
     LaunchedEffect(viewModel) { viewModel.refreshIfStale() }
     LaunchedEffect(entries) { LibraryFolders.open(context) }
     val created = CreateFlow.revision
     LaunchedEffect(created) { if (created > 0) viewModel.refresh() }
     LibraryPins.ensure(context)
+    LibraryDownloads.Follow()
 
-    val tree = LibraryFolders.tree
+    val folders = LibraryFolders.tree
+    val tree = remember(folders, smart) { folders.with(smart) }
     val folder = tree.folder(folderId)
     var seen by remember { mutableStateOf(false) }
     LaunchedEffect(folder == null) {
@@ -112,10 +120,11 @@ fun LibraryFolderScreen(navController: NavController, folderId: String) {
     val sortOrder = LibrarySortOrder.entries.firstOrNull { it.name == sortName && it != LibrarySortOrder.CUSTOM } ?: LibrarySortOrder.RECENTS
     val grid = PageStyles.grid
     var sortOpen by rememberSaveable { mutableStateOf(false) }
-    val loaded = entries.any { it.isPlaylist && !canTogglePin(LibraryUiItem.Entry(it)) }
+    val loaded = saved.any { it.isPlaylist && !canTogglePin(LibraryUiItem.Entry(it)) }
     val fresh = LibraryFolders.fresh
-    val items = remember(entries, tree, folderId, sortOrder, loaded, fresh) {
-        buildFolderUiItems(entries, tree, folderId, sortOrder, loaded, fresh)
+    val played = LibraryRecents.times(context)
+    val items = remember(entries, tree, folderId, sortOrder, loaded, fresh, played) {
+        buildFolderUiItems(entries, tree, folderId, sortOrder, loaded, fresh, played)
     }
 
     val scope = rememberCoroutineScope()
@@ -199,7 +208,7 @@ fun LibraryFolderScreen(navController: NavController, folderId: String) {
                 }
                 LibraryIconButton(
                     label = Lang.t("Add to this folder"),
-                    onClick = { CreateFlow.openMenu(playlistNames(entries), folderId) },
+                    onClick = { CreateFlow.openMenu(playlistNames(saved), folderId) },
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(26.dp), tint = colour)
                 }

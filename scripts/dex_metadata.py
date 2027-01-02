@@ -33,8 +33,8 @@ PACKAGE = "com.music.spotishit"
 ANDROID_9, ANDROID_12, ANDROID_15 = 28, 31, 35
 
 
-def write_dm(apk: Path, methods_only: bool = False, sdk: int = ANDROID_9) -> Path:
-    target = apk.with_suffix(".dm")
+def write_dm(apk: Path, methods_only: bool = False, sdk: int = ANDROID_9, folder: Path | None = None) -> Path:
+    target = (folder or apk.parent) / f"{apk.stem}.dm"
     older = methods_only or sdk < ANDROID_12
     entry = "assets/dexopt/baseline.prof" if older else "assets/art-profile/baseline.prof"
     with zipfile.ZipFile(apk) as source:

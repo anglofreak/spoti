@@ -17,9 +17,12 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
+import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.plugin.api.v1.TrackDescriptor
+import com.music.spotui.plugin.host.registry.ProviderDefaults
 import java.io.File
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -65,6 +68,19 @@ class CachedOpeningTest {
         assertFalse("unknown length", holds("g", cached = 256 * 1024, length = 5_760_000, durationMs = 0))
     }
 
+    /** The queue, the search or the library may describe a song without the flag that it was played with. */
+    @Test
+    fun aSongPlayedAsExplicitKeepsItsCopyWhenItIsBuiltWithoutTheFlag() {
+        val id = "explicit".padEnd(22, 'x')
+        fun key(explicit: Boolean) = PlaybackCache.extensionKey(ProviderDefaults.QOBUZ_ID, "lossless", "spotify:track:$id", "asset", explicit = explicit)
+        CachedSongIndex.record(
+            context,
+            SongsModel(id = 1, title = "Song", album = "", singer = "Ada", coverUri = "", url = "spotify:track:$id", spotifyTrackId = id, explicit = true),
+        )
+        assertEquals(key(explicit = true), key(explicit = false))
+        assertFalse("an unchecked copy", PlaybackCache.isUsableCopy("extension|${ProviderDefaults.QOBUZ_ID}|lossless|spotify:track:$id|asset"))
+    }
+
     private fun holds(name: String, cached: Int, length: Long, durationMs: Long = 180_000): Boolean {
         val id = name.padEnd(22, 'x')
         val key = PlaybackCache.extensionKey("source", "320", "spotify:track:$id", PlaybackCache.externalAssetKey("source", "320", id))
@@ -75,7 +91,7 @@ class CachedOpeningTest {
             cache.commitFile(file, cached.toLong())
             cache.releaseHoleSpan(hole)
         }
-        PlaybackCache.recordContentLength(context, key, length)
+        PlaybackCache.recordStreamMetadata(context, key, length)
         val track = TrackDescriptor("spotify:track:$id", spotifyTrackId = id, durationMs = durationMs, preferredQuality = "320")
         assertFalse("another source", PlaybackCache.holdsOpening(context, "other", track))
         return PlaybackCache.holdsOpening(context, "source", track)

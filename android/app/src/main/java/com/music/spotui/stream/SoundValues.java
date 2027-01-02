@@ -42,6 +42,13 @@ final class SoundValues {
         return Math.max(0.5f, Math.min(2f, Math.round(v * 100) / 100f));
     }
 
+    /** The fastest at which speech plays. */
+    static final float FASTEST_SPEECH = 3.5f;
+
+    static float clampPodcastSpeed(float v) {
+        return Math.max(0.5f, Math.min(FASTEST_SPEECH, Math.round(v * 100) / 100f));
+    }
+
     static float clampPitch(float v) {
         return Math.max(0.5f, Math.min(2f, v));
     }

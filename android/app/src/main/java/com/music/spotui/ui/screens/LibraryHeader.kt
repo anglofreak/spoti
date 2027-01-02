@@ -53,6 +53,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,9 +79,11 @@ import com.bumptech.glide.integration.compose.GlideImage
 import com.bumptech.glide.integration.compose.placeholder
 import com.music.spotui.R
 import com.music.spotui.data.entity.AccountModel
+import com.music.spotui.play.PrivateSession
 import com.music.spotui.stream.Lang
 import com.music.spotui.stream.LookUi
 import com.music.spotui.ui.components.ArtworkSkeleton
+import com.music.spotui.ui.components.IncognitoMark
 import com.music.spotui.ui.components.LeanArtwork
 import com.music.spotui.ui.components.artworkSkeleton
 import com.music.spotui.ui.components.themedBackground
@@ -221,7 +225,10 @@ internal fun LibraryHeader(
                             .themedBackground(ZiroSurfaceRaised, CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (account.imageUrl.isNotBlank()) {
+                        val incognito by PrivateSession.state.collectAsState()
+                        if (incognito) {
+                            IncognitoMark(34.dp)
+                        } else if (account.imageUrl.isNotBlank()) {
                             AccountAvatar(account.imageUrl, 34.dp)
                         } else {
                             Icon(

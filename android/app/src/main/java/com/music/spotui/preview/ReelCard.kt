@@ -11,6 +11,8 @@
 
 package com.music.spotui.preview
 
+import android.graphics.Bitmap
+import android.view.SurfaceView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -30,6 +32,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -64,17 +68,22 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.exoplayer.ExoPlayer
@@ -89,9 +98,13 @@ import com.music.spotui.ui.components.awaitVisible
 import com.music.spotui.ui.components.redrawnAlone
 import com.music.spotui.ui.screens.OwnerPicture
 import com.music.spotui.ui.window.uprightClip
+import com.music.spotui.ui.window.windowLayout
+import com.music.spotui.video.halfSizePicture
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** What a card can ask for. Each call names the song it is about. */
 internal class ReelActions(
@@ -114,8 +127,15 @@ internal val ReelCardShape = RoundedCornerShape(28.dp)
 /** The colour of a card whose picture is still being loaded. */
 internal val ReelCardColor = Color(0xFF26232E)
 
+/** What lies around the cards, and a card before anything of it is there. */
+internal val ReelGround = Color(0xFF121212)
+
 /** Frames until what was drawn last is certainly on screen. */
-private const val FRAMES_TO_SCREEN = 3
+internal const val FRAMES_TO_SCREEN = 3
+
+/** The longest wait for the last picture of a video, and the time in which a card that was swiped away leaves the screen. */
+private const val COPY_MS = 120L
+private const val LEAVING_MS = 900L
 
 /** Space a card keeps for the bar at its top. */
 private val HeaderSpace = 54.dp
@@ -123,10 +143,14 @@ private val HeaderSpace = 54.dp
 /** Space a card keeps for the artists, the tags and the song at its bottom. */
 private val FooterSpace = 196.dp
 
+/** In a low window the video or the cover stands at the side of the card, this wide for its height, and the song beside it. */
+private const val SIDE_STAGE = 0.8f
+private val SideGap = 8.dp
+
 /**
  * One song of the feed as a card, in the layout of the official app: its Canvas video, or its
  * cover on a living backdrop with bars that move with the clip, and below it the artists, the tags
- * and the song itself.
+ * and the song itself. In a low window these stand beside the video or the cover.
  */
 @Composable
 internal fun ReelCard(
@@ -141,6 +165,7 @@ internal fun ReelCard(
     full: PreviewViewModel.Full?,
     hasCanvas: Boolean,
     canvasUrl: String?,
+    still: Bitmap?,
     video: ExoPlayer?,
     living: ReelLiving?,
     accent: Color,
@@ -165,8 +190,10 @@ internal fun ReelCard(
             videoLate = true
         }
     }
-    val withCover = !hasCanvas || (videoLate && !videoShown)
+    val withCover = !hasCanvas || (videoLate && !videoShown && still == null)
     val sounding = active && (full?.playing ?: playing)
+    val beside = windowLayout().lowLandscape
+    val stage = if (beside) Modifier.fillMaxHeight().aspectRatio(SIDE_STAGE, matchHeightConstraintsFirst = true) else Modifier.fillMaxSize()
     Box(
         Modifier
             .fillMaxSize()
@@ -191,23 +218,56 @@ internal fun ReelCard(
         // The video lies below the window, so it appears as the backdrop above it fades. When it
         // ends, its surface stays until the frame with the full backdrop is on screen.
         var surfaceUrl by remember(item.id) { mutableStateOf(canvasUrl) }
+        // A card that is swiped away keeps the picture at which its video stopped, until it is out of sight.
+        var surface by remember(item.id) { mutableStateOf<SurfaceView?>(null) }
+        var left by remember(item.id) { mutableStateOf<Bitmap?>(null) }
+        var stopping by remember(canvasUrl) { mutableStateOf(canvasUrl == null && videoShown) }
         LaunchedEffect(canvasUrl) {
-            if (canvasUrl == null) repeat(FRAMES_TO_SCREEN) { withFrameMillis {} }
-            surfaceUrl = canvasUrl
+            if (canvasUrl != null) {
+                surfaceUrl = canvasUrl
+                return@LaunchedEffect
+            }
+            val view = surface
+            if (stopping && view != null) left = withTimeoutOrNull(COPY_MS) { halfSizePicture(view) }?.asAndroidBitmap()
+            stopping = false
+            repeat(FRAMES_TO_SCREEN) { withFrameMillis {} }
+            surfaceUrl = null
+            delay(LEAVING_MS)
+            left = null
         }
-        surfaceUrl?.let { url -> if (video != null) CanvasVideo(video, url, onShown = { videoShown = it }) }
+        if (beside && hasCanvas) Box(Modifier.fillMaxSize().background(base))
+        surfaceUrl?.let { url ->
+            if (video != null) Box(stage) { CanvasVideo(video, url, onSurface = { surface = it }, onShown = { videoShown = it }) }
+        }
         val covered = animateFloatAsState(if (videoShown) 0f else 1f, tween(200), label = "backdrop")
-        ReelBackdrop(item.cover, base, pulse, living, opacity = { if (canvasUrl != null) covered.value else 1f })
-        Shade(videoShown)
-        CoverStage(
-            visible = withCover,
-            cover = item.cover,
-            pulse = pulse,
-            accent = Color.White,
-            resting = active && !playing && full == null,
-            waiting = waiting && playing,
-        )
-        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(bottom = 16.dp)) {
+        // A card with a video shows its first picture until it runs, or stays dark for the moment it takes.
+        if (hasCanvas && !withCover) {
+            Box(stage) { CanvasStill(left ?: still, opacity = { if (canvasUrl != null || stopping) covered.value else 1f }) }
+        } else {
+            ReelBackdrop(item.cover, base, pulse, living, opacity = { if (canvasUrl != null) covered.value else 1f })
+        }
+        if (!beside) Shade(videoShown || (hasCanvas && !withCover))
+        Box(stage) {
+            CoverStage(
+                visible = withCover,
+                cover = item.cover,
+                pulse = pulse,
+                accent = Color.White,
+                resting = active && !playing && full == null,
+                waiting = waiting && playing,
+                alone = beside,
+            )
+        }
+        // Beside the video or the cover: as wide as what these leave free.
+        val texts = if (!beside) Modifier.fillMaxWidth() else Modifier.layout { measurable, constraints ->
+            val free = constraints.maxWidth - (constraints.maxHeight * SIDE_STAGE).roundToInt()
+            // The bars reach the edge of the cover's part, so the text keeps a little away from it.
+            val gap = SideGap.roundToPx()
+            val placed = measurable.measure(constraints.copy(minWidth = free - gap, maxWidth = free - gap, minHeight = 0))
+            layout(free, placed.height) { placed.placeRelative(gap, 0) }
+        }
+        val corner = if (beside) Alignment.BottomEnd else Alignment.BottomCenter
+        Column(Modifier.align(corner).then(texts).padding(bottom = 16.dp)) {
             if (item.reason.isNotBlank()) {
                 ReelPill(
                     reasonText(item.reason),
@@ -218,7 +278,7 @@ internal fun ReelCard(
             }
             ArtistRow(item, details, followed, accent, actions)
             Spacer(Modifier.height(7.dp))
-            TagRow(item, details, actions)
+            TagRow(details?.tags.orEmpty(), actions.tag) { actions.menu(item) }
             Spacer(Modifier.height(14.dp))
             SongRow(item, clip, liked, full, accent, actions)
         }
@@ -229,30 +289,54 @@ internal fun ReelCard(
             pulse = pulse,
             color = if (full != null) accent else Color.White,
             progressOf = progressOf,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(start = 29.dp, end = 29.dp, bottom = 5.dp),
+            modifier = Modifier.align(corner).then(texts).padding(start = 29.dp, end = 29.dp, bottom = 5.dp),
         )
         HeartBursts(bursts, accent)
     }
 }
 
-/** Darkens the edges a text stands on; a video needs more of it than the backdrop. */
+/** The first picture of a card's video over the whole card, or the dark card while it is not there. */
 @Composable
-private fun Shade(video: Boolean) {
+private fun CanvasStill(still: Bitmap?, opacity: () -> Float) {
+    Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = opacity() }) {
+        if (still == null) return@Canvas drawRect(ReelGround)
+        // Cut to the shape of the card around its middle, as the video itself is.
+        val scale = max(size.width / still.width, size.height / still.height)
+        val part = IntSize((size.width / scale).roundToInt(), (size.height / scale).roundToInt())
+        drawImage(
+            still.asImageBitmap(),
+            srcOffset = IntOffset((still.width - part.width) / 2, (still.height - part.height) / 2),
+            srcSize = part,
+            dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
+        )
+    }
+}
+
+private fun shade(vararg stops: Pair<Float, Float>) =
+    Brush.verticalGradient(*Array(stops.size) { stops[it].first to Color.Black.copy(alpha = stops[it].second) })
+
+private val BackdropShade = listOf(shade(0f to 0.16f, 0.16f to 0f), shade(0.52f to 0f, 0.82f to 0.22f, 1f to 0.34f))
+private val VideoShade = listOf(shade(0f to 0.2f, 0.19f to 0f), shade(0.57f to 0f, 0.69f to 0.1f, 0.77f to 0.21f, 0.84f to 0.32f, 0.91f to 0.44f, 1f to 0.42f))
+
+/** Darkens the edges a text stands on: over a video as the official app does, measured on one frame of it, and less over the backdrop. */
+@Composable
+internal fun Shade(video: Boolean) {
     val strength by animateFloatAsState(if (video) 1f else 0f, tween(200), label = "shade")
     Canvas(Modifier.fillMaxSize().graphicsLayer()) {
         val s = strength
-        drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.16f + 0.2f * s), 0.16f to Color.Transparent))
-        drawRect(Brush.verticalGradient(0.52f to Color.Transparent, 0.82f to Color.Black.copy(alpha = 0.22f + 0.4f * s), 1f to Color.Black.copy(alpha = 0.34f + 0.46f * s)))
+        if (s < 1f) for (shade in BackdropShade) drawRect(shade, alpha = 1f - s)
+        if (s > 0f) for (shade in VideoShade) drawRect(shade, alpha = s)
     }
 }
 
 /**
  * The cover, two thirds of the card wide with its centre two fifths down, and the bars that run
- * behind it from edge to edge. Bars and cover move with [pulse].
+ * behind it from edge to edge. Bars and cover move with [pulse]. Where nothing stands above and below
+ * it, it is [alone] and in the middle.
  */
 @OptIn(ExperimentalGlideComposeApi::class)
 @Composable
-private fun CoverStage(visible: Boolean, cover: String, pulse: ReelPulse, accent: Color, resting: Boolean, waiting: Boolean) {
+private fun CoverStage(visible: Boolean, cover: String, pulse: ReelPulse, accent: Color, resting: Boolean, waiting: Boolean, alone: Boolean) {
     val shown by animateFloatAsState(if (visible) 1f else 0f, tween(200), label = "cover")
     if (shown == 0f && !visible) return
     val press by animateFloatAsState(if (resting) 0.94f else 1f, spring(dampingRatio = 0.7f, stiffness = 380f), label = "rest")
@@ -322,10 +406,10 @@ private fun CoverStage(visible: Boolean, cover: String, pulse: ReelPulse, accent
     ) { measurables, constraints ->
         val w = constraints.maxWidth
         val h = constraints.maxHeight
-        val top = HeaderSpace.roundToPx()
-        val bottom = h - FooterSpace.roundToPx()
+        val top = if (alone) 0 else HeaderSpace.roundToPx()
+        val bottom = if (alone) h else h - FooterSpace.roundToPx()
         val side = min((w * 0.66f).roundToInt(), bottom - top).coerceAtLeast(0)
-        val centre = (h * 0.4f).roundToInt().coerceIn(top + side / 2, (bottom - side / 2).coerceAtLeast(top + side / 2))
+        val centre = (h * if (alone) 0.5f else 0.4f).roundToInt().coerceIn(top + side / 2, (bottom - side / 2).coerceAtLeast(top + side / 2))
         val barsHeight = (side / STAGE_SHARE).roundToInt()
         val bars = measurables[0].measure(Constraints.fixed(w, barsHeight))
         val picture = measurables[1].measure(Constraints.fixed(side, side))
@@ -436,12 +520,12 @@ internal fun GlyphButton(icon: ImageVector, label: String, size: Dp, modifier: M
     ) { Icon(icon, contentDescription = Lang.t(label), tint = Color.White, modifier = Modifier.size(size)) }
 }
 
-/** The song's tags; each opens the feed of songs with that tag. */
+/** The [tags] of a song or an episode; each opens the feed of that tag. */
 @Composable
-private fun TagRow(item: ReelItem, details: SpotifyWatchFeed.Item?, actions: ReelActions) {
+internal fun TagRow(tags: List<SpotifyWatchFeed.Tag>, onTag: (SpotifyWatchFeed.Tag) -> Unit, onMenu: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(start = 10.dp, end = 7.dp)) {
         Row(Modifier.weight(1f).clip(RoundedCornerShape(8.dp))) {
-            details?.tags.orEmpty().take(3).forEach { tag ->
+            tags.take(3).forEach { tag ->
                 Text(
                     tag.title,
                     color = Color.White,
@@ -449,11 +533,11 @@ private fun TagRow(item: ReelItem, details: SpotifyWatchFeed.Item?, actions: Ree
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     softWrap = false,
-                    modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { actions.tag(tag) }.padding(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { onTag(tag) }.padding(horizontal = 10.dp, vertical = 8.dp),
                 )
             }
         }
-        GlyphButton(ReelIcons.More, "More options", 22.dp, Modifier.height(36.dp)) { actions.menu(item) }
+        GlyphButton(ReelIcons.More, "More options", 24.dp, Modifier.height(36.dp), onMenu)
     }
 }
 
@@ -475,15 +559,15 @@ private fun SongRow(
             .padding(horizontal = 8.dp)
             .fillMaxWidth()
             .height(72.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color(0x2EFFFFFF))
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color(0x21FFFFFF))
             .clickable(role = Role.Button, onClickLabel = Lang.t("Play the full song")) {
                 reelHaptic(view, false)
                 actions.full(item)
             }
             .padding(start = 8.dp, end = 4.dp),
     ) {
-        Box(Modifier.size(56.dp).clip(RoundedCornerShape(6.dp)).background(Color(0x26FFFFFF))) {
+        Box(Modifier.size(56.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x26FFFFFF))) {
             if (item.cover.isNotBlank()) {
                 GlideImage(
                     model = item.cover,
@@ -534,11 +618,11 @@ private fun reasonText(reason: String): String {
 
 /**
  * A thin line showing how far the clip (or the whole song) has played. It is drawn from the
- * player's position: along with the steps of [pulse] while the card moves, so it asks for no
+ * player's position: along with the steps of [pulse] while the card is [moving] with it, so it asks for no
  * frames of its own, and otherwise ten times a second as long as the position changes.
  */
 @Composable
-private fun ReelProgress(active: Boolean, moving: Boolean, id: String, color: Color, pulse: ReelPulse, progressOf: (String) -> Float, modifier: Modifier) {
+internal fun ReelProgress(active: Boolean, moving: Boolean, id: String, color: Color, pulse: ReelPulse?, progressOf: (String) -> Float, modifier: Modifier) {
     val played = remember(id) { mutableFloatStateOf(0f) }
     LaunchedEffect(active, moving, id) {
         while (active && !moving) {
@@ -549,7 +633,7 @@ private fun ReelProgress(active: Boolean, moving: Boolean, id: String, color: Co
     }
     Box(
         modifier.fillMaxWidth().height(2.dp).redrawnAlone().drawBehind {
-            if (moving) pulse.frame else played.floatValue
+            if (moving) pulse?.frame else played.floatValue
             val r = CornerRadius(size.height / 2f)
             drawRoundRect(Color(0x4DFFFFFF), cornerRadius = r)
             val w = if (active) size.width * progressOf(id) else 0f

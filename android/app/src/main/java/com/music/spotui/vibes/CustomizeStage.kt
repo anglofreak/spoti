@@ -59,12 +59,14 @@ internal data class StageFrame(val scale: Float, val x: Float, val y: Float, val
 
         /**
          * The app enlarged around [part], so that part fills [area] as far as it can without being
-         * shown larger than in the app itself. The app always covers the whole visible box.
+         * shown larger than in the app itself. The app always covers the whole visible box. It keeps its
+         * whole width, unless [cutSides] is set: then a narrow part, as in a window on its side, comes closer.
          */
-        fun close(area: Rect, part: Rect, width: Float, height: Float, corner: Float, margin: Float): StageFrame {
+        fun close(area: Rect, part: Rect, width: Float, height: Float, corner: Float, margin: Float, cutSides: Boolean = false): StageFrame {
             val whole = whole(area, width, height, corner)
             if (width <= 0f || height <= 0f || part.isEmpty) return whole
-            val scale = min(area.width / width, area.height / (part.height + margin * 2)).coerceIn(whole.scale, 1f)
+            val across = area.width / if (cutSides) min(width, part.width + margin * 2) else width
+            val scale = min(across, area.height / (part.height + margin * 2)).coerceIn(whole.scale, 1f)
             val w = min(area.width, width * scale)
             val h = min(area.height, height * scale)
             val left = area.center.x - w / 2

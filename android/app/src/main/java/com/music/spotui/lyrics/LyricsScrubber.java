@@ -45,13 +45,19 @@ final class LyricsScrubber extends View {
         this.touched = touched;
         this.seekTo = seekTo;
         this.seekBy = seekBy;
-        trackPaint.setColor(0x38FFFFFF);
         trackPaint.setStrokeCap(Paint.Cap.ROUND);
-        activePaint.setColor(0xEDFFFFFF);
         activePaint.setStrokeCap(Paint.Cap.ROUND);
-        thumbPaint.setColor(0xFFFFFFFF);
+        setColours(0x38FFFFFF, 0xEDFFFFFF, 0xFFFFFFFF);
         setContentDescription(Lang.t("Playback progress. Drag to seek"));
         setFocusable(true);
+    }
+
+    /** Sets the colours of the whole bar, of the played part and of the handle. */
+    void setColours(int track, int active, int thumb) {
+        trackPaint.setColor(track);
+        activePaint.setColor(active);
+        thumbPaint.setColor(thumb);
+        invalidate();
     }
 
     void updateProgress(float value) {

@@ -1,0 +1,401 @@
+// The messages of "Listen together".
+//
+// This is metroserver's schema (https://github.com/MetrolistGroup/metroserver, commit
+// b9d0d5a933, GPL-3.0) with Spotishit's additions. The additions have field numbers from 100 on,
+// so that later changes of the original cannot collide with them. Fields are only ever added:
+// a number is never given to another field, and no field changes its type.
+//
+// PROTOCOL.md describes who sends which message and what the server answers.
+
+syntax = "proto3";
+
+package listentogether;
+
+option go_package = "github.com/MetrolistGroup/metroserver/proto";
+option java_package = "com.metrolist.music.listentogether.proto";
+option java_outer_classname = "Listentogether";
+option java_multiple_files = false;
+
+// Message envelope with type and payload
+message Envelope {
+  string type = 1;
+  bytes payload = 2;
+  bool compressed = 3;  // Indicates if payload is gzip compressed
+  // Client-chosen correlation ID. The server echoes it on every direct reply
+  // and error caused by that request (feature "request_id").
+  uint64 request_id = 4;
+}
+
+// Track information
+message TrackInfo {
+  string id = 1;
+  string title = 2;
+  string artist = 3;
+  string album = 4;
+  int64 duration = 5;
+  string thumbnail = 6;
+  string suggested_by = 7;
+  // International Standard Recording Code, 12 letters and digits, or empty.
+  string isrc = 100;
+  // 0 unknown, 1 clean, 2 explicit.
+  int32 explicit = 101;
+  // user_id of the participant who added the song, or empty for the host's own songs.
+  // That participant may ask for its removal without "guests_control".
+  string added_by = 102;
+}
+
+// User information
+message UserInfo {
+  string user_id = 1;
+  string username = 2;
+  bool is_host = 3;
+  bool is_connected = 4;
+  // Address of a profile picture on Spotify's picture server, or empty.
+  string picture = 100;
+}
+
+// Room state
+message RoomState {
+  string room_code = 1;
+  string host_id = 2;
+  repeated UserInfo users = 3;
+  TrackInfo current_track = 4;
+  bool is_playing = 5;
+  int64 position = 6;
+  int64 last_update = 7;
+  float volume = 8;
+  repeated TrackInfo queue = 9;
+  uint64 revision = 10;
+  string queue_title = 11;
+  RoomSettings settings = 100;
+  // user_id of the host who is away while host_id leads for them, or empty.
+  string owner_id = 101;
+  // What the host shares of the songs that play or come next (feature "sound").
+  repeated SharedSound sounds = 102;
+}
+
+// Client -> Server messages
+
+message CreateRoomPayload {
+  string username = 1;
+  string picture = 100;
+}
+
+message JoinRoomPayload {
+  string room_code = 1;
+  string username = 2;
+  string picture = 100;
+}
+
+// preview_room: whose room an invitation leads to, before anybody asks to come in (feature
+// "room_preview").
+message PreviewRoomPayload {
+  string room_code = 1;
+}
+
+// room_preview: the answer to preview_room.
+message RoomPreviewPayload {
+  string room_code = 1;
+  string host_name = 2;
+  string host_picture = 3;
+  int32 people = 4;
+}
+
+message LeaveRoomPayload {
+  // Only for the host: ends the room for everyone.
+  bool end_for_all = 100;
+}
+
+message ApproveJoinPayload {
+  string user_id = 1;
+}
+
+message RejectJoinPayload {
+  string user_id = 1;
+  string reason = 2;
+}
+
+message PlaybackActionPayload {
+  string action = 1;
+  string track_id = 2;
+  int64 position = 3;
+  TrackInfo track_info = 4;
+  bool insert_next = 5;
+  repeated TrackInfo queue = 6;
+  string queue_title = 7;
+  float volume = 8;
+  int64 server_time = 9;
+  uint64 revision = 10;
+  int64 captured_at_server_time = 11;
+  // change_track: replace the upcoming queue even when `queue` is empty.
+  bool replace_queue = 12;
+  // Server -> client: user whose request produced this broadcast ("" = server).
+  string origin_user_id = 13;
+  // Client -> server: monotonically increasing per host connection; older
+  // play/pause/seek observations are rejected as stale.
+  uint64 host_sequence = 14;
+}
+
+message PingPayload {
+  int64 client_time = 1;
+  uint64 sequence = 2;
+  // Drift report (feature "drift_report"): the sender's playback position for
+  // track_id, sampled at position_captured_at_server_time.
+  bool has_position = 3;
+  string track_id = 4;
+  int64 position = 5;
+  int64 position_captured_at_server_time = 6;
+  // Desync canary (feature "desync_canary"): CRC-32 (IEEE) of the current
+  // track ID followed by each upcoming queue track ID, each terminated by '\n'.
+  bool has_state_hash = 7;
+  uint32 state_hash = 8;
+}
+
+message BufferReadyPayload {
+  string track_id = 1;
+  // Revision of the change_track broadcast being acknowledged (0 = unknown).
+  uint64 track_revision = 2;
+}
+
+message KickUserPayload {
+  string user_id = 1;
+  string reason = 2;
+}
+
+message TransferHostPayload {
+  string new_host_id = 1;
+}
+
+message SuggestTrackPayload {
+  TrackInfo track_info = 1;
+}
+
+message ApproveSuggestionPayload {
+  string suggestion_id = 1;
+  // The host has already put the song into the queue. The server then leaves the queue alone.
+  bool placed = 100;
+}
+
+message RejectSuggestionPayload {
+  string suggestion_id = 1;
+  string reason = 2;
+}
+
+message ReconnectPayload {
+  string session_token = 1;
+}
+
+// Server -> Client messages
+
+message RoomCreatedPayload {
+  string room_code = 1;
+  string user_id = 2;
+  string session_token = 3;
+}
+
+message JoinRequestPayload {
+  string user_id = 1;
+  string username = 2;
+  // Somebody with this internet address was removed from this room before.
+  bool removed_before = 100;
+  string picture = 101;
+}
+
+message JoinApprovedPayload {
+  string room_code = 1;
+  string user_id = 2;
+  string session_token = 3;
+  RoomState state = 4;
+}
+
+message JoinRejectedPayload {
+  string reason = 1;
+  // Why, for the app to choose its own words: declined, ended, closed.
+  string code = 100;
+}
+
+message UserJoinedPayload {
+  string user_id = 1;
+  string username = 2;
+  string picture = 100;
+}
+
+message UserLeftPayload {
+  string user_id = 1;
+  string username = 2;
+}
+
+message BufferWaitPayload {
+  string track_id = 1;
+  repeated string waiting_for = 2;
+}
+
+message BufferCompletePayload {
+  string track_id = 1;
+}
+
+message ErrorPayload {
+  string code = 1;
+  string message = 2;
+  // How long to wait before the same request can succeed, or 0 when waiting does not help.
+  int64 retry_after_ms = 100;
+}
+
+message HostChangedPayload {
+  string new_host_id = 1;
+  string new_host_name = 2;
+  // The new host only leads until the previous one returns.
+  bool temporary = 100;
+}
+
+message KickedPayload {
+  string reason = 1;
+  // Why, for the app to choose its own words: removed, ended, closed.
+  string code = 100;
+}
+
+message SyncStatePayload {
+  TrackInfo current_track = 1;
+  bool is_playing = 2;
+  int64 position = 3;
+  int64 last_update = 4;
+  repeated TrackInfo queue = 5;
+  float volume = 6;
+  uint64 revision = 7;
+  string queue_title = 8;
+}
+
+message PongPayload {
+  int64 client_time = 1;
+  int64 server_receive_time = 2;
+  int64 server_send_time = 3;
+  uint64 sequence = 4;
+  // Reported position minus the room's canonical position (positive = ahead).
+  bool drift_valid = 5;
+  int64 drift_ms = 6;
+  // The reported state_hash did not match; a sync_state follows.
+  bool state_mismatch = 7;
+}
+
+message ReconnectedPayload {
+  string room_code = 1;
+  string user_id = 2;
+  RoomState state = 3;
+  bool is_host = 4;
+}
+
+message UserReconnectedPayload {
+  string user_id = 1;
+  string username = 2;
+}
+
+message UserDisconnectedPayload {
+  string user_id = 1;
+  string username = 2;
+}
+
+message SuggestionReceivedPayload {
+  string suggestion_id = 1;
+  string from_user_id = 2;
+  string from_username = 3;
+  TrackInfo track_info = 4;
+}
+
+message SuggestionApprovedPayload {
+  string suggestion_id = 1;
+  TrackInfo track_info = 2;
+}
+
+message SuggestionRejectedPayload {
+  string suggestion_id = 1;
+  string reason = 2;
+}
+
+// Capability negotiation (first message from client)
+message ClientCapabilities {
+  bool supports_protobuf = 1;
+  bool supports_compression = 2;
+  string client_version = 3;
+  // Optional protocol features the client understands. The server only sends
+  // feature-specific messages to clients that list the feature.
+  repeated string features = 4;
+  // Version of this protocol that the app was built for. Spotishit starts with 1.
+  int32 protocol = 100;
+  // This device never leads a room, for example a television.
+  bool guest_only = 101;
+}
+
+message ServerCapabilities {
+  bool supports_protobuf = 1;
+  bool supports_compression = 2;
+  string server_version = 3;
+  // Features enabled for this connection (client features the server supports).
+  repeated string features = 4;
+  bool can_host = 5;
+}
+
+// Feature "server_restarting": sent before a graceful shutdown. Keep playing
+// locally and reconnect after eta_ms (plus jitter).
+message ServerRestartingPayload {
+  int64 eta_ms = 1;
+  string reason = 2;
+}
+
+// Feature "suggestion_ack": tells a guest the ID of the suggestion it submitted.
+message SuggestionSubmittedPayload {
+  string suggestion_id = 1;
+  TrackInfo track_info = 2;
+}
+
+// What the host allows (feature "room_settings").
+message RoomSettings {
+  // Guests may play, pause, seek and skip, and move or remove any song.
+  bool guests_control = 1;
+  // The host's app accepts join requests without asking.
+  bool open_door = 2;
+}
+
+// room_settings: from the host to the server, and from the server to everyone.
+message RoomSettingsPayload {
+  RoomSettings settings = 1;
+}
+
+// guest_action: from a guest to the server, and from the server to the host, whose app carries it
+// out (feature "guest_actions").
+message GuestActionPayload {
+  string action = 1;     // play pause seek next previous move remove
+  string track_id = 2;   // the song that is meant
+  int64 position = 3;    // seek: milliseconds
+  string before_id = 4;  // move: the song that will follow, or empty for the end of the queue
+  string user_id = 5;    // filled in by the server
+  string username = 6;   // filled in by the server
+}
+
+// The file that the host plays for a song, which the guests can play as well (feature "sound").
+message SharedSound {
+  string track_id = 1;
+  // Opens the sound, see "Shared sound" in PROTOCOL.md. Empty when the host cannot share this
+  // song, so that the guests play it from their own sources.
+  string sound_id = 2;
+  int64 size = 3;   // bytes
+  string mime = 4;  // for example audio/mpeg
+}
+
+// sounds: from the server to everyone who knows the feature, whenever something changes.
+message SoundsPayload {
+  repeated SharedSound sounds = 1;
+}
+
+// offer_sound: from the host's app. A size of 0 says that the song is not shared.
+message OfferSoundPayload {
+  string track_id = 1;
+  int64 size = 2;
+  string mime = 3;
+}
+
+// sound_offered: the answer to offer_sound.
+message SoundOfferedPayload {
+  string track_id = 1;
+  string sound_id = 2;
+  string key = 3;  // lets this app add the pieces
+}

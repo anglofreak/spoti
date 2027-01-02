@@ -17,6 +17,7 @@ import com.music.spotui.plugin.host.PluginHostError
 import com.music.spotui.plugin.host.PluginHostResult
 import com.music.spotui.plugin.host.ProviderAttemptError
 import com.music.spotui.plugin.host.binding.closeDescriptors
+import com.music.spotui.plugin.host.match.RecordingIdentity
 import com.music.spotui.plugin.host.registry.ProviderCandidate
 import com.music.spotui.plugin.host.registry.ProviderDefaults
 import kotlinx.coroutines.CancellationException
@@ -74,11 +75,10 @@ internal class PlaybackPass(
     /** True when this tap follows the order exactly (see [PlaybackSearch.strictOrder]). */
     private val strict = request.interactiveTap && runCatching { search.strictOrder() }.getOrDefault(false)
     private val budgetMs = if (strict) 0L else timeouts.extensionLookupBudgetMs
-    private val hedgeMs = if (strict) {
-        0L
-    } else {
-        runCatching { search.hedgeDelayOverride?.invoke() }.getOrNull() ?: timeouts.extensionHedgeDelayMs
-    }
+
+    /** The time a source has to itself, as the connection and the battery allow; 0 asks one after another. */
+    private val usualHedgeMs = runCatching { search.hedgeDelayOverride?.invoke() }.getOrNull() ?: timeouts.extensionHedgeDelayMs
+    private val hedgeMs = if (strict) 0L else usualHedgeMs
 
     /**
      * True when this tap asks the lossless sources of a lossless tier together ([losslessRun]):
@@ -136,6 +136,10 @@ internal class PlaybackPass(
             if (run.size >= 2 || (run.singleOrNull() === candidate && waitingBuiltIns.isEmpty() && builtIns.isNotEmpty())) {
                 return hedgedRun(run, builtIns)
             }
+        }
+        if (strict && freeTap && isExtension && !hasInstantCache && usualHedgeMs > 0L) {
+            val run = candidates.drop(index).takeWhile { isExtensionCandidate(it) }
+            if (run.size >= 2) return OrderedRun(detachedScope(), run).play()
         }
         return resolveInOrder(candidate, waitingBuiltIns)
     }
@@ -209,7 +213,18 @@ internal class PlaybackPass(
             val waitMs = registry.rateLimitRemainingMs(candidate.id)
             if (waitMs > 0L) return leaveOut(candidate, rateLimited(candidate, waitMs))
         }
-        if (candidate !is ProviderCandidate.External || request.isPinned) return null
+        if (!isCached && !RecordingIdentity.allowsOtherVersion(track) && memory.isExplicitMismatch(candidate.id, track, tier)) {
+            asked.explicitMismatches += candidate.id to tier
+            return leaveOut(
+                candidate,
+                reported(
+                    candidate.id,
+                    PluginContract.ErrorCode.ERROR_NOT_FOUND,
+                    "Skipped ${candidate.displayName}: ${SourceFailures.EXPLICIT_MISMATCH_MARKER}",
+                ),
+            )
+        }
+        if (request.isPinned || candidate !is ProviderCandidate.External) return null
         if (!isCached && request.interactiveTap && memory.deathCooldownRemainingMs(candidate.id) > 0L) {
             // The extension's process ended during a recent request. Interactive playback
             // goes to the next provider instead of waiting for another bind and failure.
@@ -257,7 +272,8 @@ internal class PlaybackPass(
     /** False while [external] is left out after its process ended, or because it cannot play this song. */
     private fun mayPlay(external: ProviderCandidate.External): Boolean =
         memory.deathCooldownRemainingMs(external.id) <= 0L &&
-            memory.unavailableRemainingMs(external.id, track, tier) <= 0L
+            memory.unavailableRemainingMs(external.id, track, tier) <= 0L &&
+            !memory.isExplicitMismatch(external.id, track, tier)
 
     /** True when [external] failed for this song a short time ago and the host holds no stream of it. */
     private fun failedLately(external: ProviderCandidate.External): Boolean =
@@ -272,14 +288,14 @@ internal class PlaybackPass(
             .filter { (it.id to tier) !in asked.attempted && mayPlay(it) && !failedLately(it) }
 
     /**
-     * The sources a tap at a lossless tier asks together, starting at [index]: every extension
-     * in the order that returns lossless audio and may be asked for this song now, whether it
-     * runs as a separate process or inside the app. [hedgedRun] starts them one after another
+     * The sources a tap at a lossless tier asks together, starting at [index]: the extensions
+     * that follow each other there, return lossless audio and may be asked for this song now,
+     * whether they run as a separate process or inside the app. [hedgedRun] starts them one after another
      * a short time apart, at once when one fails, and plays the first answer.
      */
     private fun losslessRun(index: Int): List<ProviderCandidate> =
-        candidates.drop(index).filter {
-            isExtensionCandidate(it) && registry.returnsLossless(it) &&
+        candidates.drop(index).takeWhile { registry.returnsLossless(it) }.filter {
+            isExtensionCandidate(it) &&
                 (it.id to tier) !in asked.attempted && it.id !in asked.failedBuiltIns &&
                 (it !is ProviderCandidate.External || (mayPlay(it) && !failedLately(it)))
         }
@@ -309,7 +325,12 @@ internal class PlaybackPass(
             memory.noteExtensionOutcome(candidate.id, track, tier, answer, request.interactiveTap)
         }
         if (answer is PluginHostResult.Failure) {
-            if (candidate is ProviderCandidate.BuiltIn) asked.failedBuiltIns += candidate.id
+            if (SourceFailures.isExplicitMismatch(answer.error)) {
+                asked.explicitMismatches += candidate.id to tier
+                if (candidate is ProviderCandidate.BuiltIn) memory.noteExplicitMismatch(candidate.id, track, tier)
+            } else if (candidate is ProviderCandidate.BuiltIn) {
+                asked.failedBuiltIns += candidate.id
+            }
             asked.attempts += ProviderAttemptError(candidate.id, answer.error)
             search.effects.handle(candidate, answer.error, track.spotishitTrackId)
         }
@@ -327,12 +348,16 @@ internal class PlaybackPass(
     private fun discardWhenDone(candidate: ProviderCandidate, pending: Deferred<PluginHostResult<ResolvedPlayback>>) {
         pending.invokeOnCompletion { error ->
             if (error != null) return@invokeOnCompletion
-            val completed = runCatching { pending.getCompleted() }.getOrNull() ?: return@invokeOnCompletion
-            if (candidate is ProviderCandidate.External) {
-                memory.noteExtensionOutcome(candidate.id, track, tier, completed, request.interactiveTap)
-            }
-            (completed as? PluginHostResult.Success)?.value?.streamResult?.closeDescriptors()
+            discard(candidate, runCatching { pending.getCompleted() }.getOrNull() ?: return@invokeOnCompletion)
         }
+    }
+
+    /** Remembers what [candidate] answered and closes the stream it opened, which is not played. */
+    private fun discard(candidate: ProviderCandidate, answer: PluginHostResult<ResolvedPlayback>) {
+        if (candidate is ProviderCandidate.External) {
+            memory.noteExtensionOutcome(candidate.id, track, tier, answer, request.interactiveTap)
+        }
+        (answer as? PluginHostResult.Success)?.value?.streamResult?.closeDescriptors()
     }
 
     /**
@@ -472,8 +497,94 @@ internal class PlaybackPass(
     private fun headStartMs(source: ProviderCandidate): Long {
         val usualMs = runCatching {
             search.timings?.summary(source.id, ProviderDefaults.isLosslessTier(tier))?.medianServedMs
-        }.getOrNull() ?: return hedgeMs
-        return maxOf(hedgeMs, minOf(usualMs * 5 / 4, MAX_HEAD_START_MS))
+        }.getOrNull() ?: return usualHedgeMs
+        return maxOf(usualHedgeMs, minOf(usualMs * 5 / 4, MAX_HEAD_START_MS))
+    }
+
+    /**
+     * The sources of a tap that follows the order exactly: the song plays from the first of
+     * [sources], in their order, that has it. A source that needs longer than its head start has the
+     * next one asked beside it, and a refusal lets the next one begin at once, so a song that only a
+     * late source has does not wait for all of them one by one. The answer of a later source waits
+     * until every source before it has refused.
+     */
+    private inner class OrderedRun(private val scope: CoroutineScope, private val sources: List<ProviderCandidate>) {
+        private val inFlight = linkedMapOf<ProviderCandidate, Deferred<PluginHostResult<ResolvedPlayback>>>()
+
+        /** Songs of sources that answered while one before them was still asked. */
+        private val waiting = linkedMapOf<ProviderCandidate, PluginHostResult.Success<ResolvedPlayback>>()
+        private var nextIndex = 0
+        private var nextJoinsAtMs = 0L
+        private val parallelLimit = search.maxParallelLookups
+
+        suspend fun play(): PassStep {
+            try {
+                launchNext()
+                while (inFlight.isNotEmpty()) {
+                    if (!request.isCurrent()) throw selectionChanged()
+                    val answer = awaitAnswer()
+                    if (answer == null) {
+                        launchNext()
+                        continue
+                    }
+                    val (source, result) = answer
+                    inFlight.remove(source)
+                    if (result is PluginHostResult.Success) waiting[source] = result else noteAnswer(source, result)
+                    val first = sources.firstOrNull { it in inFlight || it in waiting }
+                    val song = if (first == null) null else waiting.remove(first)
+                    if (first != null && song != null) {
+                        noteAnswer(first, song)
+                        leaveTheRest()
+                        return done(song.value)
+                    }
+                    if (mayAskNext()) launchNext()
+                }
+            } catch (cancel: CancellationException) {
+                leaveTheRest()
+                throw cancel
+            }
+            return PassStep.Next
+        }
+
+        /** No other source is asked once one has the song: it could only play after that one. */
+        private fun mayAskNext(): Boolean =
+            nextIndex < sources.size && waiting.isEmpty() && (parallelLimit <= 0 || inFlight.size < parallelLimit)
+
+        /** Asks the next source that is not left out for this song. */
+        private fun launchNext() {
+            while (nextIndex < sources.size) {
+                val source = sources[nextIndex++]
+                if (source.id to tier in asked.attempted) continue
+                if (source is ProviderCandidate.BuiltIn && source.id in asked.failedBuiltIns) continue
+                if (skipBeforeLookup(source) != null) continue
+                search.turns.noteForegroundRequest(source.id)
+                val alone = if (usualHedgeMs <= timeouts.extensionHedgeDelayMs && registry.returnsLossless(source)) {
+                    minOf(usualHedgeMs, LOSSLESS_STAGGER_MS)
+                } else {
+                    headStartMs(source)
+                }
+                nextJoinsAtMs = monotonicMs() + alone
+                inFlight[source] = scope.async { lookups.resolve(source) }
+                return
+            }
+        }
+
+        private suspend fun awaitAnswer(): Pair<ProviderCandidate, PluginHostResult<ResolvedPlayback>>? = select {
+            for ((source, pending) in inFlight) {
+                pending.onAwait { source to it }
+            }
+            if (mayAskNext()) {
+                onTimeout((nextJoinsAtMs - monotonicMs()).coerceAtLeast(0L)) { null }
+            }
+        }
+
+        /** Lets the sources that are still asked finish by themselves and closes the songs that were not needed. */
+        private fun leaveTheRest() {
+            for ((source, pending) in inFlight) discardWhenDone(source, pending)
+            inFlight.clear()
+            for ((source, song) in waiting) discard(source, song)
+            waiting.clear()
+        }
     }
 
     /**
@@ -634,7 +745,7 @@ internal class PlaybackPass(
         return when (answer) {
             is PluginHostResult.Success -> done(answer.value)
             is PluginHostResult.Failure ->
-                if (request.pinnedProviderId != null) {
+                if (request.pinnedProviderId != null && !SourceFailures.isExplicitMismatch(answer.error)) {
                     PassStep.Done(PluginHostResult.Failure(pinnedFailure(candidate, answer.error)))
                 } else {
                     PassStep.Next

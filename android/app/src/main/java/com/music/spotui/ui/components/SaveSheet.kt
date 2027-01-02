@@ -18,10 +18,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.music.spotui.data.api.SpotifySession
 import com.music.spotui.data.api.SpotifySync
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.data.preferences.isSongLiked
 import com.music.spotui.play.LikeBus
+import com.music.spotui.playlistedit.Added
+import com.music.spotui.podcast.YourEpisodes
+import com.music.spotui.podcast.npv.EpisodeNow
 import com.music.spotui.ui.screens.AddToPlaylistSheet
 import com.music.spotui.ui.screens.SaveSheetStart
 import com.music.spotui.ui.viewmodel.LikedSongsViewModel
@@ -31,8 +35,10 @@ import com.music.spotui.ui.viewmodel.LikedSongsViewModel
  *
  * The plus of a song puts it in Liked Songs at once, with the phone's confirming touch feedback,
  * and opens a low sheet that shows where the song is saved; the listener can add it to playlists
- * there, or ignore the sheet and go on. The check of a saved song opens the same sheet. "Add to
- * playlist" in a menu opens the sheet at its full height and likes nothing by itself.
+ * there, or ignore the sheet and go on. The plus of a podcast episode does the same with the
+ * account's "Your Episodes". The check of a saved song opens the same sheet. "Add to
+ * playlist" in a menu opens the sheet at its full height and likes nothing by itself. A song that is
+ * only in a playlist has the check as well ([Added]).
  *
  * The sheet is drawn by [SaveSheetHost] in the App shell, so it stays open when the page or menu
  * it was opened from goes away.
@@ -47,13 +53,13 @@ object SaveSheet {
         private set
 
     /**
-     * Whether the playing entry with address [url] has a save button. A public-domain audiobook
-     * chapter, a podcast episode and a file on the phone are not songs of a catalog, so they
+     * Whether the playing entry with address [url] can be saved in Liked Songs. A public-domain audiobook
+     * chapter, a podcast episode (which has [EpisodeSaveButton]) and a file on the phone are not songs of a catalog, so they
      * cannot be saved to Liked Songs. A song of another engine is saved on this phone.
      */
     fun canSave(url: String?): Boolean =
         !com.music.spotui.audiobook.FreeAudiobooks.isChapter(url) &&
-            com.music.spotui.podcast.npv.EpisodeNow.episodeId(url) == null &&
+            EpisodeNow.episodeId(url) == null &&
             !com.metrolist.spotify.SpotifyLocalFile.isAddress(url) &&
             url?.startsWith("content://") != true
 
@@ -61,12 +67,22 @@ object SaveSheet {
     @JvmStatic
     fun tap(context: Context, view: View?, song: SongsModel?) {
         song ?: return
+        val episode = EpisodeNow.episodeId(song.url)
+        if (episode != null) {
+            if (YourEpisodes.known(episode) != true) {
+                YourEpisodes.change(context, episode, save = true)
+                SaveHaptics.saved(view)
+            }
+            if (SpotifySession.spDc(context).isNotBlank()) show(song, SaveSheetStart.LOW)
+            return
+        }
         if (song.spotifyTrackId.isBlank() && isSongLiked(context, song.id.toString())) {
             // The sheet lists the playlists of the account, which cannot hold this song.
             if (like(context, song, false)) SaveHaptics.removed(view)
             return
         }
-        if (!isSongLiked(context, song.id.toString())) {
+        // A song that is in a playlist shows as added already, so its mark only opens the sheet.
+        if (!isSongLiked(context, song.id.toString()) && !Added.known(song.spotifyTrackId)) {
             // A song that cannot be liked (no catalog id, signed out) is reported by SpotifySync.
             if (!like(context, song, true)) return
             SaveHaptics.saved(view)
@@ -78,7 +94,7 @@ object SaveSheet {
     @JvmStatic
     fun open(song: SongsModel?) {
         song ?: return
-        if (!LikeBus.usable(song.spotifyTrackId)) {
+        if (!LikeBus.usable(song.spotifyTrackId) && EpisodeNow.episodeId(song.url) == null) {
             LikeBus.failed("This song can't be saved")
             return
         }

@@ -194,7 +194,7 @@ class HistoryImportTest {
             ),
             days = mapOf(10 to 60_000L),
         )
-        val coverage = HistoryImport.Coverage.of(listOf(recorded))
+        val coverage = HistoryImport.Coverage.of(sequenceOf(recorded))
         assertEquals("2026-12-10", coverage.firstDay)
         val result = plan(
             listOf(
@@ -222,7 +222,7 @@ class HistoryImportTest {
                 TrackEntry(id = "content://media/1", title = "Song 1", artist = "artist", ms = 60_000, days = mutableMapOf("2026-12-10" to DayStats(60_000, 0))),
             ),
         )
-        val result = plan(listOf(play(at(10, 8), 1, 180_000, 170_000)), coverage = HistoryImport.Coverage.of(listOf(recorded)))
+        val result = plan(listOf(play(at(10, 8), 1, 180_000, 170_000)), coverage = HistoryImport.Coverage.of(sequenceOf(recorded)))
         assertEquals(0, result.imported)
         assertTrue(result.buckets.isEmpty())
     }

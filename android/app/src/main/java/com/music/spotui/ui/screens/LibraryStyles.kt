@@ -82,6 +82,7 @@ import com.music.spotui.ui.theme.ZiroRed
 import com.music.spotui.ui.theme.ZiroSurfaceRaised
 import com.music.spotui.ui.theme.ZiroTextPrimary
 import com.music.spotui.ui.theme.ZiroTextSecondary
+import com.music.spotui.ui.window.toWindowEdge
 import com.music.spotui.vibes.BlurredCover
 import com.music.spotui.vibes.CustomizeMode
 import com.music.spotui.vibes.LibraryBackdrop
@@ -233,16 +234,17 @@ internal fun LibraryChipFace(
 @Composable
 internal fun LibraryAmbientBackdrop(cover: String? = null) {
     val style = PageStyles.current.libraryBackdrop
+    val whole = Modifier.toWindowEdge().fillMaxSize()
     when {
         style == LibraryBackdrop.PLAIN -> Unit
         style == LibraryBackdrop.GLOW || cover == null ->
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(*homeAmbienceStops())))
-        style == LibraryBackdrop.COVERS -> BlurredCover(cover, AppBackground, reach = 0.62f, Modifier.fillMaxSize())
+            Box(whole.background(Brush.verticalGradient(*homeAmbienceStops())))
+        style == LibraryBackdrop.COVERS -> BlurredCover(cover, AppBackground, reach = 0.62f, whole)
         else -> {
             val tint = rememberStrongColour(cover, AppBackground)
             val shown by animateColorAsState(tint, tween(500), label = "library-colour")
             val page = AppBackground
-            Box(Modifier.fillMaxSize().drawBehind { drawRect(Brush.verticalGradient(0f to shown, 0.24f to lerp(shown, page, 0.45f), 0.62f to page)) })
+            Box(whole.drawBehind { drawRect(Brush.verticalGradient(0f to shown, 0.24f to lerp(shown, page, 0.45f), 0.62f to page)) })
         }
     }
 }

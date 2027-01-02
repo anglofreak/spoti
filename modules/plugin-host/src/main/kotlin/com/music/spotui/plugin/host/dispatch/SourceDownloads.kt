@@ -26,6 +26,7 @@ import com.music.spotui.plugin.host.ProviderAttemptError
 import com.music.spotui.plugin.host.binding.BoundPluginSession
 import com.music.spotui.plugin.host.binding.PluginBindingManager
 import com.music.spotui.plugin.host.conditions.DeviceConditionsProvider
+import com.music.spotui.plugin.host.match.RecordingIdentity
 import com.music.spotui.plugin.host.registry.ProviderCandidate
 import com.music.spotui.plugin.host.registry.ProviderDefaults
 import com.music.spotui.plugin.host.registry.ProviderCapability
@@ -186,6 +187,9 @@ internal class SourceDownloads(
 
         /** The sources that gave no answer about the song so far, by their ids. */
         private val silences = HashMap<String, SourcePatience.Silence>()
+
+        /** Sources that declined solely because only the opposite explicit state was available. */
+        private val explicitMismatches = LinkedHashSet<ProviderCandidate>()
         private val best = BestFile()
 
         /** How many bytes each source had sent when its transfer last broke off. */
@@ -226,6 +230,18 @@ internal class SourceDownloads(
                 throw cancel
             }
             best.file?.let { return PluginHostResult.Success(it) }
+            if (explicitMismatches.isNotEmpty() &&
+                !track.extras.containsKey(RecordingIdentity.EXTRA_ALLOW_EXPLICIT_MISMATCH)
+            ) {
+                val fallbackTrack = RecordingIdentity.allowingOtherVersion(track, true)
+                for (candidate in explicitMismatches) {
+                    log(candidate, "no source had the matching explicit version; falling back")
+                    val error = ask(candidate, fallbackTrack)
+                    result?.let { return it }
+                    if (error == null) best.file?.let { return PluginHostResult.Success(it) }
+                }
+                best.file?.let { return PluginHostResult.Success(it) }
+            }
             return PluginHostResult.Failure(
                 PluginHostError.AllProvidersFailed("download", refusals.map { (id, error) -> ProviderAttemptError(id, error) }),
             )
@@ -313,12 +329,12 @@ internal class SourceDownloads(
          * Asks [candidate] for the song, in turn with the other background work when nobody waits for it.
          * Returns why it gave no file, or null when it gave one.
          */
-        private suspend fun ask(candidate: ProviderCandidate): PluginHostError? {
+        private suspend fun ask(candidate: ProviderCandidate, requestedTrack: TrackDescriptor = track): PluginHostError? {
             if (busy == BusySources.REPORTED) turns.awaitTurn(candidate.id)
             onStep(DownloadStep.Asking(candidate.id, ProviderDefaults.isLosslessTier(quality) && registry.returnsLossless(candidate)))
             val requestId = UUID.randomUUID().toString()
             val stagingFile = File(stagingDir, "dl-$requestId.part").also { arriving = it }
-            val attempt = Attempt(candidate, requestId, track, quality, stagingFile, onProgress, handshakeMs(busy), best.outweighsBytes)
+            val attempt = Attempt(candidate, requestId, requestedTrack, quality, stagingFile, onProgress, handshakeMs(busy), best.outweighsBytes)
             requests++
             val answer = openings.downloading(candidate.id) { attempt.run() }
             if (attempt.outweighed) {
@@ -345,6 +361,9 @@ internal class SourceDownloads(
                         SourceFailures.Silence.BUSY -> lines.refused(candidate)
                         null -> if (error !is PluginHostError.Cancelled) lines.answered(candidate)
                         else -> Unit
+                    }
+                    if (SourceFailures.isExplicitMismatch(error)) {
+                        explicitMismatches += candidate
                     }
                     refused(candidate, error)
                     effects.handle(candidate, error, track.spotishitTrackId)
@@ -548,14 +567,14 @@ internal class SourceDownloads(
         /** Asks whether the source can save the song; returns its refusal, or null when it can. */
         private suspend fun refusal(): PluginHostResult.Failure? {
             val answer = when (candidate) {
-                is ProviderCandidate.BuiltIn -> PluginHostResult.Success(candidate.provider.canDownload(track))
+                is ProviderCandidate.BuiltIn -> PluginHostResult.Success(candidate.provider.canDownload(RecordingIdentity.forSource(track)))
                 is ProviderCandidate.External -> bindingManager.execute(
                     plugin = candidate.plugin,
                     operationName = "canDownload",
                     timeoutMs = handshakeMs,
                 ) { session ->
                     withPart(candidate.id, PluginContract.Capability.CAP_DOWNLOAD, session.downloadProvider) {
-                        PluginHostResult.Success(it.canDownload(track))
+                        PluginHostResult.Success(it.canDownload(RecordingIdentity.forSource(track)))
                     }
                 }
             }
@@ -575,7 +594,7 @@ internal class SourceDownloads(
             val callback = callback()
             val request = DownloadRequest(
                 requestId = requestId,
-                track = track,
+                track = RecordingIdentity.forSource(track),
                 targetFd = targetFd,
                 preferredQuality = preferredQuality,
             )

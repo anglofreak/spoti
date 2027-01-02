@@ -17,13 +17,17 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.widget.Toast;
+import com.music.spotui.abloop.AbLoops;
 import com.music.spotui.data.entity.SongsModel;
 import com.music.spotui.di.CurrentSongState;
+import com.music.spotui.di.PhoneList;
 import com.music.spotui.di.PlaybackTransitionGuard;
 import com.music.spotui.di.SongPlayer;
+import com.music.spotui.library.BlockedArtists;
 import com.music.spotui.lyrics.studio.StudioPrefs;
 import com.music.spotui.net.MeteredNetwork;
 import com.music.spotui.play.LocalShuffle;
+import com.music.spotui.ui.navigation.RoutesKt;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -58,13 +62,19 @@ public final class Tune {
     static final int[] SKIP_COUNTS = {2, 3, 5};
 
     /** What the saved settings of a song or an artist begin with. */
-    private static final String GAIN = "gain:";
+    static final String GAIN = "gain:";
 
-    private static final String TRIM = "trim:";
+    /** The volume of a song that is not heard at all, in dB. A computer that is linked takes it as it is. */
+    static final float MUTED = -100f;
+
+    static final String TRIM = "trim:";
     private static final String PIN = "pin:";
     private static final String DOWNLOAD_PIN = "pin_dl:";
-    private static final String BLOCKED_SONG = "no_t:";
-    private static final String BLOCKED_ARTIST = "no_a:";
+    static final String BLOCKED_SONG = "no_t:";
+    public static final String BLOCKED_ARTIST = "no_a:";
+
+    /** The catalog id of an artist that is or was blocked; it follows the same name as {@link #BLOCKED_ARTIST}. */
+    public static final String ARTIST_ID = "id_a:";
     private static final String SKIPS = "skip:";
     private static final String SKIPPED_NAME = "skipname:";
 
@@ -104,6 +114,9 @@ public final class Tune {
     /** The song at whose end the music stops. */
     private static String sleepKey;
 
+    /** The song further down the queue at whose end the music stops, or null when that is the current one. */
+    private static volatile SleepTimer.SongAhead sleepAhead;
+
     private static final SleepTimer.SongEnd songEnd = new SleepTimer.SongEnd();
 
     private static volatile PlaybackCommands service;
@@ -136,7 +149,7 @@ public final class Tune {
         return main;
     }
 
-    static SharedPreferences prefs(Context c) {
+    public static SharedPreferences prefs(Context c) {
         return c.getSharedPreferences("spotishit_tune", 0);
     }
 
@@ -199,6 +212,10 @@ public final class Tune {
 
     /** Next or Previous through the playback service. Returns false when none runs. */
     public static boolean step(boolean forward) {
+        if (forward ? com.music.spotui.room.RoomGate.interceptNext()
+                : com.music.spotui.room.RoomGate.interceptPrevious()) {
+            return true;
+        }
         PlaybackCommands target = service;
         if (target == null) return false;
         target.skip(forward);
@@ -210,6 +227,7 @@ public final class Tune {
      * false when no service runs.
      */
     public static boolean previousSong() {
+        if (com.music.spotui.room.RoomGate.interceptPrevious()) return true;
         PlaybackCommands target = service;
         if (target == null) return false;
         target.previousSong();
@@ -235,8 +253,9 @@ public final class Tune {
         return track == null ? 0f : clampGain(prefs(c).getFloat(GAIN + track, 0f));
     }
 
+    /** A volume between -12 and 12 dB, or {@link #MUTED}. */
     static float clampGain(float v) {
-        return Math.max(-12f, Math.min(12f, v));
+        return v <= MUTED ? MUTED : Math.max(-12f, Math.min(12f, v));
     }
 
     static void setGain(Context c, String track, float db) {
@@ -323,19 +342,8 @@ public final class Tune {
 
     // ---- Songs and artists that never play ----
 
-    static String artistKey(String name) {
+    public static String artistKey(String name) {
         return name == null ? "" : name.trim().toLowerCase(Locale.ROOT);
-    }
-
-    /** The keys of the artists that [singer] names. */
-    static List<String> artists(String singer) {
-        List<String> keys = new ArrayList<>();
-        if (singer == null) return keys;
-        for (String part : singer.split(",|&|;| feat\\.? | ft\\.? | x ")) {
-            String key = artistKey(part);
-            if (!key.isEmpty() && !keys.contains(key)) keys.add(key);
-        }
-        return keys;
     }
 
     static boolean blockedTrack(Context c, String track) {
@@ -344,11 +352,7 @@ public final class Tune {
 
     /** Whether one of the artists that [singer] names never plays. */
     static boolean blockedArtist(Context c, String singer) {
-        SharedPreferences prefs = prefs(c);
-        for (String artist : artists(singer)) {
-            if (prefs.contains(BLOCKED_ARTIST + artist)) return true;
-        }
-        return false;
+        return BlockedArtists.names(c, singer);
     }
 
     static void blockTrack(Context c, String track, String label, boolean on) {
@@ -358,8 +362,20 @@ public final class Tune {
     }
 
     static void blockArtist(Context c, String name, boolean on) {
-        String key = artistKey(name);
-        if (!key.isEmpty()) save(c, BLOCKED_ARTIST + key, on ? name.trim() : null);
+        BlockedArtists.set(c, "", name, on);
+    }
+
+    /** Whether [song] or one of its artists never plays. */
+    public static boolean neverPlays(Context c, SongsModel song) {
+        if (com.music.spotui.room.RoomGate.suppressesQueueFilters()) return false;
+        return blockedTrack(c, key(song)) || BlockedArtists.keepsOut(c, song, null);
+    }
+
+    /** {@link #neverPlays} for songs that the listener asked for on the page of the artist {@code id}, who plays there. */
+    public static boolean neverPlaysOn(Context c, SongsModel song, String id, String name) {
+        if (com.music.spotui.room.RoomGate.suppressesQueueFilters()) return false;
+        PhoneList page = new PhoneList(name, RoutesKt.artistRoute(name, id));
+        return blockedTrack(c, key(song)) || BlockedArtists.keepsOut(c, song, page);
     }
 
     /** What never plays, by name: the setting, the name, and "artist" or "song". */
@@ -441,9 +457,15 @@ public final class Tune {
 
     /** Why [song] is left out by the listener's rules, or null when it may play. */
     static String reject(Context c, SongsModel song, boolean shuffled) {
+        return reject(c, song, shuffled, null);
+    }
+
+    /** {@link #reject} for a song of a queue that was started from [list], or from another place when it is null. */
+    static String reject(Context c, SongsModel song, boolean shuffled, PhoneList list) {
+        if (com.music.spotui.room.RoomGate.suppressesQueueFilters()) return null;
         String track = key(song);
         if (blockedTrack(c, track)) return FOR_SONG;
-        if (blockedArtist(c, song.getSinger())) return FOR_ARTIST;
+        if (BlockedArtists.keepsOut(c, song, list)) return FOR_ARTIST;
         if (autoSkip(c) && skips(c, track) >= skipLimit(c)) return FOR_SKIPS;
         if (!shuffled) return null;
         if (artistJustPlayed(c, song)) return FOR_SAME_ARTIST;
@@ -540,8 +562,9 @@ public final class Tune {
         int next = rowOf(queue, current) + 1;
         if (next <= 0 || next >= queue.size()) return false;
         boolean shuffled = shuffled(state);
-        if (reject(c, queue.get(next), shuffled) == null) return false;
-        int row = allowedAfter(c, queue, next, shuffled, onlySaved);
+        PhoneList list = state.getPhoneList();
+        if (reject(c, queue.get(next), shuffled, list) == null) return false;
+        int row = allowedAfter(c, queue, next, shuffled, onlySaved, list);
         if (row < 0) return false;
         SongsModel song = queue.get(row);
         state.updateSongState(
@@ -574,10 +597,10 @@ public final class Tune {
      * rules of shuffle leave out, and -1 when there is none of these either.
      */
     private static int allowedAfter(
-            Context c, List<SongsModel> queue, int next, boolean shuffled, boolean onlySaved) {
+            Context c, List<SongsModel> queue, int next, boolean shuffled, boolean onlySaved, PhoneList list) {
         int spare = -1;
         for (int i = next + 1; i < Math.min(queue.size(), next - 1 + LOOK_AHEAD); i++) {
-            String reason = reject(c, queue.get(i), shuffled);
+            String reason = reject(c, queue.get(i), shuffled, list);
             if (!PlaybackTransitionGuard.playable(queue.get(i), onlySaved)) continue;
             if (reason == null) return i;
             if (spare < 0 && !isStrict(reason)) spare = i;
@@ -589,28 +612,29 @@ public final class Tune {
 
     /** Looks at the song and its position: sleep timer, rules, chosen start and end. */
     static void tick(Context c, CurrentSongState state) {
-        sleepTick(c);
+        if (sleepAhead != null) followAhead(state);
+        sleepTick(c, state);
         if (state == null) return;
         SongsModel song = PlayingSong.inQueue(state, 0);
         String track = song == null ? null : key(song);
         long now = SystemClock.elapsedRealtime();
         if (!Objects.equals(track, lastKey)) {
-            if (!begin(c, song, track, now)) return;
-        } else if (sleepMode == SLEEP_SONG) {
-            songEnd.seen(sleepLeft(), playing(), now);
+            if (!begin(c, song, track, now, state.getPhoneList())) return;
+        } else if (sleepMode == SLEEP_SONG && !AbLoops.holdsSong()) {
+            songEnd.seen(songLeft(c, state), playing(), now);
         }
-        if (track != null) keepWithin(trim(c, track), now);
+        if (track != null) keepWithin(state, trim(c, track), now);
     }
 
     /** Takes note of another song; returns false when it is not to play. */
-    private static boolean begin(Context c, SongsModel song, String track, long now) {
+    private static boolean begin(Context c, SongsModel song, String track, long now, PhoneList list) {
         if (lastKey != null && now - startedAt > 8000) chain = 0;
         boolean ended = endDone || songEnd.reached(now);
         lastKey = track;
         startedAt = now;
         startDone = false;
         endDone = false;
-        if (sleepMode == SLEEP_SONG && sleepKey != null && !sleepKey.equals(track)) {
+        if (sleepMode == SLEEP_SONG && sleepAhead == null && sleepKey != null && !sleepKey.equals(track)) {
             if (ended || track == null) {
                 finishSleep();
                 return false;
@@ -621,7 +645,9 @@ public final class Tune {
             SoundFx.master = 1;
         }
         if (track == null) return false;
-        if (chain < MOST_SKIPS && reject(c, song, false) != null) {
+        // A song that the listener tapped plays, whatever was decided about it before.
+        boolean picked = SongPlayer.isPicked(song.getUrl());
+        if (!picked && chain < MOST_SKIPS && reject(c, song, false, list) != null) {
             chain++;
             moveOn();
             return false;
@@ -641,7 +667,7 @@ public final class Tune {
     }
 
     /** Jumps to the chosen start of a song that has just begun and leaves it at its chosen end. */
-    private static void keepWithin(long[] trim, long now) {
+    private static void keepWithin(CurrentSongState state, long[] trim, long now) {
         long start = trim[0];
         long end = trim[1];
         if (start <= 0 && end <= 0) return;
@@ -653,9 +679,15 @@ public final class Tune {
             boolean before = position < start - 400;
             if (before && now - startedAt < 20000 && start < duration - 2000) seek(start);
         }
-        if (end > 0 && !endDone && position >= end && position < duration - 700 && playing()) {
+        if (end > 0 && !endDone && !AbLoops.holdsSong() && position >= end && position < duration - 700 && playing()) {
             endDone = true;
-            moveOn();
+            if (stopsAfter(state)) {
+                PlaybackCommands s = service;
+                if (s != null) s.stopAfterCurrentSong();
+                else finishSleep();
+            } else {
+                moveOn();
+            }
         }
     }
 
@@ -766,6 +798,7 @@ public final class Tune {
     /** Sets the timer to [mode]; [minutes] counts for {@link #SLEEP_TIMER} only. */
     static void sleep(Context c, int mode, int minutes) {
         sleepMode = mode;
+        sleepAhead = null;
         SoundFx.master = 1;
         if (mode == SLEEP_TIMER) sleepEnd = SystemClock.elapsedRealtime() + minutes * MINUTE_MS;
         if (mode == SLEEP_SONG) {
@@ -778,6 +811,91 @@ public final class Tune {
         SoundFx.poke();
     }
 
+    /** Stops the music at the end of the song [ahead], which waits further down the queue. */
+    static void sleepAfter(SleepTimer.SongAhead ahead) {
+        sleepMode = SLEEP_SONG;
+        sleepKey = null;
+        songEnd.reset();
+        sleepAhead = ahead;
+        SoundFx.master = 1;
+        SongPlayer.refreshAudioOffload();
+        SoundFx.poke();
+    }
+
+    /** The song further down the queue at whose end the music stops, or null. */
+    static SleepTimer.SongAhead sleepAhead() {
+        return sleepAhead;
+    }
+
+    /** Whether the music stops at the end of the song currently playing in [state]. */
+    static boolean stopsAfter(CurrentSongState state) {
+        if (sleepMode != SLEEP_SONG) return false;
+        SleepTimer.SongAhead ahead = sleepAhead;
+        return ahead == null || (state != null && ahead.rowIn(state.getQueue().getValue()) == state.currentRow());
+    }
+
+    /**
+     * Consumes a pending end-of-song stop when the chosen song finishes playing. Returns true when
+     * playback should stop ready to continue with the next song.
+     */
+    public static boolean consumeSongStop(CurrentSongState state) {
+        if (!stopsAfter(state)) return false;
+        clearSongStop();
+        return true;
+    }
+
+    /**
+     * Consumes a pending stop-after-song when an automatic advance skipped over the chosen row
+     * because it could not play.
+     */
+    public static boolean consumeSkippedAhead(CurrentSongState state, int fromRow, int toRow) {
+        if (sleepMode != SLEEP_SONG || sleepAhead == null || state == null || fromRow < 0) return false;
+        int row = sleepAhead.rowIn(state.getQueue().getValue());
+        if (row < 0) return false;
+        boolean skipped;
+        if (toRow < 0) {
+            skipped = row > fromRow;
+        } else if (toRow > fromRow) {
+            skipped = row > fromRow && row < toRow;
+        } else {
+            skipped = row > fromRow || row < toRow;
+        }
+        if (!skipped) return false;
+        clearSongStop();
+        return true;
+    }
+
+    private static void clearSongStop() {
+        sleepMode = SLEEP_OFF;
+        sleepKey = null;
+        sleepAhead = null;
+        songEnd.reset();
+        SoundFx.master = 1;
+        SongPlayer.refreshAudioOffload();
+        Controls.refreshButtons();
+    }
+
+    /**
+     * Follows the chosen song through the queue. Once it plays, the timer is the one for the end of
+     * the current song. The choice ends when the song has left the queue or the listener went past it.
+     */
+    private static void followAhead(CurrentSongState state) {
+        SleepTimer.SongAhead ahead = sleepAhead;
+        if (ahead == null || state == null) return;
+        int row = ahead.rowIn(state.getQueue().getValue());
+        int current = state.currentRow();
+        if (row >= 0 && (current < 0 || row > current || row < current && state.getRepeatList())) return;
+        sleepAhead = null;
+        if (row >= 0 && row == current) {
+            sleepKey = key(state.getQueue().getValue().get(row));
+            songEnd.reset();
+        } else {
+            sleepMode = SLEEP_OFF;
+            SongPlayer.refreshAudioOffload();
+        }
+        Controls.refreshButtons();
+    }
+
     static void sleepAdd(int minutes) {
         if (sleepMode != SLEEP_TIMER) return;
         sleepEnd += minutes * MINUTE_MS;
@@ -787,12 +905,25 @@ public final class Tune {
     /** The milliseconds until the music stops, or -1 while they are not known. */
     static long sleepLeft() {
         if (sleepMode == SLEEP_TIMER) return Math.max(0, sleepEnd - SystemClock.elapsedRealtime());
-        if (sleepMode == SLEEP_SONG) {
-            long position = position();
-            long duration = duration();
-            return position < 0 || duration <= 0 ? -1 : Math.max(0, duration - position);
-        }
+        if (sleepMode == SLEEP_SONG) return sleepAhead == null ? songLeft(SoundFx.context(), SongPlayer.INSTANCE.currentState()) : -1;
         return 0;
+    }
+
+    /** The milliseconds until the current song ends, or -1 while they are not known, repeated, or looped. */
+    private static long songLeft(Context c, CurrentSongState state) {
+        if (AbLoops.holdsSong()) return -1;
+        if (state != null && state.getReplaysLeft().getValue() > 0) return -1;
+        long position = position();
+        long duration = duration();
+        if (position < 0 || duration <= 0) return -1;
+        if (c != null && state != null) {
+            SongsModel song = PlayingSong.inQueue(state, 0);
+            if (song != null) {
+                long end = trim(c, key(song))[1];
+                if (end > 0 && end < duration) duration = end;
+            }
+        }
+        return Math.max(0, duration - position);
     }
 
     /** The volume with [left] milliseconds to go, when the last [fade] of them fade out. */
@@ -802,14 +933,16 @@ public final class Tune {
         return share * share;
     }
 
-    private static void sleepTick(Context c) {
+    private static void sleepTick(Context c, CurrentSongState state) {
         int mode = sleepMode;
         if (mode == SLEEP_OFF) return;
-        long left = sleepLeft();
+        long left = mode == SLEEP_TIMER
+                ? Math.max(0, sleepEnd - SystemClock.elapsedRealtime())
+                : (sleepAhead == null ? songLeft(c, state) : -1);
         if (left < 0) return;
         if (mode == SLEEP_SONG && sleepKey == null) sleepKey = lastKey;
         SoundFx.master = fadeLevel(left, fadeSeconds(c) * 1000L);
-        if (left <= (mode == SLEEP_SONG ? 650 : 0)) finishSleep();
+        if (SleepTimer.endsNow(mode, left, SongPlayer.INSTANCE.playsHere())) finishSleep();
     }
 
     private static void finishSleep() {

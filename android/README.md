@@ -12,33 +12,24 @@ Run these commands from the `android/` directory. The configuration cache is ena
 running between commands: the first build in a new daemon is noticeably slower.
 
 ```bash
-# Mobile app and Spotify unit tests
+# Unit tests of the phone app and the catalog; testLocalFull also those of modules/plugin-host
 ./gradlew testLocal
-
-# Full local test suite including modules/plugin-host
 ./gradlew testLocalFull
 
-# Only the unit tests related to the sources changed since the last passing run: changed test
-# classes and tests that name a class or function declared in a changed file. A quick check while
-# editing; run testLocal or testLocalFull before a build that is shared. Without an earlier
-# passing run it runs every test.
+# Unit tests of the TV app
+./gradlew testTv
+
+# Only the tests closest to the sources changed since the last run, for a few seconds
 ./gradlew testChanged
 
-# Android TV flavor unit tests (app/src/test; tests of the phone app alone are in app/src/testMobile)
-./gradlew :app:testTvDebugUnitTest
+# A single class, and measurements that are skipped by default (--rerun: also when nothing has changed)
+./gradlew :app:testMobileQuickUnitTest --tests '*PlaybackCacheLogicTest' --rerun
+SPOTISHIT_BENCHMARKS=1 ./gradlew :app:testMobileQuickUnitTest --tests '*FeedSnapshotCacheTest' --rerun
+SPOTISHIT_BENCHMARKS=1 ./gradlew :app:testMobileQuickUnitTest --tests '*CountSimulatorTest' --rerun
 
-# Targeted test class (--rerun runs it again when nothing has changed)
-./gradlew :app:testMobileDebugUnitTest --tests '*PlaybackCacheLogicTest' --rerun
-
-# Measurements that are skipped by default, such as FeedSnapshotCacheTest.measuresLargeLibraries
-SPOTISHIT_BENCHMARKS=1 ./gradlew :app:testMobileDebugUnitTest --tests '*FeedSnapshotCacheTest' --rerun
-
-# Thousands of simulated listening hours for "Count plays on Spotify" (CountSimulatorTest has the options)
-SPOTISHIT_BENCHMARKS=1 ./gradlew :app:testMobileDebugUnitTest --tests '*CountSimulatorTest' --rerun
-
-# Quick ARM64 phone APK (release code without R8) for trying a change on a device;
-# written to ../out-share/spotishit-phone-arm64.apk and signed with the debug key unless the
-# maintainers' update key is present. It is dexed incrementally and packages no baseline profile.
+# Quick phone and TV APKs in ../out-share for trying a change on a device: release code without R8, with
+# the baseline profile, signed with the debug key unless the maintainers' update key is present
+./gradlew :app:deploy testChanged
 ./gradlew :app:phone
 
 # Release builds (R8 shrinking and resource shrinking enabled)
@@ -47,6 +38,15 @@ SPOTISHIT_BENCHMARKS=1 ./gradlew :app:testMobileDebugUnitTest --tests '*CountSim
 # Lint, which release builds do not run
 ./gradlew :app:lintMobileRelease
 ```
+
+The first four commands run a test class only when it can end differently from the last time: a Java agent
+(`tools/test-records`) records which methods and files each test class uses, and a class that passed is left
+out until one of them or a library changes, or a week has gone by. The TV run also accepts what passed for the
+phone where both apps are the same. `-Pspotishit.tests=all` runs every test, as do `:app:testMobileQuickUnitTest`
+and the other test tasks of the Android Gradle plugin.
+
+Builds are set up to take 4 to 9 GB (`gradle.properties`, `LightBuilds.kt` in `build-logic`), and the
+daemons give most of it back some seconds after a build.
 
 ## Optional Features
 
@@ -58,9 +58,10 @@ SPOTISHIT_BENCHMARKS=1 ./gradlew :app:testMobileDebugUnitTest --tests '*CountSim
 ## Signing
 
 Release builds are signed with your Android debug key (`~/.android/debug.keystore`), so they install
-directly. Official releases are packed more tightly and signed with the project's release key by the maintainers'
-`:app:assembleWithDirect` and `:app:phoneTest` tasks, which need that key and the maintainers'
-local toolchain; they are not needed to build or test Spoti yourself.
+directly. Official releases are packed more tightly and signed with the project's release key by the
+maintainers' `:app:publicRelease` task; `:app:phoneTest` and `:app:tvTest` sign test builds of the same
+code. These tasks need that key and the maintainers' local toolchain; they are not needed to build or
+test Spoti yourself.
 
 A build signed with a different key cannot update an installed copy signed by another key.
 Uninstall one before installing the other.

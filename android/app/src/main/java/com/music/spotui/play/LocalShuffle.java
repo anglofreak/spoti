@@ -32,6 +32,7 @@ public final class LocalShuffle {
     private static final int OFF = 0;
     private static final int SHUFFLE = 1;
     private static final int SMART = 2;
+    private static final int ALBUM = 3;
     private static final Object LOCK = new Object();
     private static final Random RANDOM = new Random();
     private static volatile int mode = -1;
@@ -41,6 +42,9 @@ public final class LocalShuffle {
      * changed, because the session writer reads it on its own thread.
      */
     private static List<SongsModel> original;
+
+    /** Whether the queue was shuffled without the further copies of the songs in [original]. */
+    private static boolean copiesLeftOut;
     private static List<SongsModel> ours;
     private static SpotifyPlaybackContext savedContext;
     /**
@@ -56,6 +60,10 @@ public final class LocalShuffle {
     }
 
     private static int current() {
+        // A guest of a Jam hears the songs in the host's order. The listener's own mode stays as it is meanwhile.
+        if (com.music.spotui.room.RoomGate.dimsRepeatAndShuffle()) {
+            return OFF;
+        }
         int value = mode;
         if (value >= 0) {
             return value;
@@ -84,7 +92,7 @@ public final class LocalShuffle {
 
     public static String wire() {
         int value = current();
-        return value == SMART ? "smart_shuffle" : value == SHUFFLE ? "shuffle" : "off";
+        return value == ALBUM ? "album_shuffle" : value == SMART ? "smart_shuffle" : value == SHUFFLE ? "shuffle" : "off";
     }
 
     public static boolean enabled() {
@@ -93,6 +101,10 @@ public final class LocalShuffle {
 
     static boolean smart() {
         return current() == SMART;
+    }
+
+    static boolean album() {
+        return current() == ALBUM;
     }
 
     static CurrentSongState state() {
@@ -178,6 +190,16 @@ public final class LocalShuffle {
         }
     }
 
+    /** Forgets the list that was shuffled. The mode stays. */
+    public static void forget() {
+        synchronized (LOCK) {
+            ours = null;
+            original = null;
+            keptList = null;
+            keptSongId = -1;
+        }
+    }
+
     /**
      * Takes a queue restored from the saved session as the shuffled order this tracker owns, so
      * the first song notification after a cold start keeps the saved order instead of shuffling
@@ -191,9 +213,25 @@ public final class LocalShuffle {
         synchronized (LOCK) {
             ours = queue;
             original = before;
+            copiesLeftOut = ShuffleRules.current().getOnce();
         }
         if (before != null && smart()) {
             SmartPicker.restored(queue, before);
+        }
+    }
+
+    /**
+     * Takes [queue], in which other songs follow the one that plays, as the order this tracker owns
+     * while shuffle is on. The order and the list before it no longer count.
+     */
+    public static void replacedOrder(List<SongsModel> queue) {
+        synchronized (LOCK) {
+            ours = current() == OFF ? null : queue;
+            original = null;
+            savedContext = null;
+            copiesLeftOut = false;
+            keptList = null;
+            keptSongId = -1;
         }
     }
 
@@ -201,6 +239,12 @@ public final class LocalShuffle {
     public static List<SongsModel> orderBefore() {
         synchronized (LOCK) {
             return original;
+        }
+    }
+
+    private static boolean copiesLeftOut() {
+        synchronized (LOCK) {
+            return copiesLeftOut;
         }
     }
 
@@ -231,6 +275,19 @@ public final class LocalShuffle {
         synchronized (LOCK) {
             if (ours != null && ours == before) {
                 ours = after;
+            }
+        }
+    }
+
+    /** Records that the song [track] came back into the list [before], which is now [after]. [whole] has its place in the order before shuffling. */
+    public static void broughtBack(List<SongsModel> before, List<SongsModel> after, List<SongsModel> whole, String track) {
+        synchronized (LOCK) {
+            if (ours == null || ours != before) {
+                return;
+            }
+            ours = after;
+            if (original != null) {
+                original = PlaybackQueue.completed(original, whole, track);
             }
         }
     }
@@ -276,7 +333,8 @@ public final class LocalShuffle {
                 return false;
             }
             int id = queue.get(at).getId();
-            Merge result = mergeKeepingOrder(queue, at, list, id, RANDOM);
+            List<SongsModel> songs = copiesLeftOut() ? ShuffleRules.withoutCopies(list, queue) : list;
+            Merge result = mergeKeepingOrder(queue, at, songs, id, RANDOM);
             if (result == null) {
                 return false;
             }
@@ -382,10 +440,11 @@ public final class LocalShuffle {
             int row = PlaybackQueue.row(state);
             int id = row < 0 ? songId(state) : queue.get(row).getId();
             List<SongsModel> before = orderBefore();
-            List<SongsModel> source = before == null ? queue : unshuffled(before, queue, row).list;
+            List<SongsModel> source = before == null ? queue : unshuffled(before, queue, row, copiesLeftOut()).list;
             List<SongsModel> shuffled = mixed(source, id);
             synchronized (LOCK) {
                 original = new ArrayList<SongsModel>(source);
+                copiesLeftOut = ShuffleRules.current().getOnce();
                 keptList = null;
                 keptSongId = -1;
             }
@@ -401,24 +460,211 @@ public final class LocalShuffle {
         }
     }
 
+    /** The songs of [songs] in a random order, by the listener's rules for a shuffle (see [ShuffleRules]). */
+    public static List<SongsModel> order(List<SongsModel> songs) {
+        return mixed(songs, null);
+    }
+
+    /**
+     * [songs] in another order, by the rules of a new shuffle but with every song kept. The shuffle
+     * mode and the player stay as they are. A short list is mixed again when it comes out in the
+     * order it had, unless the rules allow no other one.
+     */
+    public static List<SongsModel> mixOnce(List<SongsModel> songs) {
+        ShuffleRules rules = ShuffleRules.current();
+        Set<SongsModel> recent = rules.recent(songs);
+        Set<SongsModel> forgotten = rules.forgotten(songs);
+        List<SongsModel> mixed = arranged(songs, null, recent, forgotten);
+        for (int more = 0; more < 6 && mixed.equals(songs); more++) {
+            mixed = arranged(songs, null, recent, forgotten);
+        }
+        return mixed;
+    }
+
     static List<SongsModel> mixed(List<SongsModel> source, int firstId) {
+        int at = indexOf(source, firstId);
+        return mixed(source, at < 0 ? null : source.get(at));
+    }
+
+    private static List<SongsModel> mixed(List<SongsModel> source, SongsModel first) {
+        ShuffleRules rules = ShuffleRules.current();
+        List<SongsModel> songs = rules.once(source, first);
+        return arranged(songs, first, rules.recent(songs), rules.forgotten(songs));
+    }
+
+    /** All [songs] in a new order for the mode: [first], the [forgotten] ones, the others, the [recent] ones. */
+    private static List<SongsModel> arranged(
+            List<SongsModel> songs, SongsModel first, Set<SongsModel> recent, Set<SongsModel> forgotten) {
+        return current() == ALBUM
+                ? albumOrder(songs, first, recent, forgotten)
+                : songOrder(songs, first, recent, forgotten);
+    }
+
+    private static List<SongsModel> songOrder(
+            List<SongsModel> songs, SongsModel first, Set<SongsModel> recent, Set<SongsModel> forgotten) {
+        List<SongsModel> firstBucket = new ArrayList<SongsModel>();
         List<SongsModel> rest = new ArrayList<SongsModel>();
-        SongsModel first = null;
-        for (SongsModel item : source) {
-            if (first == null && item.getId() == firstId) {
-                first = item;
+        List<SongsModel> last = new ArrayList<SongsModel>();
+        boolean waiting = first != null;
+        for (SongsModel item : songs) {
+            if (waiting && item == first) {
+                waiting = false;
+            } else if (recent.contains(item)) {
+                last.add(item);
+            } else if (forgotten.contains(item)) {
+                firstBucket.add(item);
             } else {
                 rest.add(item);
             }
         }
-        Collections.shuffle(rest, RANDOM);
-        spread(rest);
-        List<SongsModel> out = new ArrayList<SongsModel>(source.size());
+        List<SongsModel> out = new ArrayList<SongsModel>(songs.size());
         if (first != null) {
             out.add(first);
         }
-        out.addAll(rest);
+        for (List<SongsModel> part : java.util.Arrays.asList(firstBucket, rest, last)) {
+            if (part.isEmpty()) {
+                continue;
+            }
+            Collections.shuffle(part, RANDOM);
+            spread(part);
+            out.addAll(part);
+        }
         return out;
+    }
+
+    /**
+     * Album shuffle: groups songs by album, each in the order of the record where it is known and of
+     * the list otherwise, shuffles the albums (including single-song albums mixed in between), spreads adjacent albums by the same artist,
+     * and puts albums heard lately last and forgotten ones first. Runs in linear time for lists of
+     * thousands of songs.
+     */
+    private static List<SongsModel> albumOrder(
+            List<SongsModel> songs, SongsModel first, Set<SongsModel> recent, Set<SongsModel> forgotten) {
+        java.util.LinkedHashMap<String, List<SongsModel>> grouped = new java.util.LinkedHashMap<String, List<SongsModel>>();
+        String firstKey = null;
+        for (int i = 0; i < songs.size(); i++) {
+            SongsModel item = songs.get(i);
+            String key = albumGroupKey(item, i);
+            List<SongsModel> group = grouped.get(key);
+            if (group == null) {
+                group = new ArrayList<SongsModel>(4);
+                grouped.put(key, group);
+            }
+            if (first != null && firstKey == null && item == first) {
+                firstKey = key;
+            }
+            group.add(item);
+        }
+        for (List<SongsModel> group : grouped.values()) {
+            asOnRecord(group);
+        }
+        List<SongsModel> out = new ArrayList<SongsModel>(songs.size());
+        List<SongsModel> earlierOfFirst = null;
+        if (firstKey != null) {
+            List<SongsModel> active = grouped.remove(firstKey);
+            if (active != null) {
+                int firstPos = 0;
+                while (active.get(firstPos) != first) {
+                    firstPos++;
+                }
+                for (int i = firstPos; i < active.size(); i++) {
+                    out.add(active.get(i));
+                }
+                if (firstPos > 0) {
+                    earlierOfFirst = new ArrayList<SongsModel>(active.subList(0, firstPos));
+                }
+            }
+        }
+        List<List<SongsModel>> firstBucket = new ArrayList<List<SongsModel>>();
+        List<List<SongsModel>> rest = new ArrayList<List<SongsModel>>(grouped.size());
+        List<List<SongsModel>> last = new ArrayList<List<SongsModel>>();
+        for (List<SongsModel> group : grouped.values()) {
+            boolean allRecent = !recent.isEmpty();
+            boolean allForgotten = !forgotten.isEmpty();
+            for (SongsModel item : group) {
+                if (allRecent && !recent.contains(item)) {
+                    allRecent = false;
+                }
+                if (allForgotten && (!forgotten.contains(item) || recent.contains(item))) {
+                    allForgotten = false;
+                }
+                if (!allRecent && !allForgotten) {
+                    break;
+                }
+            }
+            if (allRecent) {
+                last.add(group);
+            } else if (allForgotten) {
+                firstBucket.add(group);
+            } else {
+                rest.add(group);
+            }
+        }
+        for (List<List<SongsModel>> bucket : java.util.Arrays.asList(firstBucket, rest, last)) {
+            if (bucket.isEmpty()) {
+                continue;
+            }
+            Collections.shuffle(bucket, RANDOM);
+            spreadGroups(bucket);
+            for (List<SongsModel> group : bucket) {
+                out.addAll(group);
+            }
+        }
+        if (earlierOfFirst != null) {
+            out.addAll(earlierOfFirst);
+        }
+        return out;
+    }
+
+    /** Sorts the songs of one album by their place on it, unless one of them does not state its place. */
+    private static void asOnRecord(List<SongsModel> group) {
+        for (SongsModel item : group) {
+            if (item.getAlbumPlace() <= 0) {
+                return;
+            }
+        }
+        Collections.sort(group, java.util.Comparator.comparingInt(SongsModel::getAlbumPlace));
+    }
+
+    private static String albumGroupKey(SongsModel song, int index) {
+        String album = song.getAlbum() == null ? "" : song.getAlbum().trim();
+        if (album.isEmpty()) {
+            return "s:" + index;
+        }
+        String norm = album.toLowerCase(java.util.Locale.ROOT);
+        String cover = song.getCoverUri() == null ? "" : song.getCoverUri().trim();
+        if (!cover.isEmpty()) {
+            return "c:" + norm + "\t" + cover;
+        }
+        return "a:" + norm + "\t" + PlayHistory.lead(song.getSinger());
+    }
+
+    /** Moves album groups so two by the same lead artist do not follow each other where avoidable. */
+    private static void spreadGroups(List<List<SongsModel>> groups) {
+        int n = groups.size();
+        if (n < 3) {
+            return;
+        }
+        String[] leads = new String[n];
+        for (int i = 0; i < n; i++) {
+            leads[i] = PlayHistory.lead(groups.get(i).get(0).getSinger());
+        }
+        for (int i = 1; i < n; i++) {
+            String lead = leads[i - 1];
+            if (lead.isEmpty() || !lead.equals(leads[i])) {
+                continue;
+            }
+            int j = i + 1;
+            while (j < n && leads[j].equals(lead)) {
+                j++;
+            }
+            if (j == n) {
+                return;
+            }
+            Collections.swap(groups, i, j);
+            leads[i] = leads[j];
+            leads[j] = lead;
+        }
     }
 
     /** Moves songs so that two by the same artist do not follow each other where the list allows it. */
@@ -448,17 +694,26 @@ public final class LocalShuffle {
         }
     }
 
+    /** The mode that {@code wire} names (see {@link #wire}), or -1. */
+    private static int modeOf(String wire) {
+        switch (wire == null ? "" : wire) {
+            case "off": return OFF;
+            case "shuffle": return SHUFFLE;
+            case "smart_shuffle": return SMART;
+            case "album_shuffle": return ALBUM;
+            default: return -1;
+        }
+    }
+
     public static boolean set(String wire) {
-        int next;
-        if ("off".equals(wire)) {
-            next = OFF;
-        } else if ("shuffle".equals(wire)) {
-            next = SHUFFLE;
-        } else if ("smart_shuffle".equals(wire)) {
-            next = SMART;
-        } else {
+        if (com.music.spotui.room.RoomGate.dimsRepeatAndShuffle() && !com.music.spotui.room.RoomGate.internalPlayerCall) {
             return false;
         }
+        int next = modeOf(wire);
+        if (next < 0) {
+            return false;
+        }
+        int previous = current();
         synchronized (LOCK) {
             mode = next;
         }
@@ -466,7 +721,8 @@ public final class LocalShuffle {
         try {
             CurrentSongState state = state();
             if (state != null) {
-                apply(state);
+                apply(state, (previous == ALBUM) != (next == ALBUM));
+                state.offersChanged();
             }
         } catch (Throwable error) {
             Log.w(TAG, "apply failed: " + error);
@@ -481,19 +737,12 @@ public final class LocalShuffle {
     }
 
     /**
-     * Takes the mode reported by a paired TV that is the output. The TV has already reordered
-     * its queue, and the phone shows that queue, so the phone's queue is not reordered here and
-     * nothing is sent back to the TV.
+     * Takes the mode reported by a paired TV that is the output, or the one of a saved queue. That
+     * queue is in its order already, so nothing is reordered here and nothing is sent to the TV.
      */
     public static void adoptRemote(String wire) {
-        int next;
-        if ("off".equals(wire)) {
-            next = OFF;
-        } else if ("shuffle".equals(wire)) {
-            next = SHUFFLE;
-        } else if ("smart_shuffle".equals(wire)) {
-            next = SMART;
-        } else {
+        int next = modeOf(wire);
+        if (next < 0) {
             return;
         }
         if (next == current()) {
@@ -515,7 +764,7 @@ public final class LocalShuffle {
         LikeBus.refreshNotification();
     }
 
-    private static void apply(CurrentSongState state) {
+    private static void apply(CurrentSongState state, boolean orderChanged) {
         List<SongsModel> queue = PlaybackQueue.list(state);
         int row = PlaybackQueue.row(state);
         if (current() == OFF) {
@@ -527,8 +776,13 @@ public final class LocalShuffle {
             }
             return;
         }
-        if (!owns(state) && !queue.isEmpty()) {
-            start(state, queue, row < 0 ? songId(state) : queue.get(row).getId());
+        if ((!owns(state) || orderChanged) && !queue.isEmpty()) {
+            int id = row < 0 ? songId(state) : queue.get(row).getId();
+            List<SongsModel> before = orderBefore();
+            List<SongsModel> source = owns(state) && before != null
+                    ? unshuffled(before, queue, row, copiesLeftOut()).list
+                    : queue;
+            start(state, source, id);
         } else {
             setFlag(state, true);
         }
@@ -542,6 +796,7 @@ public final class LocalShuffle {
         List<SongsModel> shuffled = mixed(list, id);
         synchronized (LOCK) {
             original = new ArrayList<SongsModel>(list);
+            copiesLeftOut = ShuffleRules.current().getOnce();
         }
         publish(state, shuffled, indexOf(shuffled, id), true);
     }
@@ -556,24 +811,28 @@ public final class LocalShuffle {
             keptList = null;
             keptSongId = -1;
         }
-        Merge restored = before == null || queue.isEmpty() ? null : unshuffled(before, queue, row);
+        Merge restored = before == null || queue.isEmpty() ? null : unshuffled(before, queue, row, copiesLeftOut());
         SmartPicker.reset();
         return restored;
     }
 
     /**
      * The songs of the shuffled [queue] in the order [before] shuffling. Songs removed from the
-     * queue meanwhile stay out. Songs to come that were not in that order follow the current
+     * queue meanwhile stay out; with [copiesLeftOut] the copies come back that the shuffle played
+     * once (see [ShuffleRules]). Songs to come that were not in that order follow the current
      * song (row [at] of [queue]), except the picks of Smart Shuffle, which leave with it. A
      * current song that was not in that order itself comes after the song played before it.
      */
-    static Merge unshuffled(List<SongsModel> before, List<SongsModel> queue, int at) {
+    static Merge unshuffled(List<SongsModel> before, List<SongsModel> queue, int at, boolean copiesLeftOut) {
         java.util.Map<Integer, java.util.ArrayDeque<SongsModel>> left = byId(queue);
         List<SongsModel> out = new ArrayList<SongsModel>(queue.size());
+        ShuffleRules.Met queued = copiesLeftOut ? ShuffleRules.met(queue) : null;
         for (SongsModel item : before) {
             java.util.ArrayDeque<SongsModel> copies = left.get(item.getId());
             if (copies != null && !copies.isEmpty()) {
                 out.add(copies.poll());
+            } else if (queued != null && queued.has(item)) {
+                out.add(item);
             }
         }
         SongsModel now = at >= 0 && at < queue.size() ? queue.get(at) : null;
@@ -701,6 +960,7 @@ public final class LocalShuffle {
                 List<SongsModel> now = queue(state);
                 synchronized (LOCK) {
                     original = source == null ? null : new ArrayList<SongsModel>(source);
+                    copiesLeftOut = ShuffleRules.current().getOnce();
                     ours = now;
                     keptList = null;
                     keptSongId = -1;

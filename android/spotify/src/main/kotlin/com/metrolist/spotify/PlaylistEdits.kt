@@ -13,6 +13,7 @@ package com.metrolist.spotify
 
 import com.metrolist.spotify.Spotify.PlaylistItemRef
 import com.metrolist.spotify.Spotify.SpotifyException
+import com.metrolist.spotify.Spotify.UnlistedPlaylistException
 import com.metrolist.spotify.SpotifyRequests.SPCLIENT
 import com.metrolist.spotify.SpotifyRequests.accountToken
 import com.metrolist.spotify.SpotifyRequests.answer
@@ -24,6 +25,7 @@ import com.metrolist.spotify.SpotifyRequests.postJson
 import com.metrolist.spotify.SpotifyRequests.succeeded
 import com.metrolist.spotify.SpotifyRequests.textField
 import com.metrolist.spotify.models.SpotifyPlaylist
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
@@ -188,7 +190,16 @@ internal object PlaylistEdits {
             ?: throw SpotifyException(500, "playlist create returned no uri")
         val id = uri.substringAfterLast(":")
 
-        val placed = RootlistRequests.send(userId, token, SpotifyFolders.changes(listOf(placeFirst(uri))))
+        val placed = try {
+            RootlistRequests.send(userId, token, SpotifyFolders.changes(listOf(placeFirst(uri))))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (lost: Exception) {
+            // The change may have been made although its answer was lost, so the list is read first.
+            runCatching { RootlistRequests.addPlaylist(id) }.onFailure { throw UnlistedPlaylistException(id, lost) }
+            log("W", "createPlaylist($name) lost the rootlist answer; $id is listed")
+            return SpotifyPlaylist(id = id, name = name, uri = uri, public = false)
+        }
         Spotify.hooks.recordNetworkRequest("playlist-rootlist", id, placed.status.value)
         if (!placed.succeeded) {
             // The playlist exists but is not in the library yet; report it so the caller does not

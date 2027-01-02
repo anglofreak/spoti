@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavController
 import com.metrolist.spotify.Spotify
 import com.music.spotui.codes.SpotifyCodeState
@@ -49,11 +50,20 @@ import com.music.spotui.drive.Drive
 import com.music.spotui.drive.DriveDownloads
 import com.music.spotui.drive.DriveLists
 import com.music.spotui.library.FollowedArtists
+import com.music.spotui.play.RadioBuilder
+import com.music.spotui.play.RadioSeed
 import com.music.spotui.playlistedit.PlaylistEdit
 import com.music.spotui.playlistedit.PlaylistEditLogic
 import com.music.spotui.playlistedit.PlaylistVisibility
+import com.music.spotui.playlisttools.PlaylistTools
+import com.music.spotui.playlisttools.ToolList
+import com.music.spotui.podcast.Podcasts
+import com.music.spotui.podcast.SavedEpisodes
+import com.music.spotui.podcast.ShowInfo
+import com.music.spotui.smart.SmartPlaylists
 import com.music.spotui.stream.DownloadPanel
 import com.music.spotui.stream.Lang
+import com.music.spotui.ui.artist.followOption
 import com.music.spotui.ui.components.MenuGlyphs
 import com.music.spotui.ui.components.MenuOption
 import com.music.spotui.ui.components.MenuOptionRows
@@ -62,25 +72,32 @@ import com.music.spotui.ui.components.OptionsMenuSheet
 import com.music.spotui.ui.drive.DriveMenuGlyph
 import com.music.spotui.ui.extensions.OrpheonMenuEntries
 import com.music.spotui.ui.navigation.artistRoute
+import com.music.spotui.ui.navigation.showSettingsRoute
+import com.music.spotui.ui.podcast.PodcastGlyphs
+import com.music.spotui.ui.podcast.shareShow
+import com.music.spotui.ui.radio.AddToRadio
+import com.music.spotui.ui.smart.SmartItemSheet
+import com.music.spotui.ui.smart.rememberSmartPlaylists
 import com.music.spotui.ui.theme.ZiroRed
 import com.music.spotui.ui.theme.ZiroSurfaceRaised
 import com.music.spotui.ui.theme.ZiroTextPrimary
-import com.music.spotui.ui.theme.ZiroTextSecondary
 import com.music.spotui.ui.viewmodel.LibraryViewModel
+import com.music.spotui.ui.viewmodel.PlayerViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 /** What a Library row is, for choosing the actions its menu offers, and what the service calls it in addresses. */
-private enum class RowKind(val type: String?) { SHORTCUT(null), PLAYLIST("playlist"), ALBUM("album"), ARTIST("artist") }
+private enum class RowKind(val type: String?) { SHORTCUT(null), PLAYLIST("playlist"), ALBUM("album"), ARTIST("artist"), SHOW("show") }
 
 private fun kindOf(item: LibraryUiItem): RowKind = when (item) {
     // Folders have a menu of their own (FolderFlow).
-    is LibraryUiItem.Folder, is LibraryUiItem.Missing -> RowKind.SHORTCUT
+    is LibraryUiItem.Folder, is LibraryUiItem.Missing, is LibraryUiItem.NewEpisodes, is LibraryUiItem.AddPodcasts -> RowKind.SHORTCUT
     is LibraryUiItem.Artist -> RowKind.ARTIST
+    is LibraryUiItem.Show -> RowKind.SHOW
     is LibraryUiItem.Entry -> when {
-        canTogglePin(item) || item.value.spotifyId == DJ_ENTRY_ID -> RowKind.SHORTCUT
+        canTogglePin(item) || item.value.spotifyId == DJ_ENTRY_ID || SavedEpisodes.isList(item.value.spotifyId) -> RowKind.SHORTCUT
         item.value.isPlaylist -> RowKind.PLAYLIST
         else -> RowKind.ALBUM
     }
@@ -93,10 +110,11 @@ private const val DJ_ENTRY_ID = "spotishit-dj"
 private fun ownerOf(item: LibraryUiItem.Entry): String =
     item.value.subtitle.substringAfter('•', "").trim()
 
-/** The id of the album, playlist or artist of a row, or nothing when it has none. */
+/** The id of the album, playlist, artist or podcast of a row, or nothing when it has none. */
 private fun idOf(item: LibraryUiItem): String = when (item) {
     is LibraryUiItem.Entry -> item.value.spotifyId
     is LibraryUiItem.Artist -> item.value.id
+    is LibraryUiItem.Show -> item.value.id
     else -> ""
 }
 
@@ -128,6 +146,11 @@ fun LibraryItemSheet(
     onAddToPlaylist: (songs: List<SongsModel>, fromId: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    if (item is LibraryUiItem.Entry && SmartPlaylists.isSmart(item.value.spotifyId)) {
+        val list = rememberSmartPlaylists().firstOrNull { it.id == item.value.spotifyId }
+        if (list != null) SmartItemSheet(item, list, onReorder, onDismiss)
+        return
+    }
     val context = LocalContext.current
     val kind = kindOf(item)
     val playlistId = idOf(item).takeIf { kind == RowKind.PLAYLIST }
@@ -138,23 +161,23 @@ fun LibraryItemSheet(
 
     var asksToRemove by remember { mutableStateOf(false) }
     if (asksToRemove) {
-        val deleting = facts.canEdit
-        RemoveQuestion(
+        DeleteQuestion(
             item.title,
-            deleting,
-            onRemove = {
+            onDelete = {
                 asksToRemove = false
                 onDismiss()
-                remove(context, item, kind, viewModel, onMessage, deleting)
+                remove(context, item, kind, viewModel, onMessage, deleting = true)
             },
             onClose = { asksToRemove = false },
         )
         return
     }
 
+    val player: PlayerViewModel = hiltViewModel()
     val menu = RowMenu(
         context, item, kind, facts, viewModel, navController, scope, onMessage, onReorder, onAddToPlaylist,
         onRemove = { asksToRemove = true },
+        onRadio = { seed -> player.goToRadio(seed) { navController.navigate(it) } },
     )
     OptionsMenuSheet(
         onDismiss = onDismiss,
@@ -182,27 +205,21 @@ fun LibraryItemSheet(
     }
 }
 
-/** Asks before the playlist [title] is deleted or, without [deleting], a row leaves Your Library. */
+/** Asks before the playlist [title] is deleted. */
 @Composable
-private fun RemoveQuestion(title: String, deleting: Boolean, onRemove: () -> Unit, onClose: () -> Unit) {
+private fun DeleteQuestion(title: String, onDelete: () -> Unit, onClose: () -> Unit) {
     AlertDialog(
         onDismissRequest = onClose,
         containerColor = ZiroSurfaceRaised,
         title = {
             Text(
-                if (deleting) Lang.format("Are you sure you want to delete {}?", title) else Lang.format("Unfollow {}?", title),
+                Lang.format("Are you sure you want to delete {}?", title),
                 color = ZiroTextPrimary,
                 fontWeight = FontWeight.Bold,
             )
         },
-        text = if (deleting) null else ({
-            Text(
-                Lang.format("{} will be removed from Your Library.", title),
-                color = ZiroTextSecondary,
-            )
-        }),
         confirmButton = {
-            TextButton(onClick = onRemove) { Text(if (deleting) "Delete" else "Unfollow", color = ZiroRed, fontWeight = FontWeight.Bold) }
+            TextButton(onClick = onDelete) { Text("Delete", color = ZiroRed, fontWeight = FontWeight.Bold) }
         },
         dismissButton = {
             TextButton(onClick = onClose) { Text("Cancel", color = ZiroTextPrimary) }
@@ -226,7 +243,9 @@ private fun secondLine(item: LibraryUiItem, kind: RowKind, facts: PlaylistFacts)
         }
     }.ifBlank { Lang.t("Playlist") }
     RowKind.ALBUM -> (item as LibraryUiItem.Entry).value.subtitle
-    RowKind.ARTIST -> Lang.t("Artist")
+    // As in the menu of an artist's page, the name stands alone.
+    RowKind.ARTIST -> ""
+    RowKind.SHOW -> (item as LibraryUiItem.Show).value.publisher
     RowKind.SHORTCUT -> item.subtitle
 }
 
@@ -300,6 +319,7 @@ private class RowMenu(
     private val onReorder: (() -> Unit)?,
     private val onAddToPlaylist: (songs: List<SongsModel>, fromId: String) -> Unit,
     private val onRemove: () -> Unit,
+    private val onRadio: (RadioSeed) -> Unit,
 ) {
     private val entry = item as? LibraryUiItem.Entry
     private val playlistId = entry?.value?.spotifyId?.takeIf { kind == RowKind.PLAYLIST }
@@ -310,7 +330,7 @@ private class RowMenu(
         get() = playlistId != null && !facts.canAdd && PlaylistEdit.knownRole(playlistId) != null &&
             !item.title.contains("discover weekly", ignoreCase = true)
 
-    fun options(): List<MenuOption> = buildList {
+    fun options(): List<MenuOption> = if (kind == RowKind.ARTIST) artistOptions() else if (item is LibraryUiItem.Show) showOptions(item.value) else buildList {
         share()
         if (playlistId != null) {
             download(playlistId)
@@ -319,20 +339,53 @@ private class RowMenu(
         pin()
         if (onReorder != null) add(MenuOption(MenuGlyphs.Sort, Lang.t("Reorder"), close = false, onClick = onReorder))
         if (playlistId != null) playlist(playlistId)
+        radio()
         artist()
         leave()
         code()
     }
 
+    /** The rows of an artist: those of the official app in its order, and then ours. */
+    private fun artistOptions(): List<MenuOption> = buildList {
+        val artist = (item as LibraryUiItem.Artist).value
+        if (artist.id.isNotBlank()) add(followOption(context, artist, following = true).copy(onClick = { remove(context, item, kind, viewModel, onMessage, deleting = false) }))
+        pin()
+        code()
+        if (onReorder != null) add(MenuOption(MenuGlyphs.Sort, Lang.t("Reorder"), close = false, onClick = onReorder))
+        share()
+        radio()
+    }
+
+    /** The rows of a podcast. One that is no longer followed leaves the list, and comes back when the account refuses that. */
+    private fun showOptions(show: ShowInfo): List<MenuOption> = buildList {
+        add(MenuOption(MenuGlyphs.Share, Lang.t("Share")) { shareShow(show) })
+        add(
+            MenuOption(MenuGlyphs.Checked, Lang.t("Following"), tint = ZiroRed) {
+                scope.launch { if (Podcasts.setFollowed(context, show, false)) LibraryPins.forget(context, item.stableKey) else onMessage("Couldn't update your library") }
+            },
+        )
+        pin()
+        code()
+        if (onReorder != null) add(MenuOption(MenuGlyphs.Sort, Lang.t("Reorder"), close = false, onClick = onReorder))
+        if (!show.audiobook) add(MenuOption(PodcastGlyphs.Gear, Lang.t("Settings")) { navController.navigate(showSettingsRoute(show.id)) })
+    }
+
     private fun MutableList<MenuOption>.share() {
         shareLink(item, kind)?.let { link ->
+            val shareKind = when (kind) {
+                RowKind.ARTIST -> com.music.spotui.share.ShareTarget.KIND_ARTIST
+                RowKind.PLAYLIST -> com.music.spotui.share.ShareTarget.KIND_PLAYLIST
+                else -> com.music.spotui.share.ShareTarget.KIND_ALBUM
+            }
             add(
                 MenuOption(MenuGlyphs.Share, Lang.t("Share")) {
-                    val send = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_TEXT, link)
-                    }
-                    context.startActivity(Intent.createChooser(send, "Share"))
+                    com.music.spotui.share.ShareSheet.openItem(
+                        kind = shareKind,
+                        title = item.title,
+                        subtitle = item.subtitle,
+                        coverUrl = cover,
+                        link = link,
+                    )
                 },
             )
         }
@@ -379,6 +432,7 @@ private class RowMenu(
         val label = when (kind) {
             RowKind.ARTIST -> Lang.t(if (pinned) "Unpin artist" else "Pin artist")
             RowKind.ALBUM -> Lang.t(if (pinned) "Unpin album" else "Pin album")
+            RowKind.SHOW -> Lang.t(if (pinned) "Unpin podcast" else "Pin podcast")
             else -> Lang.t(if (pinned) "Unpin playlist" else "Pin playlist")
         }
         add(
@@ -391,6 +445,7 @@ private class RowMenu(
     }
 
     private fun MutableList<MenuOption>.playlist(playlistId: String) {
+        if (RadioBuilder.canAddTo(context, playlistId)) add(MenuOption(MenuGlyphs.Radio, Lang.t("Add to this radio")) { AddToRadio.open(playlistId) })
         add(MenuOption(MenuGlyphs.PlusCircle, Lang.t("Add to other playlist")) { withSongs(held = true) { onAddToPlaylist(it, playlistId) } })
         if (facts.canEdit) {
             add(MenuOption(MenuGlyphs.PersonPlus, Lang.t("Invite collaborators")) {
@@ -398,6 +453,7 @@ private class RowMenu(
             })
         }
         add(MenuOption(MenuGlyphs.Folder, Lang.t("Move to folder")) { FolderFlow.movePlaylist(playlistId, item.title) })
+        add(PlaylistTools.mergeOption(ToolList(playlistId, item.title, cover, facts.ownerName)))
         if (PlaylistEditLogic.offersVisibilityChange(facts.role, facts.visibility)) {
             val makePublic = facts.visibility == PlaylistVisibility.PRIVATE
             add(
@@ -408,6 +464,16 @@ private class RowMenu(
                     PlaylistEdit.finish { PlaylistEdit.setPublic(context, playlistId, makePublic) }
                 },
             )
+        }
+    }
+
+    private fun MutableList<MenuOption>.radio() {
+        val id = idOf(item)
+        if (id.isBlank()) return
+        when (kind) {
+            RowKind.ARTIST -> add(MenuOption(MenuGlyphs.Radio, Lang.t("Go to artist radio")) { onRadio(RadioSeed.artist(id, item.title)) })
+            RowKind.ALBUM -> add(MenuOption(MenuGlyphs.Radio, Lang.t("Go to album radio")) { onRadio(RadioSeed.album(id, item.title)) })
+            else -> Unit
         }
     }
 
@@ -429,8 +495,7 @@ private class RowMenu(
             RowKind.ALBUM -> add(MenuOption(MenuGlyphs.Checked, Lang.t("Remove from Your Library"), tint = ZiroRed) {
                 remove(context, item, kind, viewModel, onMessage, deleting = false)
             })
-            RowKind.ARTIST -> add(MenuOption(MenuGlyphs.Checked, Lang.t("Unfollow"), tint = ZiroRed, close = false, onClick = onRemove))
-            RowKind.SHORTCUT -> Unit
+            RowKind.ARTIST, RowKind.SHOW, RowKind.SHORTCUT -> Unit
         }
     }
 
@@ -534,7 +599,6 @@ private fun remove(
             LibraryPins.forget(app, item.stableKey)
             FollowedArtists.set(app, item.value.id, item.title, false)
         }
-        is LibraryUiItem.Folder, is LibraryUiItem.Missing -> Unit
         is LibraryUiItem.Entry -> {
             val id = item.value.spotifyId
             if (!deleting) viewModel.removeEntryLocally(id)
@@ -563,12 +627,14 @@ private fun remove(
                 answered(ok)
             }
         }
+        else -> Unit
     }
 }
 
 private fun shareLink(item: LibraryUiItem, kind: RowKind): String? = when {
     kind == RowKind.SHORTCUT -> null
     item is LibraryUiItem.Artist -> item.value.id.takeIf { it.isNotBlank() }?.let { "https://open.spotify.com/artist/$it" }
+    item is LibraryUiItem.Show -> "https://open.spotify.com/show/${item.value.id}"
     item is LibraryUiItem.Entry -> item.value.spotifyId.let { id ->
         if (kind == RowKind.PLAYLIST) "https://open.spotify.com/playlist/$id" else "https://open.spotify.com/album/$id"
     }

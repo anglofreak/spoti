@@ -134,7 +134,6 @@ object DirectPreload {
      */
     fun offer(context: Context, song: SongsModel, remainingMs: Long, offer: Offer, stillNext: BooleanSupplier) {
         if (offer.started || !withinWindow(remainingMs)) return
-        if (DirectDeviceVerdict.unavailable(context)) return
         if (activeEntry?.result?.isDone == false) return
         if (!mayOffer(SystemClock.elapsedRealtime(), song.spotifyTrackId, lastTrackId, lastOfferElapsedMs)) return
         if (!pending.compareAndSet(false, true)) return

@@ -21,11 +21,13 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.os.Looper
 import android.util.TypedValue
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.asAndroidPath
@@ -57,7 +59,7 @@ import org.robolectric.Shadows.shadowOf
 /**
  * The window of a phone in dp, with the text size and the height of its system bars. One dp is one
  * pixel, or two of them with [fine] for a picture. [buttons] is the height of the navigation
- * buttons, zero with gestures.
+ * buttons, zero with gestures, and [cutout] what a camera takes at the left of a phone that lies on its side.
  */
 internal data class PhoneWindow(
     val width: Int,
@@ -67,11 +69,12 @@ internal data class PhoneWindow(
     val buttons: Int = 0,
     val rightToLeft: Boolean = false,
     val fine: Boolean = false,
+    val cutout: Int = 0,
 ) {
     override fun toString() = "${width}x$height text $text" + (if (buttons > 0) " buttons" else "") + if (rightToLeft) " rtl" else ""
 
     /** The part of the window that no system bar covers. */
-    val free get() = Rect(0f, status.toFloat(), width.toFloat(), (height - buttons).toFloat())
+    val free get() = Rect(cutout.toFloat(), status.toFloat(), width.toFloat(), (height - buttons).toFloat())
 }
 
 /** A control of a page: its [name], the part that is [seen], its [whole] place, the area that takes [touch] and whether it is said to be [on]. */
@@ -122,6 +125,7 @@ internal fun <T> PhoneWindow.open(content: @Composable (ComponentActivity) -> Un
         WindowInsetsCompat.Builder()
             .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, status, 0, 0))
             .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, buttons.coerceAtLeast(16)))
+            .setInsets(WindowInsetsCompat.Type.displayCutout(), Insets.of(cutout, 0, 0, 0))
             .setInsets(WindowInsetsCompat.Type.tappableElement(), Insets.of(0, status, 0, buttons))
             .build(),
     )
@@ -154,6 +158,9 @@ internal class ShownPage(private val view: View) {
     /** The texts that end in an ellipsis. */
     fun shortened(): List<String> = texts { (0 until lineCount).any(::isLineEllipsized) }
 
+    /** The texts that are higher than the place they have, so that a part of them is not seen. */
+    fun clipped(): List<String> = texts { didOverflowHeight }
+
     /** The texts of which a line ends inside a word. */
     fun broken(): List<String> = texts { (0 until lineCount - 1).any { layoutInput.text[getLineEnd(it) - 1].isLetter() } }
 
@@ -168,6 +175,12 @@ internal class ShownPage(private val view: View) {
     fun texts(): List<String> =
         roots(view).flatMap { all(it.semanticsOwner.unmergedRootSemanticsNode) }
             .flatMap { it.config.getOrElse(SemanticsProperties.Text) { emptyList() } }.map { it.text }
+
+    /** How far below the top of the page each text [text] begins, from the top. */
+    fun tops(text: String): List<Float> =
+        roots(view).flatMap { all(it.semanticsOwner.unmergedRootSemanticsNode) }
+            .filter { node -> node.config.getOrElse(SemanticsProperties.Text) { emptyList() }.any { it.text == text } }
+            .map { it.positionInRoot.y }.sorted()
 
     /** What the page's pictures and marks are called for listeners who cannot see them. */
     fun descriptions(): List<String> =
@@ -190,6 +203,20 @@ internal class ShownPage(private val view: View) {
         until { control() != null }
         checkNotNull(checkNotNull(control()) { "nothing to press named $text" }.config[SemanticsActions.OnClick].action).invoke()
     }
+
+    /** Presses the [key] of a remote or keyboard, in the window that is in front. */
+    fun key(key: Int) {
+        val window = roots(view).first() as View
+        window.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
+        window.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+        settle()
+    }
+
+    /** What the control with the focus is called and says, or an empty text. */
+    fun focused(): String = roots(view).flatMap { all(it.semanticsOwner.rootSemanticsNode) }
+        .lastOrNull { it.config.getOrNull(SemanticsProperties.Focused) == true }?.config?.let { config ->
+            (config.getOrElse(SemanticsProperties.ContentDescription) { emptyList() } + config.getOrElse(SemanticsProperties.Text) { emptyList() }.map { it.text }).joinToString(" ")
+        }.orEmpty()
 
     /** Types [text] into the page's field, in place of what is there. */
     fun type(text: String) {
@@ -245,7 +272,11 @@ private fun tree(node: SemanticsNode, above: List<Int>): List<PageControl> {
         name = node.config.getOrElse(SemanticsProperties.ContentDescription) { emptyList() }.joinToString(" ")
             .ifBlank { node.config.getOrElse(SemanticsProperties.Text) { emptyList() }.joinToString(" ") { it.text } },
         seen = node.boundsInRoot,
-        whole = Rect(node.positionInRoot, Size(node.size.width.toFloat(), node.size.height.toFloat())),
+        // What is around it may be drawn smaller (Modifier.drawnToFit).
+        whole = with(node.layoutInfo.coordinates) {
+            val scale = localToRoot(Offset(1f, 1f)) - localToRoot(Offset.Zero)
+            Rect(node.positionInRoot, Size(node.size.width * scale.x, node.size.height * scale.y))
+        },
         touch = node.touchBoundsInRoot,
         path = path,
         on = node.config.getOrNull(SemanticsProperties.ToggleableState)?.let { it == ToggleableState.On },

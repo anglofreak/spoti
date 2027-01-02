@@ -31,6 +31,8 @@ class ArtistPageCacheTest {
         ArtistPageCache.put(page("a"), now = 0L)
         assertEquals("Artist a", ArtistPageCache.get("a", now = 30 * 60 * 1000L)?.name)
         assertNull(ArtistPageCache.get("a", now = 31 * 60 * 1000L))
+        // It still stands in while it is read again.
+        assertEquals("Artist a", ArtistPageCache.getAny("a")?.name)
     }
 
     @Test

@@ -28,15 +28,24 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
@@ -52,8 +61,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.music.spotui.stream.Lang
+import com.music.spotui.ui.window.ReadingWidth
 import com.music.spotui.ui.window.drawBehindSystemBars
+import com.music.spotui.ui.window.fadedWhereItGoesOn
 import com.music.spotui.ui.window.insideWindow
+import com.music.spotui.ui.window.windowLayout
 
 /**
  * A short warning or confirmation in the true-black style of the Settings screens (after BitChord,
@@ -152,7 +164,7 @@ object BitNotice {
 
 /** The sheet and its scrim. [closing] plays the exit animation, after which [onClosed] runs. */
 @Composable
-private fun NoticeSheet(
+internal fun NoticeSheet(
     title: String,
     body: String,
     points: List<String>,
@@ -175,6 +187,8 @@ private fun NoticeSheet(
     }
     BackHandler { onChoose(false) }
     val ink = if (warning) StorePalette.Warning else StorePalette.Accent
+    // A low window has room for the mark beside the title and for one row of buttons.
+    val low = windowLayout().lowLandscape
     Box(Modifier.fillMaxSize()) {
         Box(
             Modifier
@@ -187,6 +201,9 @@ private fun NoticeSheet(
             Modifier
                 .align(Alignment.BottomCenter)
                 .insideWindow()
+                .statusBarsPadding()
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                .widthIn(max = ReadingWidth)
                 .fillMaxWidth()
                 .graphicsLayer { translationY = (1f - shown.value) * size.height }
                 .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
@@ -204,74 +221,95 @@ private fun NoticeSheet(
                     .clip(CircleShape)
                     .background(StorePalette.Outline),
             )
-            Spacer(Modifier.height(18.dp))
-            Box(
-                Modifier
-                    .size(46.dp)
-                    .clip(CircleShape)
-                    .background(ink.copy(alpha = 0.16f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                StoreIcon(if (warning) StoreGlyph.Clock else StoreGlyph.Spark, ink, size = 24.dp)
-            }
-            Spacer(Modifier.height(14.dp))
-            StoreText(title, 21.sp, weight = FontWeight.Bold, maxLines = 3, lineHeight = 26.sp)
-            StoreText(body, 15.sp, color = StorePalette.TextSecondary, maxLines = 8, lineHeight = 21.sp, modifier = Modifier.padding(top = 6.dp))
-            if (points.isNotEmpty()) {
-                Column(
+            Spacer(Modifier.height(if (low) 12.dp else 18.dp))
+            val mark: @Composable () -> Unit = {
+                Box(
                     Modifier
-                        .padding(top = 14.dp)
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(StorePalette.Raised)
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(ink.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    points.forEach { point ->
-                        Row(verticalAlignment = Alignment.Top) {
-                            Box(
-                                Modifier
-                                    .padding(top = 7.dp)
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(ink),
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            StoreText(point, 14.sp, maxLines = 4, lineHeight = 19.sp)
-                        }
-                    }
+                    StoreIcon(if (warning) StoreGlyph.Clock else StoreGlyph.Spark, ink, size = 24.dp)
                 }
             }
-            if (bars.isNotEmpty()) {
-                Column(
-                    Modifier.padding(top = 16.dp).fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    bars.forEachIndexed { index, bar ->
-                        val grow = remember { Animatable(0f) }
-                        LaunchedEffect(Unit) { grow.animateTo(1f, tween(520, delayMillis = 160 + index * 120)) }
-                        val color = if (index == bars.lastIndex) ink else StorePalette.TextSecondary
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            StoreText(Lang.t(bar.label), 13.sp, color = StorePalette.TextSecondary, modifier = Modifier.width(72.dp))
-                            Box(Modifier.weight(1f).height(10.dp)) {
+            val scroll = rememberScrollState()
+            Column(Modifier.weight(1f, fill = false).fadedWhereItGoesOn(scroll).verticalScroll(scroll)) {
+                if (low) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        mark()
+                        Spacer(Modifier.width(14.dp))
+                        StoreText(title, 21.sp, weight = FontWeight.Bold, maxLines = 3, lineHeight = 26.sp)
+                    }
+                } else {
+                    mark()
+                    Spacer(Modifier.height(14.dp))
+                    StoreText(title, 21.sp, weight = FontWeight.Bold, maxLines = 3, lineHeight = 26.sp)
+                }
+                StoreText(body, 15.sp, color = StorePalette.TextSecondary, maxLines = 8, lineHeight = 21.sp, modifier = Modifier.padding(top = 6.dp))
+                if (points.isNotEmpty()) {
+                    Column(
+                        Modifier
+                            .padding(top = 14.dp)
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(StorePalette.Raised)
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        points.forEach { point ->
+                            Row(verticalAlignment = Alignment.Top) {
                                 Box(
                                     Modifier
-                                        .fillMaxWidth((bar.fraction * grow.value).coerceIn(0.02f, 1f))
-                                        .height(10.dp)
+                                        .padding(top = 7.dp)
+                                        .size(6.dp)
                                         .clip(CircleShape)
-                                        .background(color),
+                                        .background(ink),
                                 )
+                                Spacer(Modifier.width(10.dp))
+                                StoreText(point, 14.sp, maxLines = 4, lineHeight = 19.sp)
                             }
-                            StoreText(bar.value, 13.sp, color = color, weight = FontWeight.SemiBold, modifier = Modifier.padding(start = 10.dp))
+                        }
+                    }
+                }
+                if (bars.isNotEmpty()) {
+                    Column(
+                        Modifier.padding(top = 16.dp).fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        bars.forEachIndexed { index, bar ->
+                            val grow = remember { Animatable(0f) }
+                            LaunchedEffect(Unit) { grow.animateTo(1f, tween(520, delayMillis = 160 + index * 120)) }
+                            val color = if (index == bars.lastIndex) ink else StorePalette.TextSecondary
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                StoreText(Lang.t(bar.label), 13.sp, color = StorePalette.TextSecondary, modifier = Modifier.width(72.dp))
+                                Box(Modifier.weight(1f).height(10.dp)) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth((bar.fraction * grow.value).coerceIn(0.02f, 1f))
+                                            .height(10.dp)
+                                            .clip(CircleShape)
+                                            .background(color),
+                                    )
+                                }
+                                StoreText(bar.value, 13.sp, color = color, weight = FontWeight.SemiBold, modifier = Modifier.padding(start = 10.dp))
+                            }
                         }
                     }
                 }
             }
-            Spacer(Modifier.height(20.dp))
-            StorePill(primary, primary = true, large = true, modifier = Modifier.fillMaxWidth()) { onChoose(true) }
-            if (secondary != null) {
-                Spacer(Modifier.height(8.dp))
-                StorePill(secondary, primary = false, large = true, modifier = Modifier.fillMaxWidth()) { onChoose(false) }
+            Spacer(Modifier.height(if (low) 14.dp else 20.dp))
+            if (low && secondary != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    StorePill(secondary, primary = false, large = true, modifier = Modifier.weight(1f)) { onChoose(false) }
+                    StorePill(primary, primary = true, large = true, modifier = Modifier.weight(1f)) { onChoose(true) }
+                }
+            } else {
+                StorePill(primary, primary = true, large = true, modifier = Modifier.fillMaxWidth()) { onChoose(true) }
+                if (secondary != null) {
+                    Spacer(Modifier.height(8.dp))
+                    StorePill(secondary, primary = false, large = true, modifier = Modifier.fillMaxWidth()) { onChoose(false) }
+                }
             }
         }
     }

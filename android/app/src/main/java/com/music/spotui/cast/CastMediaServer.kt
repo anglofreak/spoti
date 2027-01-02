@@ -14,12 +14,12 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import com.music.spotui.audiobook.FreeAudiobooks
+import com.music.spotui.cache.PlaybackCache
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.local.PlaylistFiles
 import com.music.spotui.podcast.Podcasts
 import com.music.spotui.podcast.npv.EpisodeNow
 import com.music.spotui.queue.QueueTools
-import com.music.spotui.tvsync.PhoneCacheCatalog
 import com.music.spotui.tvsync.PhoneStreamRelay
 import com.music.spotui.tvsync.TvLanDiscovery
 import com.music.spotui.tvsync.TvLanHttp
@@ -58,10 +58,22 @@ object CastMediaServer {
     /** The reason a song cannot be cast, as [describe] reports it. */
     enum class Refusal { NO_NETWORK, NOT_AVAILABLE, DIRECT_ONLY }
 
-    /** The result of [describe]: either the media to load or why there is none. */
-    data class Description(val media: CastMediaInfo?, val refusal: Refusal?)
+    /** The result of [describe]: either the media to load, with the id of the [source] it comes from, or why there is none. */
+    data class Description(val media: CastMediaInfo?, val refusal: Refusal?, val source: String = "")
+
+    /** What [Description.source] says of a file on the phone and of a download. */
+    private const val SOURCE_FILE = "file"
+    private const val SOURCE_DOWNLOAD = "download"
+
+    private val FROM_FILE = mapOf(PhoneStreamRelay.HEADER_SOURCE to SOURCE_FILE)
+
+    /** How many requests are answered at once. A receiver opens a few for a song and keeps some of them open. */
+    private const val MAX_CLIENTS = 16
 
     private val songs = ConcurrentHashMap<String, SongsModel>()
+
+    /** The sources whose stream of a song the receiver did not play, by the song's key. */
+    private val refused = ConcurrentHashMap<String, Set<String>>()
     private val random = SecureRandom()
 
     @Volatile private var server: ServerSocket? = null
@@ -78,14 +90,14 @@ object CastMediaServer {
         if (server != null) return
         token = newToken()
         songs.clear()
+        refused.clear()
         val socket = ServerSocket()
         socket.reuseAddress = true
         socket.bind(InetSocketAddress(0))
         server = socket
-        val executor = ThreadPoolExecutor(0, 6, 30, TimeUnit.SECONDS, java.util.concurrent.SynchronousQueue()) { r ->
+        val executor = ThreadPoolExecutor(0, MAX_CLIENTS, 30, TimeUnit.SECONDS, java.util.concurrent.SynchronousQueue()) { r ->
             Thread(r, "Spoti-cast-serve").apply { isDaemon = true }
         }
-        executor.rejectedExecutionHandler = ThreadPoolExecutor.DiscardPolicy()
         pool = executor
         Thread({ acceptLoop(socket) }, "Spoti-cast-accept").apply { isDaemon = true }.start()
         Log.i(TAG, "serving on port ${socket.localPort}")
@@ -99,7 +111,23 @@ object CastMediaServer {
         pool?.shutdownNow()
         pool = null
         songs.clear()
+        refused.clear()
         token = ""
+    }
+
+    /** Leaves out [source] for [song] from now on, because the receiver did not play its stream. */
+    fun refuse(song: SongsModel, source: String) {
+        if (source.isNotEmpty()) refused.merge(keyOf(song), setOf(source)) { before, more -> before + more }
+    }
+
+    /**
+     * Drops what is kept of [song]: the stream it is read from and the phone's copies of streams. Used
+     * when the receiver came to the end of the song long before it was over, so the copy is not whole.
+     */
+    fun readAgain(context: Context, song: SongsModel) {
+        val trackId = QueueTools.trackIdOf(song) ?: return
+        PhoneStreamRelay.forget(trackId)
+        PlaybackCache.removeCopiesOf(context.applicationContext, trackId)
     }
 
     /**
@@ -113,11 +141,12 @@ object CastMediaServer {
         val key = keyOf(song)
         songs[key] = song
         val head = ByteArrayOutputStream()
-        runCatching { serveSong(app, song, rangeHeader = null, headOnly = true, output = head) }
+        runCatching { serveSong(app, song, rangeHeader = null, headOnly = true, output = head, receiverName, refused[key].orEmpty()) }
             .onFailure { Log.w(TAG, "describe failed: ${it.javaClass.simpleName} ${it.message}") }
         val response = parseHead(head.toByteArray())
         if (response == null || response.first !in 200..299) {
-            publicFile(app, song)?.let { (url, type) -> return Description(mediaInfo(song, url, type), null) }
+            publicFile(app, song)?.takeIf { SOURCE_FILE !in refused[key].orEmpty() }
+                ?.let { (url, type) -> return Description(mediaInfo(song, url, type), null, SOURCE_FILE) }
             val next = response?.second?.get(PhoneStreamRelay.HEADER_NEXT.lowercase(Locale.ROOT)).orEmpty()
             val refusal = if (next.contains("direct", ignoreCase = true)) Refusal.DIRECT_ONLY else Refusal.NOT_AVAILABLE
             return Description(null, refusal)
@@ -127,7 +156,7 @@ object CastMediaServer {
                 ?: response.second["content-type"].orEmpty(),
         )
         val url = "http://$host:${socket.localPort}/cast/$token/$key"
-        return Description(mediaInfo(song, url, type), null)
+        return Description(mediaInfo(song, url, type), null, response.second[PhoneStreamRelay.HEADER_SOURCE.lowercase(Locale.ROOT)].orEmpty())
     }
 
     private fun mediaInfo(song: SongsModel, url: String, type: String) = CastMediaInfo(
@@ -173,7 +202,8 @@ object CastMediaServer {
                 runCatching { client.close() }
                 break
             }
-            executor.execute { handle(client) }
+            // A request that is not answered is closed, so the receiver does not wait for it.
+            runCatching { executor.execute { handle(client) } }.onFailure { runCatching { client.close() } }
         }
     }
 
@@ -191,7 +221,7 @@ object CastMediaServer {
                     TvLanHttp.writeResponse(output, 404, contentType = "text/plain")
                     return
                 }
-                serveSong(app, song, request.header("range"), request.method == "HEAD", output)
+                serveSong(app, song, request.header("range"), request.method == "HEAD", output, receiverName, refused[keyOf(song)].orEmpty())
             }.onFailure { Log.d(TAG, "client ended: ${it.message}") }
         }
     }
@@ -205,22 +235,26 @@ object CastMediaServer {
         return songs[path.removePrefix(prefix)]
     }
 
-    private fun serveSong(app: Context, song: SongsModel, rangeHeader: String?, headOnly: Boolean, output: OutputStream) {
+    /**
+     * Answers a request of [receiver] for [song]: with a file on the phone, a download, a copy in the
+     * cache or a stream of the listener's sources, but nothing from [refusedSources].
+     */
+    internal fun serveSong(
+        app: Context, song: SongsModel, rangeHeader: String?, headOnly: Boolean, output: OutputStream, receiver: String, refusedSources: Set<String>,
+    ) {
         val url = PlaylistFiles.address(app, song.url) ?: song.url.trim()
-        if (isFile(url)) {
+        if (isFile(url) && SOURCE_FILE !in refusedSources) {
             serveLocal(app, url, rangeHeader, headOnly, output)
             return
         }
         val trackId = QueueTools.trackIdOf(song).orEmpty()
-        TvSyncSnapshotBuilder.serveDownload(app, trackId, url, song.title, song.singer, output, rangeHeader, headOnly) {
-            mapOf(TvLanHttp.HEADER_MIME to it.mimeType)
-        }?.let { return }
+        if (SOURCE_DOWNLOAD !in refusedSources) {
+            TvSyncSnapshotBuilder.serveDownload(app, trackId, url, song.title, song.singer, output, rangeHeader, headOnly) {
+                mapOf(TvLanHttp.HEADER_MIME to it.mimeType, PhoneStreamRelay.HEADER_SOURCE to SOURCE_DOWNLOAD)
+            }?.let { return }
+        }
         if (trackId.isEmpty()) {
             TvLanHttp.writeResponse(output, 404, contentType = "text/plain", body = "Not available".toByteArray())
-            return
-        }
-        PhoneCacheCatalog.find(app, trackId)?.let { copy ->
-            PhoneCacheCatalog.serve(app, copy, output, rangeHeader, headOnly)
             return
         }
         val query = mapOf(
@@ -231,7 +265,7 @@ object CastMediaServer {
             "cover" to song.coverUri,
             "durationMs" to song.durationMs.toString(),
         )
-        PhoneStreamRelay.serve(app, query, rangeHeader, headOnly, output, receiverName)
+        PhoneStreamRelay.serve(app, query, rangeHeader, headOnly, output, receiver, PhoneStreamRelay.Speaker(refusedSources))
     }
 
     /** Whether [url] names a file on this phone. */
@@ -241,7 +275,7 @@ object CastMediaServer {
     internal fun serveLocal(app: Context, url: String, rangeHeader: String?, headOnly: Boolean, output: OutputStream) {
         if (!url.startsWith("content://")) {
             val file = File(Uri.parse(url).path ?: url)
-            TvLanHttp.writeFileResponse(output, file, mimeForName(file.name), rangeHeader, headOnly)
+            TvLanHttp.writeFileResponse(output, file, mimeForName(file.name), rangeHeader, headOnly, FROM_FILE)
             return
         }
         val uri = Uri.parse(url)
@@ -252,7 +286,7 @@ object CastMediaServer {
             TvLanHttp.writeResponse(output, 404, contentType = "text/plain")
             return
         }
-        TvLanHttp.writeRangedResponse(output, length, type, rangeHeader, headOnly, mapOf(TvLanHttp.HEADER_MIME to type)) { start, count, sink ->
+        TvLanHttp.writeRangedResponse(output, length, type, rangeHeader, headOnly, FROM_FILE + (TvLanHttp.HEADER_MIME to type)) { start, count, sink ->
             resolver.openInputStream(uri)?.use { TvLanHttp.copyRange(it, start, count, sink) }
         }
     }

@@ -42,6 +42,7 @@ internal object TransitionCards {
         TransitionStyle.RISE -> 0.55f
         TransitionStyle.ECHO -> 0.12f
         TransitionStyle.BRAKE -> 0.87f
+        TransitionStyle.SPIN -> 0.92f
         TransitionStyle.CUT -> 0.5f
         else -> 0f
     }
@@ -188,8 +189,8 @@ internal object TransitionCards {
 
     /**
      * A small drawing of one style: the outgoing song's level in grey, the incoming song's in
-     * green, filter sweeps as dashed lines, echo repeats as fading bars and a tape stop's speed as
-     * a falling dashed line. The curves come from [Transitions.frame], so they show what the blend
+     * green, filter sweeps as dashed lines, echo repeats as fading bars and the speed of a tape
+     * stop or a spin back as a falling dashed line. The curves come from [Transitions.frame], so they show what the blend
      * really does. The selected card's drawing has a moving playhead.
      */
     private class StyleSketch(c: Context, private val style: TransitionStyle, private val selected: Boolean) : View(c) {
@@ -270,12 +271,13 @@ internal object TransitionCards {
                     p += 0.11f
                 }
             }
-            if (s == TransitionStyle.BRAKE && alpha == 0xff) {
+            if ((s == TransitionStyle.BRAKE || s == TransitionStyle.SPIN) && alpha == 0xff) {
                 dashed.color = 0x99b0b0b5.toInt()
                 path.reset()
                 frames.forEachIndexed { i, f ->
                     val px = x(i / steps.toFloat())
-                    val py = y(f.outgoingRate * 0.9f)
+                    // Backwards is drawn below the middle, as a needle that swings back.
+                    val py = y(if (s == TransitionStyle.SPIN) 0.5f + f.outgoingRate * 0.13f else f.outgoingRate * 0.9f)
                     if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
                 }
                 canvas.drawPath(path, dashed)

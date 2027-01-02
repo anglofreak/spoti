@@ -16,11 +16,13 @@ import android.util.Log
 import com.metrolist.spotify.Spotify
 import com.metrolist.spotify.models.SpotifyEpisodeDetails
 import com.metrolist.spotify.models.SpotifyImage
+import com.metrolist.spotify.models.SpotifyReputation
 import com.metrolist.spotify.models.SpotifyShowDetails
 import com.music.spotui.data.api.HomeCache
 import com.music.spotui.data.api.SpotifyTokenProvider
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.di.PlaybackRecoveryPolicy
+import com.music.spotui.home.following.FollowingFeed
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -28,9 +30,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -50,7 +54,17 @@ data class ShowInfo(
     val audiobook: Boolean = false,
     val authors: List<String> = emptyList(),
     val narrators: List<String> = emptyList(),
+    /** How many listeners rated the show, 0 when unknown. */
+    val ratings: Int = 0,
+    /** The episode with which the show introduces itself, or null. */
+    val trailer: EpisodeInfo? = null,
+    /** Its place among the podcasts heard most in the listener's country, 0 when it has none. */
+    val place: Int = 0,
+    val verified: Boolean = false,
 )
+
+/** One page of a show's episodes in the catalog's order, the offset of the page after it, and how many episodes the show has. */
+class EpisodesPage(val episodes: List<EpisodeInfo>, val next: Int?, val total: Int)
 
 /** A podcast episode for the show page, with the queue entry used to play it. */
 data class EpisodeInfo(
@@ -66,7 +80,24 @@ data class EpisodeInfo(
     val explicit: Boolean,
     val playable: Boolean,
     val song: SongsModel,
+    /** Whether the episode can be watched as well as heard. */
+    val video: Boolean = false,
+    /** Its picture in the shape of a video, across a page and for a row; "" when it has none. */
+    val wide: String = "",
+    val thumb: String = "",
+    /** The cover of the show, or "" when the list does not name it. */
+    val showCover: String = "",
 )
+
+/** The address of the smallest picture that is at least [width] wide, else of the widest; "" without any. */
+internal fun pictureOf(images: List<SpotifyImage>, width: Int): String {
+    val known = images.filter { it.url.isNotBlank() }
+    return (known.filter { (it.width ?: 0) >= width }.minByOrNull { it.width ?: 0 } ?: known.maxByOrNull { it.width ?: 0 })?.url.orEmpty()
+}
+
+/** The widths for which the pictures of episodes are chosen: across a phone's page, and in a row. */
+internal const val WIDE_PICTURE = 1080
+internal const val ROW_PICTURE = 300
 
 /**
  * Podcast shows and episodes from the catalog, the shows the listener follows, and the address
@@ -109,6 +140,28 @@ object Podcasts {
     /** The episode audio request; tests replace it. */
     @Volatile
     internal var audioSource: suspend (String) -> Result<com.metrolist.spotify.models.SpotifyEpisodeAudio> = { Spotify.episodeAudio(it) }
+
+    /** The name of the video that came with an episode's audio, "" for one without a video. */
+    private val videoNames = ConcurrentHashMap<String, String>()
+
+    /** The answer about the audio of episode [id] that came last. */
+    private class AudioAnswer(val id: String, val generation: Long, val at: Long, val audio: com.metrolist.spotify.models.SpotifyEpisodeAudio)
+
+    @Volatile
+    private var lastAudio: AudioAnswer? = null
+
+    private suspend fun askAudio(episodeId: String): Result<com.metrolist.spotify.models.SpotifyEpisodeAudio> {
+        val generation = HomeCache.generation()
+        return audioSource(episodeId).onSuccess {
+            if (videoNames.size >= AUDIO_KEPT) videoNames.clear()
+            videoNames[episodeId] = it.videoId
+            lastAudio = AudioAnswer(episodeId, generation, System.currentTimeMillis(), it)
+        }
+    }
+
+    /** The name of the video of [episodeId], "" when it has none, or null without an answer. */
+    internal suspend fun videoName(episodeId: String): String? =
+        videoNames[episodeId] ?: askAudio(episodeId).onFailure { Log.w(TAG, "video lookup failed for $episodeId: ${it.message}") }.getOrNull()?.videoId
 
     /** The episode details request; tests replace it. */
     @Volatile
@@ -160,7 +213,7 @@ object Podcasts {
         val generation = HomeCache.generation()
         copies[episodeId]?.takeIf { now - it.at < COPY_TTL_MS && it.generation == generation }?.let { return@withContext it.copy }
         ready(context)
-        val result = audioSource(episodeId)
+        val result = askAudio(episodeId)
             .onFailure { Log.w(TAG, "episode copy lookup failed for $episodeId: ${it.message}") }
             .getOrNull() ?: return@withContext null
         val address = result.copyUrls.firstOrNull { it.contains(".spotifycdn.com/") } ?: result.copyUrls.firstOrNull()
@@ -244,6 +297,7 @@ object Podcasts {
         audiobook = audiobook,
         authors = authors,
         narrators = narrators,
+        ratings = ratings,
     )
 
     private fun SpotifyEpisodeDetails.toInfo(context: Context, show: ShowInfo?): EpisodeInfo {
@@ -260,29 +314,78 @@ object Podcasts {
             explicit = explicit,
             playable = playable,
             song = songOf(this, show?.name.orEmpty(), show?.cover.orEmpty()),
+            video = video,
+            wide = pictureOf(wideImages, WIDE_PICTURE),
+            thumb = pictureOf(wideImages, ROW_PICTURE),
+            showCover = cover(showImages).ifBlank { show?.cover.orEmpty() },
         )
     }
+
+    /** The [episode] of a list that names the show of each. */
+    internal fun infoOf(context: Context, episode: SpotifyEpisodeDetails): EpisodeInfo = episode.toInfo(context, null)
 
     private suspend fun ready(context: Context): Boolean =
         SpotifyTokenProvider.ensurePublicCatalogToken(context.applicationContext)
 
+    /** What is known of the shows named by lists that carry only a name and a cover. */
+    private val listed = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, ShowInfo>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ShowInfo>?): Boolean = size > 60
+    })
+
+    /** The [show] of such a list if its description and rating were read before, or [show] itself. */
+    internal fun known(show: ShowInfo): ShowInfo = listed[show.id] ?: show
+
+    /** The [show] of such a list with its description and rating, read once. */
+    internal suspend fun described(context: Context, show: ShowInfo): ShowInfo =
+        listed[show.id] ?: show(context, show.id).getOrNull()?.also { listed[show.id] = it } ?: show
+
     /** The show's details. Its follow state comes from the account when signed in. */
     suspend fun show(context: Context, showId: String): Result<ShowInfo> = withContext(Dispatchers.IO) {
         if (!ready(context)) return@withContext Result.failure(IllegalStateException("Spotify catalog unavailable"))
-        Spotify.showDetails(showId).map { details ->
-            val known = _followed.value?.any { it.id == showId }
-            details.toInfo(if (details.saved) true else known)
+        coroutineScope {
+            // How the show stands is an extra: the page does not wait long for it.
+            val standing = async { withTimeoutOrNull(STANDING_MS) { reputation("spotify:show:$showId") } }
+            Spotify.showDetails(showId).map { details ->
+                val known = _followed.value?.any { it.id == showId }
+                val stands = standing.await()
+                val show = details.toInfo(if (details.saved) true else known).copy(place = stands?.place ?: 0, verified = stands?.verified == true)
+                details.trailer?.let { show.copy(trailer = it.toInfo(context, show)) } ?: show
+            }.also { standing.cancel() }
         }
     }
 
+    private const val STANDING_MS = 1_500L
+
+    private suspend fun reputation(uri: String): SpotifyReputation? =
+        Spotify.podcastReputations(listOf(uri)).onFailure { Log.w(TAG, "standing of $uri not read: ${it.message}") }.getOrNull()?.get(uri)
+
     /** One page of [show]'s episodes, newest first, with the offset of the next page. */
     suspend fun episodes(context: Context, show: ShowInfo?, showId: String, offset: Int): Result<Pair<List<EpisodeInfo>, Int?>> =
+        episodePage(context, show, showId, offset).map { it.episodes to it.next }
+
+    /** The [count] episodes of a show from [offset] on, counted from the newest one. */
+    suspend fun episodePage(context: Context, show: ShowInfo?, showId: String, offset: Int, count: Int = PAGE): Result<EpisodesPage> =
         withContext(Dispatchers.IO) {
             if (!ready(context)) return@withContext Result.failure(IllegalStateException("Spotify catalog unavailable"))
-            Spotify.showEpisodePage(showId, offset, 50).map { page ->
-                page.items.map { it.toInfo(context, show) } to page.nextOffset
-            }.onSuccess { (items, _) -> if (offset == 0) ShowDates.note(context, showId, items) }
+            pageSource(showId, offset, count).map { page ->
+                EpisodesPage(page.items.map { it.toInfo(context, show) }, page.nextOffset, page.total)
+            }.onSuccess { if (offset == 0) ShowDates.note(context, showId, it.episodes) }
         }
+
+    /** How many episodes one request asks for. */
+    const val PAGE = 50
+
+    /** The request for a page of a show's episodes; tests replace it. */
+    @Volatile
+    internal var pageSource: suspend (showId: String, offset: Int, count: Int) -> Result<com.metrolist.spotify.models.SpotifyEpisodePage> =
+        { showId, offset, count -> Spotify.showEpisodePage(showId, offset, count) }
+
+    /** The podcasts that the catalog finds similar to [showId]. */
+    suspend fun similar(context: Context, showId: String): Result<List<ShowInfo>> = withContext(Dispatchers.IO) {
+        if (!ready(context)) return@withContext Result.failure(IllegalStateException("Spotify catalog unavailable"))
+        Spotify.similarShows(showId).map { shows -> shows.filter { !it.audiobook && it.id != showId }.distinctBy { it.id }.map { it.toInfo() } }
+            .onFailure { Log.w(TAG, "similar shows of $showId not read: ${it.message}") }
+    }
 
     /** One episode with its show. */
     suspend fun episode(context: Context, episodeId: String): Result<EpisodeInfo> = withContext(Dispatchers.IO) {
@@ -307,7 +410,9 @@ object Podcasts {
                 return@withContext cached.url?.let { it to cached.format }
             }
             ready(context)
-            val lookup = audioSource(episodeId)
+            // The start of an episode has just asked for its video, which comes with the same answer.
+            val shared = lastAudio?.takeIf { !refresh && it.id == episodeId && it.generation == generation && now - it.at < DETAILS_TTL_MS }
+            val lookup = (if (shared != null) Result.success(shared.audio) else askAudio(episodeId))
                 .onFailure { Log.w(TAG, "episode audio lookup failed for $episodeId: ${it.message}") }
             val result = lookup.getOrNull()
             result?.url?.let { url ->
@@ -479,6 +584,8 @@ object Podcasts {
         val ok = SpotifyTokenProvider.ensureToken(app) && current() && followSender(show.id, follow)
         if (ok) {
             if (current()) store(app, owner, after)
+            FollowingFeed.episodes.outdate()
+            if (!follow) ShowOptions.unfollowed(app, show.id)
         } else {
             // Restored only while the optimistic list is still the one shown for this account.
             HomeCache.publish(app, scope.key, scope.generation) {

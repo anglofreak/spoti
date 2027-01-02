@@ -108,7 +108,7 @@ internal fun MusicVideoStage(active: MusicVideoMode.Active, modifier: Modifier =
 }
 
 /** A place that shows the picture of [MusicVideoEngine]. */
-private class VideoPlace {
+internal class VideoPlace {
     private var view by mutableStateOf<View?>(null)
 
     /** Whether the engine has drawn a frame here. */
@@ -302,6 +302,6 @@ internal fun qualityName(height: Int): String {
     return if (short.endsWith("p")) short else "${height}p · $short"
 }
 
-/** Whether the mini player and Now Playing should show the picture of [active] for [trackId]. */
-internal fun showsVideoFor(active: MusicVideoMode.Active?, trackId: String, request: String): Boolean =
-    active != null && trackId.isNotBlank() && active.trackId == trackId && active.showsPicture && active.query == request
+/** Whether Now Playing should show the picture of [active] for the song [trackId] or the episode [episodeId]. */
+internal fun showsVideoFor(active: MusicVideoMode.Active?, trackId: String, request: String, episodeId: String? = null): Boolean =
+    active != null && active.belongsTo(trackId, episodeId) && active.showsPicture && active.query == request

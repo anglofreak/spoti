@@ -40,8 +40,10 @@ final class ProtectedAssetLoader {
     }
 
     /**
-     * Resolves the encrypted asset for one track: exact metadata first, then the MP4 manifest, then
-     * the installed production resolver, and finally the CDN address.
+     * Resolves the encrypted asset for one track: the MP4 manifest first when the queue row has a
+     * duration, else exact metadata; a manifest without a matching asset falls back to exact
+     * metadata and relinked alternatives, then the installed production resolver, and finally the
+     * CDN address.
      *
      * @param trackId          Spotify track id
      * @param expectedDuration duration from the queue row, used to reject a different recording
@@ -60,68 +62,12 @@ final class ProtectedAssetLoader {
         thread.start();
         try {
             String gid = Drmare.gid(trackId);
-            step("metadata-request");
-            String response = Drmare.metadata(gid, bearer);
-            trace("metadata response received; chars=" + response.length());
-            step("metadata-parse");
-            JSONObject metadata = new JSONObject(response);
-            String responseGid = metadata.optString("gid");
-            boolean gidMatches = ProtectedPolicy.gid(responseGid, gid);
-            String gidShape;
-            if (responseGid.matches("[0-9a-fA-F]{32}")) {
-                gidShape = "hex32";
-            } else if (responseGid.matches("[A-Za-z0-9+/]{22}==")) {
-                gidShape = "base64-16-bytes";
-            } else {
-                gidShape = "other-length-" + responseGid.length();
-            }
-            trace("metadata summary; gidPresent=" + metadata.has("gid") + " gidShape=" + gidShape
-                    + " gidMatches=" + gidMatches + " durationPresent=" + metadata.has("duration")
-                    + " fileArray=" + (metadata.optJSONArray("file") != null)
-                    + " alternativeArray=" + (metadata.optJSONArray("alternative") != null));
-            step("metadata-identity");
-            if (!gidMatches) {
-                throw new IllegalStateException("exact metadata identity unavailable");
-            }
-            long durationMs = metadata.optLong("duration");
-            step("metadata-duration");
-            trace("metadataDurationMs=" + durationMs + " expectedDurationMs=" + expectedDuration);
-            if (!ProtectedPolicy.duration(durationMs, expectedDuration)) {
-                throw new IllegalStateException("metadata duration mismatch");
-            }
-            JSONArray files = metadata.optJSONArray("file");
-            step("metadata-assets");
             ArrayList<String> assets = new ArrayList<>();
-            int bestBitrate = Integer.MAX_VALUE;
-            if (files != null) {
-                // Every entry is considered; only the first MAX_ASSETS are traced.
-                for (int i = 0; i < files.length(); i++) {
-                    JSONObject file = files.optJSONObject(i);
-                    if (file == null) {
-                        continue;
-                    }
-                    String fileId = file.optString("file_id");
-                    String format = file.optString("format");
-                    if (i < MAX_ASSETS) {
-                        trace("asset index=" + i
-                                + " format=" + (format.matches("[A-Z0-9_]{1,48}") ? format : "unknown")
-                                + " validFileId=" + fileId.matches(FILE_ID_PATTERN)
-                                + " supported=" + ProtectedPolicy.asset(fileId, format));
-                    }
-                    if (ProtectedPolicy.asset(fileId, format)) {
-                        int bitrate = Drmare.formatBitrate(format);
-                        if (bitrate <= 0 || bitrate >= bestBitrate) {
-                            assets.add(fileId);
-                        } else {
-                            assets.add(0, fileId);
-                            bestBitrate = bitrate;
-                        }
-                    }
-                }
+            if (expectedDuration <= 0L) {
+                resolveMetadata(gid, trackId, expectedDuration, bearer, assets);
+            } else {
+                trace("metadata request skipped; queue row has durationMs=" + expectedDuration);
             }
-            trace("rootFileCount=" + (files == null ? 0 : files.length())
-                    + " eligibleAssetCount=" + assets.size());
-            ProtectedAlternatives.protectedAssets(assets, trackId, bearer, expectedDuration);
             if (assets.isEmpty()) {
                 if (!stillWanted.getAsBoolean()) {
                     trace("manifest resolution stopped: request superseded or fallback deferred");
@@ -150,12 +96,28 @@ final class ProtectedAssetLoader {
                     }
                 }
                 step("audio-manifest-assets");
-                java.util.List<ProtectedAssets.Asset> parsed = ProtectedAssets.manifest(
-                        manifestJson, trackId, gid, expectedDuration);
-                for (ProtectedAssets.Asset asset : parsed) {
-                    assets.add(asset.id);
+                java.util.List<ProtectedAssets.Asset> parsed = null;
+                try {
+                    parsed = ProtectedAssets.manifest(manifestJson, trackId, gid, expectedDuration);
+                } catch (RuntimeException error) {
+                    if (expectedDuration <= 0L) {
+                        throw error;
+                    }
+                    trace("manifest asset parsing rejected; checking exact track metadata and alternatives; "
+                            + error.getClass().getSimpleName());
+                }
+                if (parsed != null) {
+                    for (ProtectedAssets.Asset asset : parsed) {
+                        assets.add(asset.id);
+                    }
                 }
                 trace("eligibleManifestAssetCount=" + assets.size());
+                if (assets.isEmpty() && expectedDuration > 0L) {
+                    step("metadata-fallback");
+                    trace("MP4 manifest supplied no matching asset; requesting exact track metadata and alternatives");
+                    resolveMetadata(gid, trackId, expectedDuration, bearer, assets);
+                    trace("metadataFallbackAssetCount=" + assets.size());
+                }
                 if (assets.isEmpty()) {
                     trace("unrecognized manifest schema (names/types only)\n"
                             + ProtectedSchema.describe(manifestJson));
@@ -164,9 +126,10 @@ final class ProtectedAssetLoader {
                     }
                     step("production-manifest-resolver");
                     trace("typed manifest parser has no assets; checking the installed production resolver for the same track");
-                    for (String candidate : (String[]) NbStream.legacy("candidateFileIds",
+                    String[] candidates = (String[]) NbStream.legacy("candidateFileIds",
                             new Class[]{String.class, String.class, String.class, String.class},
-                            new Object[]{trackId, bearer, "", APP_VERSION})) {
+                            new Object[]{trackId, bearer, "", APP_VERSION});
+                    for (String candidate : candidates == null ? new String[0] : candidates) {
                         if (candidate != null && candidate.matches(FILE_ID_PATTERN)
                                 && !assets.contains(candidate)) {
                             assets.add(candidate);
@@ -179,7 +142,7 @@ final class ProtectedAssetLoader {
                     if (assets.isEmpty()) {
                         throw new IllegalStateException("no protected MP4 manifest asset");
                     }
-                } else {
+                } else if (parsed != null && !parsed.isEmpty()) {
                     trace("selectedManifestFormat="
                             + ProtectedAssets.formatLabel(parsed.get(0).format));
                 }
@@ -203,6 +166,79 @@ final class ProtectedAssetLoader {
             manifestTask.cancel(true);
             throw error;
         }
+    }
+
+    /**
+     * Reads the exact track metadata, validates its identity and duration, collects supported
+     * audio files and resolves relinked alternatives when the root file list is empty.
+     */
+    private void resolveMetadata(
+            String gid,
+            String trackId,
+            long expectedDuration,
+            String bearer,
+            List<String> assets) throws Exception {
+        step("metadata-request");
+        String response = Drmare.metadata(gid, bearer);
+        trace("metadata response received; chars=" + response.length());
+        step("metadata-parse");
+        JSONObject metadata = new JSONObject(response);
+        String responseGid = metadata.optString("gid");
+        boolean gidMatches = ProtectedPolicy.gid(responseGid, gid);
+        String gidShape;
+        if (responseGid.matches("[0-9a-fA-F]{32}")) {
+            gidShape = "hex32";
+        } else if (responseGid.matches("[A-Za-z0-9+/]{22}==")) {
+            gidShape = "base64-16-bytes";
+        } else {
+            gidShape = "other-length-" + responseGid.length();
+        }
+        trace("metadata summary; gidPresent=" + metadata.has("gid") + " gidShape=" + gidShape
+                + " gidMatches=" + gidMatches + " durationPresent=" + metadata.has("duration")
+                + " fileArray=" + (metadata.optJSONArray("file") != null)
+                + " alternativeArray=" + (metadata.optJSONArray("alternative") != null));
+        step("metadata-identity");
+        if (!gidMatches) {
+            throw new IllegalStateException("exact metadata identity unavailable");
+        }
+        long durationMs = metadata.optLong("duration");
+        step("metadata-duration");
+        trace("metadataDurationMs=" + durationMs + " expectedDurationMs=" + expectedDuration);
+        if (!ProtectedPolicy.duration(durationMs, expectedDuration)) {
+            throw new IllegalStateException("metadata duration mismatch");
+        }
+        JSONArray files = metadata.optJSONArray("file");
+        step("metadata-assets");
+        int bestBitrate = Integer.MAX_VALUE;
+        if (files != null) {
+            // Every entry is considered; only the first MAX_ASSETS are traced.
+            for (int i = 0; i < files.length(); i++) {
+                JSONObject file = files.optJSONObject(i);
+                if (file == null) {
+                    continue;
+                }
+                String fileId = file.optString("file_id");
+                String format = file.optString("format");
+                if (i < MAX_ASSETS) {
+                    trace("asset index=" + i
+                            + " format=" + (format.matches("[A-Z0-9_]{1,48}") ? format : "unknown")
+                            + " validFileId=" + fileId.matches(FILE_ID_PATTERN)
+                            + " supported=" + ProtectedPolicy.asset(fileId, format));
+                }
+                if (ProtectedPolicy.asset(fileId, format)) {
+                    int bitrate = Drmare.formatBitrate(format);
+                    if (bitrate <= 0 || bitrate >= bestBitrate) {
+                        assets.add(fileId);
+                    } else {
+                        assets.add(0, fileId);
+                        bestBitrate = bitrate;
+                    }
+                }
+            }
+        }
+        trace("rootFileCount=" + (files == null ? 0 : files.length())
+                + " eligibleAssetCount=" + assets.size());
+        ProtectedAlternatives.protectedAssets(assets, trackId, bearer, expectedDuration);
     }
 
     private static final int MAX_ASSETS = 12;

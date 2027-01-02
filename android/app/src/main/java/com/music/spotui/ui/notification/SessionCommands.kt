@@ -42,12 +42,9 @@ internal fun augmentSessionAvailableCommands(base: Player.Commands): Player.Comm
     }.build()
 }
 
-/** Volume steps the session offers for a Cast speaker. */
-internal const val CAST_VOLUME_STEPS = 20
-
-/** Device volume commands offered while a Cast speaker is the output. */
+/** Device volume commands offered while the output has a volume of its own, such as a Cast speaker. */
 @Suppress("DEPRECATION")
-internal val CAST_VOLUME_COMMANDS = intArrayOf(
+internal val OUTPUT_VOLUME_COMMANDS = intArrayOf(
     Player.COMMAND_GET_DEVICE_VOLUME,
     Player.COMMAND_SET_DEVICE_VOLUME,
     Player.COMMAND_SET_DEVICE_VOLUME_WITH_FLAGS,

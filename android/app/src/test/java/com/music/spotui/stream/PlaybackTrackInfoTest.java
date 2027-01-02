@@ -84,6 +84,28 @@ public class PlaybackTrackInfoTest {
         assertEquals("Writer", rolesOf("", "Writer"));
     }
 
+    @Test
+    public void theCreditsAreInThePartsOfTheWorkInTheirOrder() throws Exception {
+        PlaybackTrackInfo.Info info = PlaybackTrackInfo.parse(new JSONObject(
+                "{\"trackUnion\":{\"creditsTrait\":{\"contributors\":{\"items\":["
+                        + "{\"name\":\"Ada\",\"role\":\"Main Artist\",\"roleGroup\":{\"name\":\"Artist\"}},"
+                        + "{\"name\":\"Ben\",\"role\":\"Producer\",\"roleGroup\":{\"name\":\"Production & Engineering\"}},"
+                        + "{\"name\":\"Ada\",\"role\":\"Mixer\",\"roleGroup\":{\"name\":\"Production & Engineering\"}},"
+                        + "{\"name\":\"Ben\",\"role\":\"Mixer\",\"roleGroup\":{\"name\":\"Production & Engineering\"}}"
+                        + "]}}}}"));
+        StringBuilder shown = new StringBuilder();
+        for (PlaybackTrackInfo.CreditGroup group : info.groups) {
+            shown.append(group.name).append(':');
+            for (PlaybackTrackInfo.Credit person : group.people) {
+                shown.append(' ').append(person.name).append(" (").append(person.role).append(')');
+            }
+            shown.append('\n');
+        }
+        assertEquals("Artist: Ada (Main Artist)\nProduction & Engineering: Ben (Producer, Mixer) Ada (Mixer)\n", shown.toString());
+        // The card in Now Playing lists everyone once.
+        assertEquals(2, info.credits.size());
+    }
+
     /** What the card shows for a contributor who is listed once for each of [roles]. */
     private static String rolesOf(String... roles) throws Exception {
         StringBuilder items = new StringBuilder();

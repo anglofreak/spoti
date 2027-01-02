@@ -17,6 +17,7 @@ import com.music.spotui.replay.stats.RankedEntry
 import com.music.spotui.replay.stats.ReplayPeriod
 import com.music.spotui.replay.stats.ReplaySummary
 import com.music.spotui.replay.stats.ReplayYearData
+import java.text.NumberFormat
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -122,7 +123,9 @@ class WrappedTest {
         val items = buildMadeForYouItems(2026, listOf(personal), yearData)
         assertEquals(4, items.size)
         assertTrue(items[0] is MadeForYouItem.ReplayHub)
-        assertTrue(items[0].caption.contains("1,240") || items[0].caption.contains("1240"))
+        // The number is written as the language of the computer writes it, such as 1,240 or 1.240.
+        val minutes = NumberFormat.getIntegerInstance().format(1_240L)
+        assertTrue(items[0].caption, items[0].caption.contains(minutes))
         assertEquals("mine", (items[1] as MadeForYouItem.TopSongs).playlist.id)
         assertTrue(items[2] is MadeForYouItem.YearStory)
         assertEquals("Discovery", (items[3] as MadeForYouItem.TopAlbum).album.title)

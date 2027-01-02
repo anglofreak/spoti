@@ -14,6 +14,7 @@ package com.metrolist.spotify
 import com.metrolist.spotify.SpotifyRequests.log
 import com.metrolist.spotify.models.SpotifyEpisodeDetails
 import com.metrolist.spotify.models.SpotifyHomeFeedItem
+import com.metrolist.spotify.models.SpotifyImage
 import com.metrolist.spotify.models.SpotifyShowDetails
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -38,11 +39,13 @@ internal fun parseGqlShow(data: JsonObject, uriOverride: String? = null): Spotif
         images = coverImages(data),
         saved = data.bool("saved") ?: false,
         rating = rating?.takeIf { it > 0 },
+        ratings = data.obj("rating")?.obj("averageRating")?.int("totalRatings") ?: 0,
         topics = data.obj("topics")?.objects("items").orEmpty().mapNotNull { it.str("title") },
         uri = uri,
         audiobook = audiobook,
         authors = authors,
         narrators = gqlPeople(data, "narratorsV2", "narrators"),
+        trailer = data.obj("trailerV2")?.obj("data")?.let(::parseGqlEpisode),
     )
 }
 
@@ -122,5 +125,19 @@ internal fun parseGqlEpisode(data: JsonObject): SpotifyEpisodeDetails? {
         explicit = data.obj("contentRating")?.str("label") == "EXPLICIT",
         playable = data.obj("playability")?.bool("playable") ?: true,
         uri = uri,
+        video = "VIDEO" in data.strings("mediaTypes"),
+        wideImages = wideImages(data),
+        previewUrl = data.obj("previewPlayback")?.obj("audioPreview")?.str("cdnUrl")?.takeIf { it.startsWith("https://") }.orEmpty(),
     )
+}
+
+/** The pictures of [data] in the shape of a video. The queries name them in one of two places. */
+internal fun wideImages(data: JsonObject): List<SpotifyImage> {
+    val sources = data.obj("visualIdentity")?.obj("sixteenByNineCoverImage")?.obj("image")?.obj("data")?.objects("sources")
+        ?: data.obj("videoPreviewThumbnail")?.obj("imagePreview")?.obj("data")?.objects("sources")
+        ?: return emptyList()
+    return sources.mapNotNull { source ->
+        val url = source.str("url")?.takeIf { it.startsWith("https://") } ?: return@mapNotNull null
+        SpotifyImage(url = url, width = source.int("maxWidth") ?: source.int("width"), height = source.int("maxHeight") ?: source.int("height"))
+    }
 }

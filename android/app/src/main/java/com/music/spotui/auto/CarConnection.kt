@@ -73,21 +73,22 @@ class CarConnection(context: Context, private val onChange: (Boolean) -> Unit) {
     }
 
     private fun refresh() {
-        val now = query()
+        val now = projects(app)
         val before = connected.getAndSet(now)
         if (before != now && !released.get()) main.post { if (!released.get()) onChange(now) }
     }
 
-    private fun query(): Boolean = runCatching {
-        app.contentResolver.query(QUERY_URI, arrayOf(COLUMN), null, null, null)?.use { cursor ->
-            val column = cursor.getColumnIndex(COLUMN)
-            column >= 0 && cursor.moveToNext() && cursor.getInt(column) != 0
-        } ?: false
-    }.getOrDefault(false)
+    companion object {
+        private val QUERY_URI: Uri = Uri.parse("content://androidx.car.app.connection")
+        private const val COLUMN = "CarConnectionState"
+        private const val BROADCAST = "androidx.car.app.connection.action.CAR_CONNECTION_UPDATED"
 
-    private companion object {
-        val QUERY_URI: Uri = Uri.parse("content://androidx.car.app.connection")
-        const val COLUMN = "CarConnectionState"
-        const val BROADCAST = "androidx.car.app.connection.action.CAR_CONNECTION_UPDATED"
+        /** Whether the phone projects to a car now. Asks the Android Auto app, so not on the main thread. */
+        fun projects(context: Context): Boolean = runCatching {
+            context.contentResolver.query(QUERY_URI, arrayOf(COLUMN), null, null, null)?.use { cursor ->
+                val column = cursor.getColumnIndex(COLUMN)
+                column >= 0 && cursor.moveToNext() && cursor.getInt(column) != 0
+            } ?: false
+        }.getOrDefault(false)
     }
 }

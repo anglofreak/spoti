@@ -75,6 +75,7 @@ class ServerOutageTest {
 
     @Before
     fun setUp() {
+        nothingIsLeftOver()
         val app = MyApplication()
         ContextWrapper::class.java.getDeclaredField("mBase").apply { isAccessible = true }.set(app, context)
         MyApplication::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, app)
@@ -103,20 +104,23 @@ class ServerOutageTest {
     fun tearDown() {
         SongPlayer.stop()
         shadowOf(Looper.getMainLooper()).idle()
+        nothingIsLeftOver()
+        SongPlayer.currentRequest = ""
+        SongPlayer.appCtx = null
+        connection(null)
+    }
+
+    /** These objects live as long as the process, so another test class may have left a player or a rest of Direct. */
+    private fun nothingIsLeftOver() {
         for (name in listOf("holdingFailedTrack", "awaitingStart", "networkRecoveryActive", "lastFailureWasNetwork")) {
             field(name).setBoolean(null, false)
         }
         for (name in listOf("player", "boundState", "userStartedRequest", "pluginStreamQuery")) field(name).set(null, null)
         field("consecutiveFailureSkips").setInt(null, 0)
-        songs.forEach {
-            PlaybackTransitionGuard.clearFailed(it.id)
-            PlaybackStart.resetBackoffOnSuccess(context, it.url)
-        }
+        songs.forEach { PlaybackTransitionGuard.clearFailed(it.id) }
+        PlaybackStart.resetBackoff()
         directFailures.clear()
         waiting.clear()
-        SongPlayer.currentRequest = ""
-        SongPlayer.appCtx = null
-        connection(null)
     }
 
     @Test

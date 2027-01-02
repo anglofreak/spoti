@@ -21,9 +21,11 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupWindow;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import com.music.spotui.ui.components.Haptics;
 import java.util.ArrayList;
@@ -60,7 +62,7 @@ final class SourceOrganizer {
 
         SettingsKit.header(content, "Order");
         SettingsKit.Group group = SettingsKit.group(content);
-        OrderList list = new OrderList(c, lossless, ids -> {
+        OrderList list = new OrderList(c, ids -> {
             QualityOrder.reorder(c, downloads, tier, ids);
             rebuild.run();
         });
@@ -70,7 +72,7 @@ final class SourceOrganizer {
             boolean off = network != null && !QualityOrder.usedOn(c, wifi, row.kind);
             View view = sourceRow(c, i + 1, row, lossless && row.lossless, off, true);
             final int index = i;
-            list.add(view, row.providerId, row.lossless, () -> menu(c, view, lineup, index, downloads, tier, network, rebuild));
+            list.add(view, row.providerId, () -> menu(c, view, lineup, index, downloads, tier, network, rebuild));
         }
 
         if (!lineup.spare.isEmpty()) {
@@ -256,15 +258,10 @@ final class SourceOrganizer {
     private static void menu(Context c, View anchor, QualityOrder.Lineup lineup, int index, boolean downloads,
             String tier, String network, Runnable rebuild) {
         QualityOrder.Row row = lineup.rows.get(index);
-        int top = 0;
-        if (lineup.getLosslessFirst() && !row.lossless) {
-            while (top < lineup.rows.size() && lineup.rows.get(top).lossless) top++;
-        }
-        final int first = top;
         List<Item> items = new ArrayList<>();
-        if (index > first) {
+        if (index > 0) {
             items.add(new Item("up", "Move to top", SettingsKit.TEXT, () -> {
-                QualityOrder.move(c, downloads, tier, index, first);
+                QualityOrder.move(c, downloads, tier, index, 0);
                 rebuild.run();
             }));
         }
@@ -352,35 +349,36 @@ final class SourceOrganizer {
     /**
      * The rows of an order. A row moves under the finger once it is held on its handle, or pressed
      * for a moment anywhere else; the rows it passes slide out of its way and the numbers follow.
-     * At a Lossless order a source stays among its own kind (lossless sources first), as the host
-     * asks them. Dropping it saves the new sequence through [onDrop].
+     * Near the upper or lower edge of the page the page moves along, so a row reaches every place.
+     * Dropping it saves the new sequence through [onDrop].
      */
     private static final class OrderList extends LinearLayout {
         private final List<View> rows = new ArrayList<>();
         private final List<String> ids = new ArrayList<>();
-        private final List<Boolean> lossless = new ArrayList<>();
-        private final boolean split;
         private final Consumer<List<String>> onDrop;
         private final int slop;
         private View dragging;
-        private int from, target, lo, hi;
-        private float startY;
+        private int from, target;
+        /** Where the finger took the row and where it is now, on the screen. */
+        private float startY, fingerY;
+        /** The page that the list lies in, and how far it was scrolled when the row was taken. */
+        private ScrollView page;
+        private int startScroll;
+        private final Runnable follow = this::follow;
 
-        OrderList(Context c, boolean split, Consumer<List<String>> onDrop) {
+        OrderList(Context c, Consumer<List<String>> onDrop) {
             super(c);
             setOrientation(VERTICAL);
-            this.split = split;
             this.onDrop = onDrop;
             slop = ViewConfiguration.get(c).getScaledTouchSlop();
         }
 
         /** Adds [row] for the source [id]; a tap on it runs [tap]. */
-        void add(View row, String id, boolean isLossless, Runnable tap) {
+        void add(View row, String id, Runnable tap) {
             if (!rows.isEmpty() && rows.get(rows.size() - 1) instanceof Divided) ((Divided) rows.get(rows.size() - 1)).last = false;
             if (row instanceof Divided) ((Divided) row).last = true;
             rows.add(row);
             ids.add(id);
-            lossless.add(isLossless);
             row.setBackground(SettingsKit.press());
             row.setClickable(true);
             row.setFocusable(true);
@@ -440,13 +438,9 @@ final class SourceOrganizer {
             if (dragging != null) return;
             dragging = row;
             from = target = rows.indexOf(row);
-            startY = y;
-            lo = 0; hi = rows.size() - 1;
-            if (split) {
-                boolean kind = lossless.get(from);
-                while (lo < from && lossless.get(lo) != kind) lo++;
-                while (hi > from && lossless.get(hi) != kind) hi--;
-            }
+            startY = fingerY = y;
+            page = page();
+            startScroll = page == null ? 0 : page.getScrollY();
             requestDisallowInterceptTouchEvent(true);
             row.setTranslationZ(SettingsKit.dp(getContext(), 6));
             row.setBackgroundColor(SettingsKit.PRESSED);
@@ -454,9 +448,51 @@ final class SourceOrganizer {
             Haptics.play(row, HapticFeedbackConstants.LONG_PRESS);
         }
 
+        private ScrollView page() {
+            for (ViewParent parent = getParent(); parent != null; parent = parent.getParent()) {
+                if (parent instanceof ScrollView) return (ScrollView) parent;
+            }
+            return null;
+        }
+
         private void move(float y) {
+            fingerY = y;
+            place();
+            if (page == null) return;
+            page.removeCallbacks(follow);
+            if (pull() != 0) page.postOnAnimation(follow);
+        }
+
+        /** How many pixels the page moves in one frame for the finger where it is: faster the nearer it is to an edge. */
+        private int pull() {
+            int[] at = new int[2];
+            page.getLocationOnScreen(at);
+            float edge = SettingsKit.dp(getContext(), 72);
+            float above = at[1] + page.getPaddingTop() + edge - fingerY;
+            float below = fingerY - (at[1] + page.getHeight() - page.getPaddingBottom() - edge);
+            float near = Math.max(above, below);
+            if (near <= 0) return 0;
+            int step = Math.round(SettingsKit.dp(getContext(), 12) * Math.min(1f, near / edge));
+            return above > 0 ? -step : step;
+        }
+
+        /** Moves the page by one step and the held row with it, for as long as the finger stays near the edge. */
+        private void follow() {
+            if (dragging == null) return;
+            int step = pull(), before = page.getScrollY();
+            // Not past the list: the row has reached its last place there.
+            if (step == 0 || step > 0 && target == rows.size() - 1 || step < 0 && target == 0) return;
+            page.scrollBy(0, step);
+            if (page.getScrollY() == before) return;
+            place();
+            page.postOnAnimation(follow);
+        }
+
+        /** Shows the held row under the finger and the others in the places that this leaves them. */
+        private void place() {
             View row = dragging;
-            float dy = y - startY;
+            int lo = 0, hi = rows.size() - 1;
+            float dy = fingerY - startY + (page == null ? 0 : page.getScrollY() - startScroll);
             float min = rows.get(lo).getTop() - row.getTop();
             float max = rows.get(hi).getBottom() - row.getBottom();
             dy = Math.max(min, Math.min(max, dy));
@@ -504,6 +540,7 @@ final class SourceOrganizer {
         private void drop() {
             View row = dragging;
             dragging = null;
+            if (page != null) page.removeCallbacks(follow);
             row.setTranslationZ(0f);
             row.setBackground(SettingsKit.press());
             row.animate().scaleX(1f).scaleY(1f).setDuration(120).start();

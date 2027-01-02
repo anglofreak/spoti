@@ -21,14 +21,13 @@ import android.os.SystemClock;
 import android.util.AtomicFile;
 import android.util.LruCache;
 import android.webkit.WebResourceResponse;
+import com.music.spotui.net.SharedHttp;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -42,6 +41,8 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import okhttp3.Request;
+import okhttp3.Response;
 
 /**
  * The covers of the lyrics screens: loads them, keeps the last ones in memory and on disk, and makes
@@ -68,7 +69,6 @@ public final class SpicyArt {
     private static final int BLURRED_EDGE = 128;
 
     private static final int BLUR_PASSES = 8;
-    private static final int TIMEOUT_MS = 5000;
 
     /** How long a cover that could not be loaded is not asked for again. */
     private static final long RETRY_AFTER_MS = 30_000;
@@ -345,15 +345,9 @@ public final class SpicyArt {
     }
 
     private static byte[] fetch(String address) throws IOException {
-        HttpURLConnection connection = (HttpURLConnection) new URL(address).openConnection();
-        try {
-            connection.setConnectTimeout(TIMEOUT_MS);
-            connection.setReadTimeout(TIMEOUT_MS);
-            try (InputStream input = connection.getInputStream()) {
-                return readAll(input);
-            }
-        } finally {
-            connection.disconnect();
+        try (Response answer = SharedHttp.INSTANCE.getBase().newCall(new Request.Builder().url(address).build()).execute()) {
+            if (!answer.isSuccessful()) throw new IOException("Artwork answered " + answer.code());
+            return readAll(answer.body().byteStream());
         }
     }
 

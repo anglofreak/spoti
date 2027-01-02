@@ -103,6 +103,7 @@ internal class SimPhone(val seed: Long, weather: SimWeather, private val traced:
             override fun onPageCommand(dealerText: String) = sender.onPageCommand(dealerText)
             override fun onPageRefused() = sender.onPageRefused()
             override fun onPageGone() = sender.onPageGone()
+            override fun onSongPlayed() = sender.onSongPlayed()
         })
 
         private val tasks = HashMap<Runnable, MutableList<Runnable>>()
@@ -143,6 +144,10 @@ internal class SimPhone(val seed: Long, weather: SimWeather, private val traced:
         override fun enabled(): Boolean = catchup
         override fun owner(): String = "owner"
         override fun songDetails(trackId: String): Triple<String, String, String>? = null
+        override fun albumOf(trackId: String, done: (String?) -> Unit) {
+            val album = if (!spotify.online || random.chance(0.1)) null else "spotify:album:of$trackId"
+            time.after(random.between(60, 900)) { if (mine == process) done(album) }
+        }
         override fun online(): Boolean = seesConnection
         override fun conditions(manual: Boolean, otherDevicePlaying: Boolean, listening: Boolean, backedOff: Boolean, oldestAt: Long) =
             CatchupRules.Conditions(

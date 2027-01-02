@@ -11,6 +11,7 @@
 
 package com.music.spotui.play;
 
+import com.music.spotui.data.entity.SongsModel;
 import com.music.spotui.data.preferences.RecentItem;
 import com.music.spotui.stream.Lang;
 import java.util.ArrayList;
@@ -82,20 +83,23 @@ final class SearchRows {
      *
      * @param page the results, or null while they are on their way
      * @param failed whether the catalog could not be asked for them
+     * @param lyrics the songs with the searched words in their lyrics
      */
     static List<SearchRow> results(
             String query,
             SearchApi.Page page,
             SearchFilter filter,
             boolean offline,
-            boolean failed) {
+            boolean failed,
+            List<LyricsFound> lyrics) {
         List<SearchRow> rows = new ArrayList<>();
         if (offline) {
             boolean downloads = page != null && !page.tracks.isEmpty();
-            rows.add(offlineMessage(downloads));
+            rows.add(offlineMessage(downloads || !lyrics.isEmpty()));
             if (downloads) {
                 addAll(rows, page.tracks, false);
             }
+            addLyrics(rows, lyrics);
             return rows;
         }
         if (page == null) {
@@ -106,15 +110,51 @@ final class SearchRows {
             return rows;
         }
         addAll(rows, filter.hits(page), filter == SearchFilter.TOP);
+        addLyrics(rows, lyrics);
         if (rows.isEmpty()) {
             rows.add(nothingFound(query));
         }
         return rows;
     }
 
+    /** Adds the songs of [lyrics] of which no release is among [rows] yet, below a title. */
+    private static void addLyrics(List<SearchRow> rows, List<LyricsFound> lyrics) {
+        if (lyrics.isEmpty()) {
+            return;
+        }
+        List<SongsModel> listed = new ArrayList<>();
+        for (SearchRow row : rows) {
+            if (row.hit != null && row.hit.type == SearchApi.TRACK) {
+                listed.add(row.song());
+            }
+        }
+        boolean titled = false;
+        for (LyricsFound found : lyrics) {
+            if (isListed(found.getSong(), listed)) {
+                continue;
+            }
+            if (!titled) {
+                rows.add(SearchRow.title("Lyrics"));
+                titled = true;
+            }
+            rows.add(SearchRow.lyrics(found.getSong(), found.getLine()));
+        }
+    }
+
+    private static boolean isListed(SongsModel song, List<SongsModel> listed) {
+        String id = song.getSpotifyTrackId();
+        for (SongsModel other : listed) {
+            if (!id.isEmpty() && id.equals(other.getSpotifyTrackId())
+                    || ShuffleRules.sameSong(song, other)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static void addAll(List<SearchRow> rows, List<SearchApi.Hit> hits, boolean mixed) {
         for (SearchApi.Hit hit : hits) {
-            rows.add(SearchRow.of(hit, mixed));
+            rows.add(SearchRow.result(hit, mixed));
         }
     }
 

@@ -333,6 +333,30 @@ class OrpheonEngineLifecycleTest {
     }
 
     @Test
+    fun closingEndsTheCallsThatWait() {
+        val main = engine(
+            writePackage(
+                """
+                myspoti.provide('audio-source', function (input) { while (true) { myspoti.util.sleep(50); } });
+                """,
+            ),
+        )
+        assertTrue(main.ensureLoadedBlocking(5_000L))
+        val answers = java.util.concurrent.Executors.newFixedThreadPool(2)
+        try {
+            // One call runs and one waits behind it, each with a minute to answer.
+            val calls = List(2) { answers.submit<Any?> { main.callHook("audio-source", emptyMap(), 60_000L) } }
+            Thread.sleep(300L)
+            main.close()
+            main.close()
+            calls.forEach { assertNull(it.get(5L, java.util.concurrent.TimeUnit.SECONDS)) }
+            assertNull(main.callHook("audio-source", emptyMap(), 60_000L))
+        } finally {
+            answers.shutdownNow()
+        }
+    }
+
+    @Test
     fun releasedSourceTextLeavesFunctionsRunning() {
         val context = org.mozilla.javascript.Context.enter()
         try {

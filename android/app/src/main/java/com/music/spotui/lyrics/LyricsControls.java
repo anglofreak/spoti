@@ -12,6 +12,10 @@
 package com.music.spotui.lyrics;
 
 import android.content.Context;
+import android.graphics.ColorFilter;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -19,7 +23,10 @@ import android.view.View;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import com.music.spotui.lyrics.studio.PageLook;
 import com.music.spotui.stream.Lang;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.function.ObjDoubleConsumer;
 
@@ -39,6 +46,10 @@ final class LyricsControls extends LinearLayout {
     private final TextView durationView;
     private final LyricsScrubber scrubber;
     private final ImageView playButton;
+    private boolean beside;
+    /** The buttons without the play button, whose symbols have the colour of the controls. */
+    private final List<ImageView> plainButtons = new ArrayList<>();
+    private int onPlayButton = ON_PLAY_BUTTON;
     private boolean playing;
     private String elapsed = "";
     private String duration = "";
@@ -95,8 +106,7 @@ final class LyricsControls extends LinearLayout {
         this.action = action;
         this.scrubber = scrubber;
         setOrientation(VERTICAL);
-        setBackground(new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM, new int[] {0x00100D19, 0x50100D19}));
+        shade();
         setPadding(measures.dp(25), measures.dp(20), measures.dp(25), measures.dp(24));
 
         LinearLayout times = new LinearLayout(context);
@@ -132,12 +142,61 @@ final class LyricsControls extends LinearLayout {
         addView(buttons, buttonsLp);
     }
 
+    private void shade() {
+        setBackground(new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM, new int[] {0x00100D19, 0x50100D19}));
+    }
+
+    /** Makes the controls of the full screen narrower and lower for the column beside the lines, or as wide as the page again. */
+    void standBeside(boolean column) {
+        if (column == beside) return;
+        beside = column;
+        if (column) {
+            setBackground(null);
+            setPaddingRelative(measures.dp(25), measures.dp(8), 0, measures.dp(14));
+        } else {
+            shade();
+            setPadding(measures.dp(25), measures.dp(20), measures.dp(25), measures.dp(24));
+        }
+        LinearLayout row = (LinearLayout) playButton.getParent();
+        for (int i = 0; i < row.getChildCount(); i++) {
+            View button = row.getChildAt(i);
+            LayoutParams place = (LayoutParams) button.getLayoutParams();
+            if (place.weight > 0f) continue;
+            boolean play = button == playButton;
+            int size = measures.dp(play ? (column ? 56 : 64) : i == 0 || i == row.getChildCount() - 1 ? (column ? 40 : 44) : (column ? 42 : 45));
+            place.width = size;
+            place.height = size;
+            if (play) place.leftMargin = place.rightMargin = measures.dp(column ? 12 : 18);
+        }
+        LayoutParams rowPlace = (LayoutParams) row.getLayoutParams();
+        rowPlace.topMargin = measures.dp(column ? 4 : 8);
+        row.setLayoutParams(rowPlace);
+    }
+
+    /** Draws the controls in the font and the colour the listener chose. */
+    void setLook(PageLook look) {
+        int colour = look.getColour();
+        ColorFilter filter = colour == WHITE ? null : new PorterDuffColorFilter(colour, PorterDuff.Mode.SRC_IN);
+        for (ImageView button : plainButtons) button.setColorFilter(filter);
+        if (scrubber == null) return;
+        Typeface typeface = look.typeface(getContext(), false);
+        for (TextView time : new TextView[] {elapsedView, durationView}) {
+            time.setTypeface(typeface == null ? fonts.regular : typeface);
+            time.setTextColor(look.faded(0x89));
+        }
+        scrubber.setColours(look.faded(0x38), look.faded(0xED), colour);
+        playButton.setBackground(circle(look.faded(0xED)));
+        onPlayButton = look.getOnButton();
+        playButton.setImageDrawable(new LyricsIcon(playing ? LyricsIcon.PAUSE : LyricsIcon.PLAY, onPlayButton));
+    }
+
     /** Shows whether the song plays, and how long it is. */
     void setPlayback(boolean nowPlaying, long durationMs) {
         if (playButton != null && nowPlaying != playing) {
             playing = nowPlaying;
             playButton.setContentDescription(nowPlaying ? Lang.t("Pause") : Lang.t("Play"));
-            playButton.setImageDrawable(new LyricsIcon(nowPlaying ? LyricsIcon.PAUSE : LyricsIcon.PLAY, ON_PLAY_BUTTON));
+            playButton.setImageDrawable(new LyricsIcon(nowPlaying ? LyricsIcon.PAUSE : LyricsIcon.PLAY, onPlayButton));
         }
         if (durationView == null) return;
         String formatted = formatClock(durationMs);
@@ -187,6 +246,7 @@ final class LyricsControls extends LinearLayout {
         btn.setFocusable(true);
         btn.setClickable(true);
         btn.setOnClickListener(click);
+        if (icon != LyricsIcon.PLAY) plainButtons.add(btn);
         return btn;
     }
 

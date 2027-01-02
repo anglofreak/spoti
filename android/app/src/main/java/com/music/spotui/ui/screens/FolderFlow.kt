@@ -10,24 +10,16 @@
  */
 package com.music.spotui.ui.screens
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,19 +32,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.music.spotui.library.FolderTree
@@ -67,16 +48,16 @@ import com.music.spotui.ui.components.MenuOptionRows
 import com.music.spotui.ui.components.MenuSheetHandle
 import com.music.spotui.ui.components.MenuSheetHeader
 import com.music.spotui.ui.components.MenuSheetShape
+import com.music.spotui.ui.components.NameSheet
 import com.music.spotui.ui.components.OptionsMenuSheet
-import com.music.spotui.ui.components.SheetKeyboardInset
 import com.music.spotui.ui.components.folderCountText
-import com.music.spotui.ui.theme.AppSans
+import com.music.spotui.ui.smart.rememberSmartPlaylists
+import com.music.spotui.ui.smart.with
 import com.music.spotui.ui.theme.ZiroRed
 import com.music.spotui.ui.theme.ZiroSurface
 import com.music.spotui.ui.theme.ZiroSurfaceRaised
 import com.music.spotui.ui.theme.ZiroTextPrimary
 import com.music.spotui.ui.theme.ZiroTextSecondary
-import kotlinx.coroutines.delay
 
 /** The longest name a folder can be given here, as for playlists. */
 private const val MAX_NAME = 100
@@ -125,7 +106,9 @@ object FolderFlow {
 fun FolderFlowHost() {
     val step = FolderFlow.step ?: return
     val context = LocalContext.current
-    val tree = LibraryFolders.tree
+    val folders = LibraryFolders.tree
+    val smart = rememberSmartPlaylists()
+    val tree = remember(folders, smart) { folders.with(smart) }
     val close = { if (FolderFlow.step === step) FolderFlow.step = null }
     // The folders are needed even when no Library page has read them yet.
     LaunchedEffect(Unit) { LibraryFolders.open(context) }
@@ -174,90 +157,25 @@ private fun FolderOptions(folder: LibraryFolder, step: FolderFlow.Step.Options, 
     }
 }
 
-/** Names a folder: Cancel, the title and Save above one field with the name selected. */
+/** Names a new folder, or the existing [folder]. */
 @Composable
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 private fun FolderNameSheet(folder: LibraryFolder?, step: FolderFlow.Step.Name, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    val keyboard = LocalSoftwareKeyboardController.current
-    val focus = remember { FocusRequester() }
-    val suggested = Lang.t("New folder")
-    val initial = remember { folder?.name ?: suggested }
-    var value by remember { mutableStateOf(TextFieldValue(initial, TextRange(0, initial.length))) }
-    val name = value.text.trim()
-    val ready = name.isNotEmpty() && (folder == null || name != folder.name)
-
-    fun save() {
-        if (!ready) return
-        keyboard?.hide()
-        onDismiss()
-        if (step.id != null) {
-            LibraryFolders.rename(context, step.id, name)
-            return
-        }
-        val made = LibraryFolders.create(context, name, step.inside, step.into)
-        step.takes?.let { LibraryFolders.moveFolder(context, it, made) }
-    }
-
-    AppModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = ZiroSurface,
-        shape = MenuSheetShape,
-        dragHandle = { MenuSheetHandle() },
-    ) {
-        SheetKeyboardInset()
-        LaunchedEffect(Unit) {
-            // The keyboard rises with the sheet once the field is on screen.
-            delay(80)
-            runCatching { focus.requestFocus() }
-            keyboard?.show()
-        }
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 20.dp)) {
-            Box(Modifier.fillMaxWidth().height(40.dp)) {
-                SheetTextButton(Lang.t("Cancel"), Modifier.align(Alignment.CenterStart)) {
-                    keyboard?.hide()
-                    onDismiss()
-                }
-                Text(
-                    Lang.t(if (step.id == null) "New folder" else "Rename folder"),
-                    Modifier.align(Alignment.Center),
-                    color = ZiroTextPrimary,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                SheetTextButton(Lang.t(if (step.id == null) "Create" else "Save"), Modifier.align(Alignment.CenterEnd), ready, accent = true) { save() }
+    NameSheet(
+        title = Lang.t(if (step.id == null) "New folder" else "Rename folder"),
+        action = Lang.t(if (step.id == null) "Create" else "Save"),
+        maxLength = MAX_NAME,
+        onSave = { name ->
+            if (step.id != null) {
+                LibraryFolders.rename(context, step.id, name)
+            } else {
+                val made = LibraryFolders.create(context, name, step.inside, step.into)
+                step.takes?.let { LibraryFolders.moveFolder(context, it, made) }
             }
-            BasicTextField(
-                value = value,
-                onValueChange = { if (it.text.length <= MAX_NAME) value = it },
-                singleLine = true,
-                cursorBrush = SolidColor(ZiroTextPrimary),
-                textStyle = TextStyle(color = ZiroTextPrimary, fontFamily = AppSans, fontSize = 16.sp),
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { save() }),
-                modifier = Modifier
-                    .padding(top = 12.dp)
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(ZiroSurfaceRaised)
-                    .padding(horizontal = 12.dp, vertical = 12.dp)
-                    .focusRequester(focus),
-            )
-        }
-    }
-}
-
-@Composable
-private fun SheetTextButton(text: String, modifier: Modifier, enabled: Boolean = true, accent: Boolean = false, onClick: () -> Unit) {
-    val color = if (accent) ZiroRed else ZiroTextPrimary
-    Text(
-        text,
-        modifier
-            .clickable(remember { MutableInteractionSource() }, null, enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(vertical = 8.dp),
-        color = if (enabled) color else color.copy(alpha = 0.4f),
-        fontSize = 14.sp,
-        fontWeight = FontWeight.Bold,
+        },
+        onDismiss = onDismiss,
+        initial = folder?.name ?: Lang.t("New folder"),
+        unchanged = folder?.name,
     )
 }
 

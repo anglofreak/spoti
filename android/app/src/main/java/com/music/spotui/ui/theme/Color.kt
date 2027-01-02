@@ -14,6 +14,7 @@ package com.music.spotui.ui.theme
 import com.music.spotui.stream.ProviderBridge
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.core.graphics.ColorUtils
 import com.music.spotui.stream.ThemeStore
 
 /** Base background role, mapped through the active theme palette. */
@@ -71,6 +72,10 @@ private const val PAGE_GREY = 0xffb3b3b3.toInt()
 /** The grey of small text on a page, or the theme's secondary text where that grey can hardly be read: on a light page. */
 val PageGrey: Color
     get() = if (ThemeStore.contrast(PAGE_GREY, AppBackground.toArgb()) >= 3) Color(PAGE_GREY) else ZiroTextSecondary
+
+/** The sheets of menus: between the two surfaces, so that such a sheet stands out from a page and its cards from the sheet. */
+val MenuSurface: Color
+    get() = Color(ColorUtils.blendARGB(ZiroSurface.toArgb(), ZiroSurfaceRaised.toArgb(), 0.44f))
 
 /** Accent colour used for active items and selected controls. */
 val AppPalette: Color = Color(0xFFBEEBFF)

@@ -30,6 +30,9 @@ internal interface CatchupHost : MainThread {
     /** Title, artist and cover of [trackId] while the player shows that track, or null. */
     fun songDetails(trackId: String): Triple<String, String, String>?
 
+    /** Looks up the address of the album [trackId] is on; [done] follows on the main thread, with null when it is not known. */
+    fun albumOf(trackId: String, done: (String?) -> Unit)
+
     /** Whether the phone has a connection to the internet. */
     fun online(): Boolean
 

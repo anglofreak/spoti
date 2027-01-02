@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -28,11 +29,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.music.spotui.data.api.HomeCache
 import com.music.spotui.stream.Lang
 import com.music.spotui.stream.LookUi
+import com.music.spotui.ui.components.MenuGlyphs
 import com.music.spotui.ui.theme.AppPalette
 import com.music.spotui.ui.theme.ZiroTextPrimary
 import com.music.spotui.ui.theme.ZiroTextSecondary
@@ -57,7 +60,7 @@ fun LibraryListRow(
     AnimatedPressable(
         onClick = onClick,
         onLongClick = onLongClick,
-        label = Lang.format("Open {}", item.title),
+        label = if (item is LibraryUiItem.AddPodcasts) item.title else Lang.format("Open {}", item.title),
         shape = LookUi.round(16f),
         enabled = !editing,
         modifier = Modifier.fillMaxWidth(),
@@ -81,10 +84,7 @@ fun LibraryListRow(
                 verticalArrangement = Arrangement.Center,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (pinned && !style.details) {
-                        PinGlyph(Modifier.size(12.dp), AppPalette)
-                        Spacer(Modifier.width(5.dp))
-                    }
+                    if (!style.details) Marks(item, pinned, 12.dp)
                     Text(
                         Lang.name(item.title),
                         color = when {
@@ -99,13 +99,10 @@ fun LibraryListRow(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (!style.details) return@Column
+                if (!style.details || item is LibraryUiItem.AddPodcasts) return@Column
                 Spacer(Modifier.height(if (style.rows == LibraryRows.COMPACT) 0.dp else 2.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (pinned) {
-                        PinGlyph(Modifier.size(12.dp), AppPalette)
-                        Spacer(Modifier.width(4.dp))
-                    }
+                    Marks(item, pinned, 12.dp)
                     Text(
                         librarySubtitle(item),
                         // On a coloured card the small text takes the card's own contrast.
@@ -136,7 +133,7 @@ fun LibraryGridCard(
     AnimatedPressable(
         onClick = onClick,
         onLongClick = onLongClick,
-        label = Lang.format("Open {}", item.title),
+        label = if (item is LibraryUiItem.AddPodcasts) item.title else Lang.format("Open {}", item.title),
         shape = RectangleShape,
         enabled = !editing,
         modifier = Modifier.fillMaxWidth(),
@@ -154,10 +151,7 @@ fun LibraryGridCard(
             if (!style.names) return@Column
             Spacer(Modifier.height(if (columns >= 4) 5.dp else 8.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (pinned && !style.details) {
-                    PinGlyph(Modifier.size(11.dp), AppPalette)
-                    Spacer(Modifier.width(4.dp))
-                }
+                if (!style.details) Marks(item, pinned, 11.dp)
                 Text(
                     Lang.name(item.title),
                     color = when {
@@ -175,10 +169,7 @@ fun LibraryGridCard(
             if (!style.details) return@Column
             Spacer(Modifier.height(if (columns >= 4) 1.dp else 3.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (pinned) {
-                    PinGlyph(Modifier.size(if (columns >= 4) 10.dp else 12.dp), AppPalette)
-                    Spacer(Modifier.width(4.dp))
-                }
+                Marks(item, pinned, if (columns >= 4) 10.dp else 12.dp)
                 Text(
                     librarySubtitle(item),
                     modifier = Modifier.weight(1f),
@@ -193,13 +184,26 @@ fun LibraryGridCard(
     }
 }
 
+/** The marks before a name or what stands below it: a pin, and an arrow for what is downloaded. */
+@Composable
+private fun Marks(item: LibraryUiItem, pinned: Boolean, size: Dp) {
+    if (pinned) {
+        PinGlyph(Modifier.size(size), AppPalette)
+        Spacer(Modifier.width(4.dp))
+    }
+    if (LibraryDownloads.holds(item)) {
+        Icon(MenuGlyphs.Downloaded, contentDescription = Lang.t("Downloaded"), tint = AppPalette, modifier = Modifier.size(size))
+        Spacer(Modifier.width(4.dp))
+    }
+}
+
 private fun librarySubtitle(item: LibraryUiItem): String = when (item) {
     is LibraryUiItem.Artist -> "Artist"
-    is LibraryUiItem.Folder, is LibraryUiItem.Missing -> item.subtitle
     is LibraryUiItem.Entry -> when (item.value.spotifyId) {
         HomeCache.LIKED_SONGS_ID -> "Playlist"
         HomeCache.DOWNLOADS_ID -> "Available offline"
         HomeCache.CACHED_ID -> "Plays offline"
-        else -> item.value.subtitle.removePrefix("Pinned • ")
+        else -> item.subtitle.removePrefix("Pinned • ")
     }
+    else -> item.subtitle
 }

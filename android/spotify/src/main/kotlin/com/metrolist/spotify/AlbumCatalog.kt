@@ -75,6 +75,26 @@ internal object AlbumCatalog {
         )
     }
 
+    /** The songs of an album with how often each was played, which only this query tells. */
+    suspend fun playedTracks(albumId: String): List<ArtistOverviewTrack> {
+        val album = albumPage(albumId, 0)
+        val simple = SpotifySimpleAlbum(
+            id = albumId,
+            name = album.str("name") ?: "",
+            artists = simpleArtists(album),
+            images = coverImages(album),
+            releaseDate = album.obj("date")?.str("isoString"),
+            albumType = album.str("type")?.lowercase(),
+            uri = "spotify:album:$albumId",
+        )
+        val page = album.obj("tracksV2")
+        val rows = page?.objects("items").orEmpty() + rowsAfterTheFirstPage(albumId, page?.int("totalCount") ?: 0)
+        return rows.mapNotNull { row ->
+            val track = row.obj("track") ?: return@mapNotNull null
+            ArtistOverviewTrack(parseGqlTrack(track, albumOverride = simple), track.str("playcount")?.toLongOrNull())
+        }
+    }
+
     /** One answer about an album: its details and the songs from [offset] on. */
     private suspend fun albumPage(albumId: String, offset: Int): JsonObject {
         val variables = buildJsonObject {

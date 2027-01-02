@@ -8,45 +8,41 @@
  * the project root. Spotishit is not affiliated with, endorsed by, or
  * sponsored by any music streaming service.
  */
+
 package com.music.spotui.ui.screens
 
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -54,74 +50,111 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
-import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavController
-import com.music.spotui.R
 import com.music.spotui.di.Palette
-import com.music.spotui.playlistedit.onAccent
+import com.metrolist.spotify.SpotifyWatchFeed
+import com.music.spotui.podcast.DownloadMarkSize
 import com.music.spotui.podcast.EpisodeDownloadButton
+import com.music.spotui.podcast.EpisodeInfo
 import com.music.spotui.podcast.EpisodePages
+import com.music.spotui.podcast.PodcastExtras
 import com.music.spotui.podcast.PodcastProgress
-import com.music.spotui.podcast.YourEpisodes
-import com.music.spotui.podcast.npv.ChapterRow
+import com.music.spotui.podcast.npv.Chapter
+import com.music.spotui.podcast.npv.CommentAccess
+import com.music.spotui.podcast.npv.EpisodeNow
 import com.music.spotui.podcast.npv.EpisodeText
-import com.music.spotui.podcast.npv.TranscriptKind
-import com.music.spotui.podcast.npv.TranscriptLine
-import com.music.spotui.podcast.npv.TranscriptTiming
-import com.music.spotui.podcast.npv.chapterAt
-import com.music.spotui.podcast.npv.rememberEpisodePosition
 import com.music.spotui.podcast.rememberDownloadedEpisodes
-import com.music.spotui.podcast.rememberEpisodeSaved
 import com.music.spotui.stream.AppLinks
 import com.music.spotui.stream.Lang
 import com.music.spotui.stream.LookUi
+import com.music.spotui.ui.artist.ArtistGlyphs
+import com.music.spotui.ui.artist.CoverPicture
+import com.music.spotui.ui.artist.HeadingSpacing
+import com.music.spotui.ui.artist.MarkButton
+import com.music.spotui.ui.artist.OutlinedPill
+import com.music.spotui.ui.artist.PlayCircle
+import com.music.spotui.ui.artist.RowPress
+import com.music.spotui.ui.artist.keepsTaps
+import com.music.spotui.ui.artist.readFirst
+import com.music.spotui.ui.components.BarTitle
+import com.music.spotui.ui.components.EpisodeSaveButton
+import com.music.spotui.ui.components.FAR
+import com.music.spotui.ui.components.MenuGlyphs
+import com.music.spotui.ui.components.PAGE_HEAD
 import com.music.spotui.ui.components.ResilientArtworkImage
-import com.music.spotui.ui.components.SaveButton
 import com.music.spotui.ui.components.SongOptionsSheet
+import com.music.spotui.ui.components.scrolled
 import com.music.spotui.ui.navigation.bottomChromeInset
+import com.music.spotui.ui.navigation.chaptersRoute
 import com.music.spotui.ui.navigation.showRoute
+import com.music.spotui.ui.navigation.transcriptRoute
+import com.music.spotui.ui.podcast.ChapterMenu
+import com.music.spotui.ui.podcast.ChapterOwner
+import com.music.spotui.ui.podcast.ChapterRow
+import com.music.spotui.ui.podcast.ChapterSource
+import com.music.spotui.ui.podcast.CommentsCard
+import com.music.spotui.ui.podcast.CutText
+import com.music.spotui.ui.podcast.EpisodeReelCard
+import com.music.spotui.ui.podcast.ExplicitMark
+import com.music.spotui.ui.podcast.FinishedMark
+import com.music.spotui.ui.podcast.HeardBar
+import com.music.spotui.ui.podcast.ShadedMark
+import com.music.spotui.ui.podcast.episodeMeta
+import com.music.spotui.ui.podcast.openForVideo
+import com.music.spotui.ui.podcast.rememberChapterNow
+import com.music.spotui.ui.podcast.shareEpisode
 import com.music.spotui.ui.theme.AppBackground
-import com.music.spotui.ui.theme.AppPalette
 import com.music.spotui.ui.theme.ZiroRed
 import com.music.spotui.ui.theme.ZiroTextPrimary
 import com.music.spotui.ui.theme.ZiroTextSecondary
 import com.music.spotui.ui.viewmodel.EpisodeViewModel
+import com.music.spotui.ui.window.LocalPageEdges
+import com.music.spotui.ui.window.drawToEdge
+import com.music.spotui.ui.window.insidePage
 import com.music.spotui.ui.window.pagePadding
 import com.music.spotui.update.AppNotice
 import com.music.spotui.update.AppNoticeKind
 
-/** The height of the top bar below the status bar. */
-private val TopBarHeight = 52.dp
+/** The height of the bar below the status bar. */
+private val BAR = 52.dp
 
-/** Chapters and transcript lines shown before "Show all". */
-private const val CHAPTERS_SHOWN = 5
-private const val LINES_SHOWN = 6
+/** How many chapters the page lists before "Show all", and how many lines of the description. */
+private const val CHAPTERS_SHOWN = 3
+private const val LINES_SHOWN = 5
+
+private const val HEAD = PAGE_HEAD
 
 /**
- * The page of one podcast episode: its cover, title, show, date and length (or the time left),
- * the play button, saving to "Your Episodes", download, share and menu. Below them the
- * description, whose links open and whose time stamps play the episode from there, and the
- * chapters and the transcript when the episode has them; a tap on a chapter or a line plays from
- * there as well.
+ * The page of one podcast episode in the layout of the official app: its picture, title and show, the
+ * date and the length or the time left, and its buttons on a backdrop in the picture's colour. Below them
+ * the description, whose links open and whose time stamps play the episode from there, the chapters, the
+ * listeners' comments, and the ways to the transcript and to the show. The play button stays at the edge of
+ * the bar while the page is scrolled.
  */
 @Composable
 fun EpisodeScreen(navController: NavController, episodeId: String, title: String = "", startMs: Long = 0L) {
@@ -132,388 +165,287 @@ fun EpisodeScreen(navController: NavController, episodeId: String, title: String
     val episode by vm.episode.collectAsState()
     val extras by vm.extras.collectAsState()
     val failed by vm.failed.collectAsState()
-    val saved = rememberEpisodeSaved(episodeId)
-    val revision by PodcastProgress.revision.collectAsState()
-    val entry = remember(episodeId, revision) { PodcastProgress.entry(context, episodeId) }
     val isCurrent = episode?.song?.id == vm.currentSongId.value
     val playing = isCurrent && vm.currentSongPlayingState.value
-
     var aboutOpen by rememberSaveable { mutableStateOf(false) }
-    var allChapters by rememberSaveable { mutableStateOf(false) }
-    var allLines by rememberSaveable { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
+    var chapterMenu by remember { mutableStateOf<Chapter?>(null) }
 
-    val cover = episode?.cover.orEmpty()
-    var tint by remember { mutableStateOf(Palette.known(cover) ?: Color(0xFF3A3A3A)) }
-    val backdrop by animateColorAsState(tint, tween(500), label = "episode-tint")
-    LaunchedEffect(cover) {
-        if (cover.isNotBlank()) Palette().extractTintColor(context, cover) { tint = it }
-    }
-
-    val transcript = extras?.transcript
-    val lines = remember(transcript) { transcript?.spoken.orEmpty() }
+    val showCover = extras?.show?.cover?.ifBlank { null } ?: episode?.showCover.orEmpty()
+    val backdrop = rememberEpisodeBackdrop(showCover.ifBlank { episode?.cover.orEmpty() })
     val chapters = extras?.chapters.orEmpty()
-    // The chapter and the line being spoken, marked while this episode is the current one.
-    var chapterNow by remember { mutableIntStateOf(-1) }
-    var lineNow by remember { mutableIntStateOf(-1) }
-    if (isCurrent && (chapters.isNotEmpty() || transcript != null)) {
-        EpisodeCursor(playing) { position ->
-            chapterNow = chapterAt(chapters, position)?.let { chapters.indexOf(it) } ?: -1
-            lineNow = transcript?.activeIndex(position) ?: -1
-        }
-    } else {
-        SideEffect { chapterNow = -1; lineNow = -1 }
-    }
-
+    val chapterNow = rememberChapterNow(chapters, isCurrent, playing)
+    val showName = episode?.showName?.ifBlank { null } ?: extras?.show?.name.orEmpty()
     fun openShow() {
         val id = episode?.showId?.ifBlank { null } ?: extras?.show?.id ?: return
-        navController.navigate(showRoute(id, episode?.showName.orEmpty()))
+        navController.navigate(showRoute(id, showName))
+    }
+    fun play() {
+        if (episode?.playable == false) return AppNotice.show(Lang.t("This episode isn't available"), AppNoticeKind.WARNING)
+        val starts = !isCurrent
+        vm.play(context)
+        if (starts) episode?.let { openForVideo(it, navController) }
     }
 
     val listState = rememberLazyListState()
     val density = LocalDensity.current
-    val barFill by remember {
-        derivedStateOf {
-            if (listState.firstVisibleItemIndex > 0) 1f
-            else (listState.firstVisibleItemScrollOffset / with(density) { 120.dp.toPx() }).coerceIn(0f, 1f)
-        }
-    }
-    val titleInBar by remember {
-        derivedStateOf {
-            listState.firstVisibleItemIndex > 1 ||
-                (listState.firstVisibleItemIndex == 1 && listState.firstVisibleItemScrollOffset > with(density) { 220.dp.toPx() })
-        }
-    }
-    val barTitleAlpha by animateFloatAsState(if (titleInBar) 1f else 0f, tween(180), label = "episode-bar-title")
+    val status = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
+    val edges = LocalPageEdges.current
+    val places = remember { HeadPlaces() }
     val shownTitle = Lang.name(episode?.title?.ifBlank { null } ?: title)
+    val filling = with(density) { 90.dp.toPx() }
+    val filled = remember(filling) { { (listState.scrolled() / filling).coerceIn(0f, 1f) } }
+    val bar = with(density) { BAR.toPx() }
 
-    Box(Modifier.fillMaxSize().background(AppBackground)) {
+    Box(
+        Modifier.fillMaxSize().background(AppBackground).drawBehind {
+            // The colour ends where the page is black in the official app, and goes up with the page.
+            val gone = listState.scrolled().takeIf { it != FAR } ?: return@drawBehind
+            drawToEdge(edges, Brush.verticalGradient(0f to lerp(backdrop.value, Color.Black, 0.52f), 1f to AppBackground, startY = -gone, endY = (380.dp + status).toPx() - gone))
+        },
+    ) {
         LazyColumn(
             state = listState,
-            contentPadding = pagePadding(bottom = bottomChromeInset() + 24.dp),
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Brush.verticalGradient(0f to backdrop.copy(alpha = 0.75f), 0.45f to AppBackground)),
+            contentPadding = pagePadding(top = status, bottom = bottomChromeInset() + 24.dp),
+            modifier = Modifier.fillMaxSize(),
         ) {
-            item(key = "top") { Spacer(Modifier.statusBarsPadding().height(TopBarHeight)) }
-            item(key = "header") {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        ResilientArtworkImage(
-                            url = cover,
-                            modifier = Modifier
-                                .size(180.dp)
-                                .shadow(24.dp, RoundedCornerShape(10.dp))
-                                .clip(LookUi.round(10f)),
-                            highRes = true,
-                            contentDescription = "",
-                        )
-                    }
-                    Spacer(Modifier.height(20.dp))
-                    Text(
-                        text = shownTitle,
-                        color = ZiroTextPrimary,
-                        fontSize = 23.sp,
-                        lineHeight = 28.sp,
-                        fontWeight = FontWeight.Black,
-                        maxLines = 5,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    val showName = episode?.showName?.ifBlank { null } ?: extras?.show?.name.orEmpty()
-                    if (showName.isNotBlank()) {
-                        Text(
-                            Lang.name(showName),
-                            color = ZiroTextPrimary,
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable(role = Role.Button, onClickLabel = Lang.t("Go to podcast")) { openShow() }
-                                .padding(vertical = 6.dp),
-                        )
-                    }
-                    episode?.let { shown ->
-                        val meta = episodeMeta(shown, entry)
-                        if (meta.isNotBlank()) Text(meta, color = ZiroTextSecondary, fontSize = 13.sp, maxLines = 1)
-                        if (entry != null && !entry.played && entry.positionMs > 0) {
-                            Box(
-                                Modifier
-                                    .padding(top = 10.dp)
-                                    .fillMaxWidth()
-                                    .height(3.dp)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(ZiroTextPrimary.copy(alpha = 0.18f)),
-                            ) {
-                                Box(Modifier.fillMaxHeight().fillMaxWidth(entry.fraction.coerceIn(0.02f, 1f)).background(ZiroRed))
-                            }
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            // The mark stands flush with the text above it; its touch area reaches further.
-                            Box(Modifier.width(38.dp)) {
-                                SaveButton(
-                                    saved = saved,
-                                    item = episodeId,
-                                    size = 26.dp,
-                                    touch = 44.dp,
-                                    off = ZiroTextSecondary,
-                                    on = AppPalette,
-                                    modifier = Modifier.graphicsLayer { translationX = -9.dp.toPx() },
-                                ) { YourEpisodes.change(context, episodeId, !saved) }
-                            }
-                            if (shown.playable) {
-                                EpisodeDownloadButton(shown.song, shown.song.url in rememberDownloadedEpisodes(), size = 32.dp)
-                            }
-                            HeaderAction(painterResource(R.drawable.ic_share), Lang.t("Share"), 20) { shareEpisode(context, episodeId) }
-                            HeaderAction(painterResource(R.drawable.ic_dots), Lang.t("More options"), 20) { menuOpen = true }
-                            Spacer(Modifier.weight(1f))
-                            Box(
-                                Modifier
-                                    .size(56.dp)
-                                    .clip(CircleShape)
-                                    .background(ZiroRed)
-                                    .clickable(role = Role.Button) {
-                                        if (shown.playable) vm.play(context)
-                                        else AppNotice.show(Lang.t("This episode isn't available"), AppNoticeKind.WARNING)
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    painterResource(if (playing) R.drawable.ic_playing else R.drawable.play_svgrepo_com),
-                                    contentDescription = Lang.t(if (playing) "Pause" else "Play"),
-                                    tint = onAccent(),
-                                    modifier = Modifier.size(26.dp),
-                                )
-                            }
-                        }
-                    }
+            item(key = HEAD) { EpisodeHead(episode, episodeId, shownTitle, showName, showCover, places, navController, ::openShow) }
+            if (failed) item(key = "failed") {
+                Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(Lang.t("Couldn't load this episode"), color = ZiroTextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedPill(Lang.t("Try again"), { vm.retry(context) })
                 }
             }
-
-            if (failed) {
-                item(key = "failed") {
-                    Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(Lang.t("Couldn't load this episode"), color = ZiroTextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(10.dp))
-                        PageChip(Lang.t("Try again")) { vm.retry(context) }
-                    }
-                }
-            }
-
             val source = extras?.html?.ifBlank { null } ?: extras?.description?.ifBlank { null } ?: episode?.description.orEmpty()
-            if (source.isNotBlank()) {
-                item(key = "about") {
-                    EpisodeAbout(source, episode?.durationMs ?: 0L, aboutOpen, onToggle = { aboutOpen = !aboutOpen }, onTime = { vm.play(context, it) })
-                }
+            if (source.isNotBlank()) item(key = "about") {
+                EpisodeAbout(source, episode?.durationMs ?: 0L, aboutOpen, onToggle = { aboutOpen = !aboutOpen }, onTime = { vm.play(context, it) })
             }
-
             if (chapters.isNotEmpty()) {
                 item(key = "chapters") {
-                    SectionTitle(Lang.t("Chapters"), chapters.size > CHAPTERS_SHOWN, allChapters) { allChapters = !allChapters }
+                    ChaptersHead(extras?.chaptersFromDescription == true, chapters.size > CHAPTERS_SHOWN) { navController.navigate(chaptersRoute(episodeId)) }
                 }
-                val shown = if (allChapters) chapters else chapters.take(CHAPTERS_SHOWN)
-                itemsIndexed(shown, key = { index, _ -> "c$index" }, contentType = { _, _ -> "chapter" }) { index, chapter ->
-                    ChapterRow(chapter, index == chapterNow) { vm.play(context, chapter.startMs) }
-                }
-            }
-
-            if (lines.isNotEmpty()) {
-                item(key = "transcript") {
-                    SectionTitle(Lang.t("Transcript"), lines.size > LINES_SHOWN, allLines) { allLines = !allLines }
-                }
-                val timed = transcript?.timing != TranscriptTiming.NONE
-                val shown = if (allLines) lines else lines.take(LINES_SHOWN)
-                itemsIndexed(shown, key = { index, _ -> "t$index" }, contentType = { _, _ -> "line" }) { index, line ->
-                    TranscriptRow(line, index == lineNow, if (timed) { { vm.play(context, line.startMs) } } else null)
+                // The chapter that plays is always among those shown.
+                val first = (chapterNow - CHAPTERS_SHOWN + 1).coerceAtLeast(0)
+                itemsIndexed(chapters.drop(first).take(CHAPTERS_SHOWN), key = { index, _ -> "chapter $index" }, contentType = { _, _ -> "chapter" }) { index, chapter ->
+                    ChapterRow(chapter, episode?.song?.id ?: 0, first + index == chapterNow, playing, onMenu = { chapterMenu = chapter }) { vm.play(context, chapter.startMs) }
                 }
             }
-
-            if (episode != null) {
-                item(key = "show") {
-                    Text(
-                        Lang.t("See all episodes"),
-                        color = ZiroTextPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .padding(start = 8.dp, top = 18.dp)
-                            .clip(RoundedCornerShape(50))
-                            .clickable(role = Role.Button) { openShow() }
-                            .padding(horizontal = 10.dp, vertical = 10.dp),
-                    )
+            if (extras?.loaded == true && PodcastExtras.showComments(context)) item(key = "comments") {
+                // Read when the listener comes near them.
+                LaunchedEffect(episodeId) { EpisodeNow.loadComments(context, episodeId) }
+                val page = EpisodeNow.known(episodeId)?.comments
+                if (page != null && page.access != CommentAccess.HIDDEN) {
+                    CommentsCard(episodeId, episode?.title.orEmpty(), showName, page, back = ZiroTextPrimary.copy(alpha = 0.1f), modifier = Modifier.padding(top = 16.dp))
+                }
+            }
+            if (episode != null) item(key = "ways") {
+                Column(Modifier.fillMaxWidth().padding(top = 14.dp)) {
+                    if (extras?.transcript?.spoken?.isNotEmpty() == true) WayRow(Lang.t("Episode transcript")) { navController.navigate(transcriptRoute(episodeId)) }
+                    WayRow(Lang.t("See all episodes"), ::openShow)
                 }
             }
         }
 
         Box(
             Modifier
+                .readFirst()
+                .keepsTaps { filled() > 0.5f }
                 .fillMaxWidth()
-                .background(lerp(backdrop, Color.Black, 0.55f).copy(alpha = barFill))
-                .statusBarsPadding()
-                .height(TopBarHeight),
+                .height(status + BAR)
+                .drawBehind { drawToEdge(edges, SolidColor(lerp(backdrop.value, Color.Black, 0.62f)), alpha = filled()) }
+                .insidePage()
+                .padding(top = status),
         ) {
-            Box(
-                Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(start = 6.dp)
-                    .size(46.dp)
-                    .clip(CircleShape)
-                    .clickable(role = Role.Button, onClickLabel = Lang.t("Back")) { navController.navigateUp() },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = Lang.t("Back"), tint = Color.White)
+            ShadedMark(ArtistGlyphs.Back, "Back", { navController.navigateUp() }, Modifier.align(Alignment.CenterStart).padding(start = 10.dp)) { 1f - filled() }
+            BarTitle(shownTitle, Modifier.align(Alignment.Center).padding(horizontal = 72.dp)) { places.titleGone(listState.scrolled(), bar) }
+            if (episode != null) {
+                ShadedMark(ArtistGlyphs.Dots, "More options", { menuOpen = true }, Modifier.align(Alignment.CenterEnd).padding(end = 10.dp)) { 1f - filled() }
             }
-            Text(
-                text = shownTitle,
-                color = Color.White,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(start = 62.dp, end = 20.dp)
-                    .graphicsLayer { alpha = barTitleAlpha },
+        }
+        if (episode != null) Box(Modifier.fillMaxWidth().insidePage()) {
+            PlayCircle(
+                playing,
+                ::play,
+                Modifier.align(Alignment.TopEnd).padding(end = 15.dp).graphicsLayer {
+                    // It goes up with its row until its middle meets the lower edge of the bar.
+                    val row = places.buttons.floatValue
+                    translationY = maxOf(bar, row - listState.scrolled()) + status.toPx() - size.height / 2f
+                    alpha = if (row > 0f) 1f else 0f
+                },
             )
         }
     }
 
-    val song = episode?.song
-    if (menuOpen && song != null) {
-        SongOptionsSheet(song = song, navController = navController, context = context, onDismiss = { menuOpen = false })
+    val shown = episode
+    if (menuOpen && shown != null) SongOptionsSheet(song = shown.song, navController = navController, context = context, onDismiss = { menuOpen = false })
+    chapterMenu?.let { chapter -> if (shown != null) ChapterMenu(chapter, ChapterOwner(shown), navController) { chapterMenu = null } }
+}
+
+/** Where the parts of the head lie that the bar follows, in pixels from its top. Only drawing reads them. */
+private class HeadPlaces {
+    val titleEnd = mutableFloatStateOf(0f)
+    val buttons = mutableFloatStateOf(0f)
+
+    /** How much of the title has gone below the bar, which then names the episode, when [scrolled] pixels are gone. */
+    fun titleGone(scrolled: Float, bar: Float): Float {
+        val end = titleEnd.floatValue
+        if (scrolled == FAR) return 1f
+        return if (end <= 0f) 0f else ((scrolled - (end - bar)) / (bar / 2f) + 1f).coerceIn(0f, 1f)
     }
+}
+
+/** Whether two addresses name the same picture, which the service offers in several sizes. */
+private fun samePicture(one: String, other: String): Boolean = one.substringAfterLast('/').takeLast(PICTURE_NAME) == other.substringAfterLast('/').takeLast(PICTURE_NAME)
+
+/** The end of a picture's address that is the same in every size. */
+private const val PICTURE_NAME = 24
+
+/** The picture, title, show, date and buttons of an episode. The place of the play button is left free. */
+@Composable
+private fun EpisodeHead(episode: EpisodeInfo?, episodeId: String, title: String, showName: String, showCover: String, places: HeadPlaces, nav: NavController, onShow: () -> Unit) {
+    val context = LocalContext.current
+    val revision by PodcastProgress.revision.collectAsState()
+    val entry = remember(episodeId, revision) { PodcastProgress.entry(context, episodeId) }
+    // An episode without a picture of its own has none here, as in the official app.
+    val wide = episode?.wide.orEmpty()
+    val square = episode?.cover.orEmpty().takeIf { wide.isBlank() && showCover.isNotBlank() && !samePicture(it, showCover) }.orEmpty()
+    Column(Modifier.fillMaxWidth()) {
+        if (wide.isNotBlank() || square.isNotBlank()) {
+            Box(Modifier.fillMaxWidth().padding(top = 35.dp), contentAlignment = Alignment.Center) {
+                val shape = LookUi.round(4f)
+                ResilientArtworkImage(
+                    url = wide.ifBlank { square },
+                    modifier = Modifier.size(if (wide.isNotBlank()) 287.dp else 162.dp, 162.dp).shadow(16.dp, shape).clip(shape),
+                    highRes = true,
+                    contentDescription = "",
+                )
+            }
+        }
+        Text(
+            title,
+            color = ZiroTextPrimary,
+            fontSize = 22.sp,
+            lineHeight = 29.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = HeadingSpacing,
+            maxLines = 5,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .padding(start = 16.dp, end = 16.dp, top = if (wide.isNotBlank() || square.isNotBlank()) 40.dp else 43.dp)
+                .onPlaced { places.titleEnd.floatValue = it.positionInParent().y + it.size.height }
+                .semantics { heading() },
+        )
+        if (showName.isNotBlank()) {
+            Row(
+                Modifier
+                    .clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Button, onClickLabel = Lang.t("Go to podcast"), onClick = onShow)
+                    .padding(start = 16.dp, end = 16.dp, top = 11.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (showCover.isNotBlank()) {
+                    CoverPicture(showCover, 20.dp)
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(Lang.name(showName), color = ZiroTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (episode != null) {
+            Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp).heightIn(min = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (episode.explicit) {
+                    ExplicitMark()
+                    Spacer(Modifier.width(5.dp))
+                }
+                Text(episodeMeta(episode, entry), color = ZiroTextSecondary, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (entry?.played == true) FinishedMark(Modifier.padding(start = 5.dp))
+                if (entry != null && !entry.played && entry.positionMs > 0) HeardBar(entry.fraction, Modifier.padding(start = 6.dp).width(88.dp))
+            }
+            Row(
+                Modifier.padding(start = 4.dp, top = 9.dp).height(56.dp).onPlaced { places.buttons.floatValue = it.positionInParent().y + it.size.height / 2f },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                EpisodeReelCard(SpotifyWatchFeed.EPISODE, episodeId, nav, Modifier.padding(start = 12.dp))
+                EpisodeSaveButton(episode.song, size = 22.dp, touch = 48.dp, off = ZiroTextSecondary)
+                if (episode.playable) EpisodeDownloadButton(episode.song, episode.song.url in rememberDownloadedEpisodes(), size = DownloadMarkSize, touch = 48.dp)
+                MarkButton(MenuGlyphs.Share, "Share", { shareEpisode(episode.copy(showName = showName)) }, tint = ZiroTextSecondary)
+            }
+        }
+    }
+}
+
+/** The colour of the picture [cover], to which the page turns once it is known. Only the drawing of the page reads it. */
+@Composable
+private fun rememberEpisodeBackdrop(cover: String): State<Color> {
+    val context = LocalContext.current
+    var tint by remember { mutableStateOf(Palette.known(cover) ?: Color(0xFF3A3A3A)) }
+    val backdrop = animateColorAsState(tint, label = "episode-tint")
+    LaunchedEffect(cover) {
+        if (cover.isNotBlank()) Palette().extractTintColor(context, cover) { tint = it }
+    }
+    return backdrop
+}
+
+/** The heading of the chapters; "Show all" opens the page with every one of them. */
+@Composable
+private fun ChaptersHead(fromDescription: Boolean, more: Boolean, onMore: () -> Unit) = Column(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 8.dp)) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp).heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(Lang.t("Chapters"), color = ZiroTextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).semantics { heading() })
+        if (more) {
+            Text(
+                Lang.t("Show all"),
+                color = ZiroTextSecondary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Button, onClick = onMore).padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+        }
+    }
+    ChapterSource(fromDescription, Modifier.padding(horizontal = 16.dp))
+}
+
+/** A row that leads to another page. */
+@Composable
+private fun WayRow(label: String, onClick: () -> Unit) = Row(
+    Modifier
+        .fillMaxWidth()
+        .clickable(remember { MutableInteractionSource() }, RowPress, role = Role.Button, onClick = onClick)
+        .heightIn(min = 56.dp)
+        .padding(horizontal = 16.dp),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    Text(label, color = ZiroTextPrimary, fontSize = 16.sp, maxLines = 1, modifier = Modifier.weight(1f))
+    Icon(ArtistGlyphs.Forward, contentDescription = null, tint = ZiroTextSecondary, modifier = Modifier.size(24.dp))
 }
 
 /**
- * Reports the position of the playing episode once a second. It is composed on its own, so the
- * page is composed again only when the marked chapter or line changes.
+ * The description. Its links open, its time stamps run [onTime], and a tap anywhere else shows all of it.
+ * While it is cut, "see more" stands at the end of its last line.
  */
-@Composable
-private fun EpisodeCursor(playing: Boolean, onPosition: (Long) -> Unit) {
-    val position = rememberEpisodePosition(playing, intervalMs = 1_000L)
-    SideEffect { onPosition(position) }
-}
-
-/** An icon of the page's row of actions, with a touch area of 44 dp. */
-@Composable
-private fun HeaderAction(icon: Painter, label: String, size: Int, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .size(44.dp)
-            .clip(CircleShape)
-            .clickable(role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, contentDescription = label, tint = ZiroTextSecondary, modifier = Modifier.size(size.dp))
-    }
-}
-
-/** The title of a part of the page; [more] adds "Show all" or "Show less" at its end. */
-@Composable
-private fun SectionTitle(title: String, more: Boolean, open: Boolean, onToggle: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 22.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(title, color = ZiroTextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-        if (more) {
-            Text(
-                Lang.t(if (open) "Show less" else "Show all"),
-                color = ZiroTextSecondary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .clickable(role = Role.Button, onClick = onToggle)
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-            )
-        }
-    }
-}
-
-/** The description. Its links open, its time stamps run [onTime], and a tap anywhere else shows all of it. */
 @Composable
 private fun EpisodeAbout(source: String, durationMs: Long, open: Boolean, onToggle: () -> Unit, onTime: (Long) -> Unit) {
     val context = LocalContext.current
     val about = remember(source, durationMs) { EpisodeText.of(source, durationMs) }
     val accent = ZiroRed
-    val text = remember(about, accent) {
-        val styles = TextLinkStyles(SpanStyle(color = accent, fontWeight = FontWeight.SemiBold))
+    val bright = ZiroTextPrimary
+    val text = remember(about, accent, bright) {
+        val time = TextLinkStyles(SpanStyle(color = accent, fontWeight = FontWeight.SemiBold))
+        val link = TextLinkStyles(SpanStyle(color = bright, textDecoration = TextDecoration.Underline))
         AnnotatedString.Builder(about.text).apply {
             for (mark in about.marks) when (mark) {
-                is EpisodeText.Link -> addLink(LinkAnnotation.Clickable("link", styles) { openEpisodeLink(context, mark.address) }, mark.start, mark.end)
-                is EpisodeText.Time -> addLink(LinkAnnotation.Clickable("time", styles) { onTime(mark.ms) }, mark.start, mark.end)
+                is EpisodeText.Link -> addLink(LinkAnnotation.Clickable("link", link) { openEpisodeLink(context, mark.address) }, mark.start, mark.end)
+                is EpisodeText.Time -> addLink(LinkAnnotation.Clickable("time", time) { onTime(mark.ms) }, mark.start, mark.end)
             }
         }.toAnnotatedString()
     }
-    var cut by remember(about) { mutableStateOf(false) }
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clickable(enabled = cut || open, interactionSource = null, indication = null) { onToggle() }
-            .padding(start = 18.dp, end = 18.dp, top = 18.dp)
-            .animateContentSize(),
-    ) {
-        Text(
-            text,
-            color = ZiroTextSecondary,
-            fontSize = 14.sp,
-            lineHeight = 20.sp,
-            maxLines = if (open) Int.MAX_VALUE else 5,
-            overflow = TextOverflow.Ellipsis,
-            onTextLayout = { if (!open) cut = it.hasVisualOverflow },
-        )
-        if (cut || open) {
-            Text(
-                Lang.t(if (open) "Show less" else "Show more"),
-                color = ZiroTextPrimary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(top = 6.dp),
-            )
-        }
-    }
-}
-
-/** A line of the transcript; [current] marks the one being spoken. */
-@Composable
-private fun TranscriptRow(line: TranscriptLine, current: Boolean, onClick: (() -> Unit)?) {
-    val music = line.kind == TranscriptKind.MUSIC
-    Text(
-        Lang.name(if (music) "♪ " + line.text else line.text),
-        color = if (current) ZiroTextPrimary else ZiroTextSecondary,
-        fontSize = 15.sp,
-        lineHeight = 21.sp,
-        fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
-        fontStyle = if (music) FontStyle.Italic else FontStyle.Normal,
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
-            .padding(horizontal = 18.dp, vertical = 5.dp),
+    CutText(
+        text,
+        TextStyle(color = ZiroTextSecondary, fontSize = 13.sp, lineHeight = 19.5.sp),
+        bright,
+        LINES_SHOWN,
+        open,
+        onToggle,
+        Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
     )
-}
-
-@Composable
-private fun PageChip(label: String, onClick: () -> Unit) {
-    Text(
-        label,
-        color = ZiroTextPrimary,
-        fontSize = 13.sp,
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(ZiroTextPrimary.copy(alpha = 0.1f))
-            .clickable(role = Role.Button) { onClick() }
-            .padding(horizontal = 14.dp, vertical = 7.dp),
-    )
-}
-
-/** Opens the system's share sheet with the address of the episode [id]. */
-private fun shareEpisode(context: Context, id: String) {
-    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, EpisodePages.link(id))
-    context.startActivity(Intent.createChooser(send, Lang.t("Share")))
 }
 
 /** Opens a link of a description: the app's own page when it has one, else the browser. */

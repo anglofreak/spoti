@@ -11,6 +11,7 @@
 
 package com.music.spotui.lockscreen
 
+import android.Manifest
 import android.app.WallpaperManager
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -49,6 +50,11 @@ class LockGlowActivity : ComponentActivity() {
         }
     }
 
+    // Asked after "All files access", because Android 13 and later require both for the wallpaper.
+    private val askForPhotos = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        if (allowed) capture(thenTurnOn = step != ACTION_CAPTURE) else askForPicture()
+    }
+
     // The settings page says whether the wallpaper is set.
     private val chooser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { finishSetup() }
 
@@ -63,7 +69,7 @@ class LockGlowActivity : ComponentActivity() {
             ACTION_PICK -> openPicker()
             ACTION_CAPTURE -> capture(thenTurnOn = false)
             ACTION_APPLY, ACTION_PREVIEW -> openChooser()
-            else -> if (LockGlow.lockPicture(this) != null && !LockGlow.canReadWallpaper()) turnOn() else capture(thenTurnOn = true)
+            else -> if (LockGlow.lockPicture(this) != null && !LockGlow.canReadWallpaper(this)) turnOn() else capture(thenTurnOn = true)
         }
     }
 
@@ -76,16 +82,20 @@ class LockGlowActivity : ComponentActivity() {
         super.onResume()
         if (!waitingForAccess) return
         waitingForAccess = false
-        if (LockGlow.canReadWallpaper()) capture(thenTurnOn = step != ACTION_CAPTURE) else askForPicture()
+        if (LockGlow.hasFilesAccess()) capture(thenTurnOn = step != ACTION_CAPTURE) else askForPicture()
     }
 
     /** Reads the current wallpaper when Android allows it; otherwise offers the alternatives. */
     private fun capture(thenTurnOn: Boolean) {
-        if (LockGlow.canReadWallpaper() && LockGlow.rememberCurrentWallpaper(this)) {
+        if (Build.VERSION.SDK_INT >= 33 && LockGlow.hasFilesAccess() && !LockGlow.canReadWallpaper(this)) {
+            askForPhotos.launch(Manifest.permission.READ_MEDIA_IMAGES)
+            return
+        }
+        if (LockGlow.rememberCurrentWallpaper(this)) {
             if (thenTurnOn) turnOn() else finishSetup()
             return
         }
-        if (LockGlow.canReadWallpaper() && LockGlow.lockPicture(this) != null && thenTurnOn) {
+        if (LockGlow.canReadWallpaper(this) && LockGlow.lockPicture(this) != null && thenTurnOn) {
             // Spotishit is already the wallpaper; the earlier pictures are kept.
             turnOn()
             return
@@ -94,23 +104,27 @@ class LockGlowActivity : ComponentActivity() {
     }
 
     private fun askForPicture() {
-        val canAsk = Build.VERSION.SDK_INT >= 30
+        val canAsk = Build.VERSION.SDK_INT >= 30 && !LockGlow.hasFilesAccess()
         val builder = AppAlert.builder(this)
             .setTitle(Lang.t("Remember your background"))
             .setMessage(
                 Lang.format(
                     "Spoti puts your own lock screen picture back whenever music stops. {}",
-                    if (canAsk) {
-                        Lang.t("Android only lets apps read the current wallpaper with \"All files access\". You can allow it, or pick the picture yourself.")
-                    } else {
-                        Lang.t("Pick the picture you use on your lock screen.")
+                    when {
+                        canAsk -> Lang.t("Android only lets apps read the current wallpaper with \"All files access\". You can allow it, or pick the picture yourself.")
+                        LockGlow.canReadWallpaper(this) -> Lang.t("Android doesn't let apps read this wallpaper. Choose its picture or a screenshot of it.")
+                        else -> Lang.t("Pick the picture you use on your lock screen.")
                     },
                 ),
             )
-            .setPositiveButton(Lang.t("Choose picture")) { _, _ -> openPicker() }
             .setNegativeButton(Lang.t("Cancel")) { _, _ -> finishSetup() }
             .setOnCancelListener { finishSetup() }
-        if (canAsk) builder.setNeutralButton(Lang.t("Allow access")) { _, _ -> openAccessSettings() }
+        if (canAsk) {
+            builder.setPositiveButton(Lang.t("Allow access")) { _, _ -> openAccessSettings() }
+                .setNeutralButton(Lang.t("Choose picture")) { _, _ -> openPicker() }
+        } else {
+            builder.setPositiveButton(Lang.t("Choose picture")) { _, _ -> openPicker() }
+        }
         builder.show()
     }
 

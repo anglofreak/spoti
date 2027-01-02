@@ -1,0 +1,22 @@
+# Spotishit - an open music player framework.
+# Copyright (C) 2026 Spotishit contributors. Portions are derived from the
+# upstream projects listed in NOTICE.md, whose authors retain their copyright.
+#
+# This file is part of Spotishit and is distributed under the terms of the
+# GNU Affero General Public License version 3. See LICENSE and NOTICE.md in
+# the project root. Spotishit is not affiliated with, endorsed by, or
+# sponsored by any music streaming service.
+
+# Looks once a minute whether the server answers, and starts it anew after four failures in a row,
+# which take 30 to 70 seconds: a restart cuts off everybody, so a busy moment is no reason for one.
+# The container has no program of its own that could do it. A server that was stopped by hand stays
+# stopped: its port is then neither active nor failed.
+# Copy to ~/.config/systemd/user/ together with together-health.timer
+[Unit]
+Description=Listen together, health check
+
+[Service]
+Type=oneshot
+# The port of together.socket.
+ExecStart=/usr/bin/curl --silent --show-error --fail --output /dev/null --max-time 10 --retry 3 --retry-delay 10 --retry-all-errors http://127.0.0.1:7780/health
+ExecStopPost=/bin/sh -c '[ "$$SERVICE_RESULT" = success ] || for state in is-active is-failed; do systemctl --user --quiet $$state together.socket && exec systemctl --user --no-block restart together.service; done; true'

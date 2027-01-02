@@ -33,6 +33,9 @@ final class SearchRow {
         PLACEHOLDER
     }
 
+    /** The length up to which a line of artists stands in full before a line of lyrics. */
+    private static final int MAX_ARTISTS = 24;
+
     final Kind kind;
     String title = "";
     String detail = "";
@@ -42,6 +45,12 @@ final class SearchRow {
     int shape;
 
     boolean explicit;
+
+    /** An artist whom Spotify has verified, with the badge behind the name. */
+    boolean verified;
+
+    /** The artist that the button Follow is for, or "" for a row without it. */
+    String followId = "";
 
     /** Which buttons stand at the end of the row. */
     boolean menuButton;
@@ -117,6 +126,16 @@ final class SearchRow {
         row.playButton = hit.type == SearchApi.EPISODE;
         row.menuButton = row.saveButton || row.playButton;
         row.songId = SearchSongs.idOf(hit);
+        row.verified = hit.verified;
+        return row;
+    }
+
+    /** The row of [hit] among all results, where an artist can be followed. */
+    static SearchRow result(SearchApi.Hit hit, boolean mixed) {
+        SearchRow row = of(hit, mixed);
+        if (hit.type == SearchApi.ARTIST) {
+            row.followId = hit.id;
+        }
         return row;
     }
 
@@ -127,6 +146,7 @@ final class SearchRow {
         row.title = recent.getName();
         row.image = recent.getImage();
         row.detail = describe(recent);
+        row.verified = recent.getVerified();
         row.shape =
                 switch (recent.getType()) {
                     case "artist" -> SearchApi.ROUND;
@@ -147,6 +167,33 @@ final class SearchRow {
         row.removeButton = true;
         row.songId = recent.getSongId();
         return row;
+    }
+
+    /** The row of [song], which has the searched words in the [line] of its lyrics. */
+    static SearchRow lyrics(SongsModel song, String line) {
+        SearchRow row = of(SearchSongs.recent(song));
+        String by = shortened(song.getSinger());
+        row.detail = Lang.name(SearchSongs.isBlank(by) ? line : by + " • " + line);
+        row.explicit = song.getExplicit();
+        row.saveButton = true;
+        row.menuButton = true;
+        row.songId = song.getId();
+        return row;
+    }
+
+    /**
+     * The first names of [artists], so that a long list of them leaves room for what follows. It is
+     * cut only when it is long, because a name can have a comma of its own.
+     */
+    private static String shortened(String artists) {
+        if (artists.length() <= MAX_ARTISTS) {
+            return artists;
+        }
+        int cut = artists.lastIndexOf(", ", MAX_ARTISTS);
+        if (cut < 0) {
+            cut = artists.indexOf(", ");
+        }
+        return cut <= 0 ? artists : artists.substring(0, cut);
     }
 
     private static boolean isSong(RecentItem recent) {

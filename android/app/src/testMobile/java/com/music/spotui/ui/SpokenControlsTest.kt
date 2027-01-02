@@ -19,11 +19,13 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import com.music.spotui.MyApplication
 import com.music.spotui.data.entity.ArtistsModel
+import com.music.spotui.library.BlockedArtists
+import com.music.spotui.library.FollowedArtists
+import com.music.spotui.ui.artist.ArtistMenuSheet
 import com.music.spotui.ui.components.InWindowSheetHost
 import com.music.spotui.ui.components.LocalSheetCover
 import com.music.spotui.ui.components.SettingsSwitchRow
 import com.music.spotui.ui.components.SheetCover
-import com.music.spotui.ui.screens.ArtistMenuSheet
 import com.music.spotui.ui.screens.PlaylistFindBar
 import com.music.spotui.ui.screens.PlaylistSort
 import com.music.spotui.ui.screens.PlaylistSortField
@@ -57,16 +59,24 @@ class SpokenControlsTest {
 
     @Test
     fun theDotsOfAnArtistOfferTheirMenu() {
-        fun options(following: Boolean) = WindowHost(400, 800) {
+        fun options() = WindowHost(400, 1200) {
             val cover = remember { SheetCover() }
             cover.hostView = LocalView.current
             CompositionLocalProvider(LocalSheetCover provides cover) {
-                ArtistMenuSheet(ArtistsModel("Somebody", "", "4gzpq5DPGxSnKTe4SA8HAU"), following) {}
+                ArtistMenuSheet(ArtistsModel("Somebody", "", "4gzpq5DPGxSnKTe4SA8HAU"), onRadio = {}) {}
                 InWindowSheetHost(cover)
             }
         }.nodes().flatMap { node -> node.config.getOrElse(SemanticsProperties.Text) { emptyList() }.map { it.text } }.filter { it in OPTIONS }
-        assertEquals(listOf("Share", "Show Spotify Code"), options(following = false))
-        assertEquals(OPTIONS, options(following = true))
+        val app = RuntimeEnvironment.getApplication()
+        assertEquals(listOf("Share", "Follow", "Don't play this artist", "Go to artist radio", "Show Spotify Code"), options())
+        FollowedArtists.set(app, "4gzpq5DPGxSnKTe4SA8HAU", "Somebody", true)
+        BlockedArtists.set(app, "4gzpq5DPGxSnKTe4SA8HAU", "Somebody", true)
+        try {
+            assertEquals(listOf("Share", "Stop Following", "Allow to play this artist", "Go to artist radio", "Show Spotify Code", "Pin artist"), options())
+        } finally {
+            FollowedArtists.set(app, "4gzpq5DPGxSnKTe4SA8HAU", "Somebody", false)
+            BlockedArtists.set(app, "4gzpq5DPGxSnKTe4SA8HAU", "Somebody", false)
+        }
     }
 
     @Test
@@ -89,6 +99,8 @@ class SpokenControlsTest {
     }
 
     private companion object {
-        val OPTIONS = listOf("Share", "Pin artist", "Show Spotify Code")
+        val OPTIONS = setOf(
+            "Share", "Follow", "Stop Following", "Don't play this artist", "Allow to play this artist", "Go to artist radio", "Show Spotify Code", "Pin artist",
+        )
     }
 }

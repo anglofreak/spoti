@@ -45,7 +45,7 @@ internal object HomeCatalog {
             throw invalidAnswer("home")
         }
         val greeting = home.obj("greeting")?.str("transformedLabel")
-        val chips = parseHomeChips(home.objects("homeChips")).distinctBy { it.id }
+        val chips = parseHomeChips(home.objects("homeChips")).distinctBy { it.parent to it.id }
         log("D", "spotifyHome: GQL home() OK greeting='$greeting' chips=${chips.joinToString { it.label + "=" + it.id }}")
         return SpotifyHomeFeed(greeting = greeting, sections = parseHomeSections(home), chips = chips)
     }
@@ -64,14 +64,14 @@ internal object HomeCatalog {
 
     /**
      * The filter chips of a home response. Each chip names its facet id and its label; nested
-     * chips (sub-filters) follow their parent. Unknown shapes are left out.
+     * chips (sub-filters) follow their parent and name it. Unknown shapes are left out.
      */
-    private fun parseHomeChips(chips: List<JsonObject>): List<SpotifyHomeChip> =
+    internal fun parseHomeChips(chips: List<JsonObject>, parent: String = ""): List<SpotifyHomeChip> =
         chips.flatMap { chip ->
             val id = chip.str("id") ?: chip.str("uri")
             val label = chip.obj("label")?.let(::labelText) ?: chip.str("label") ?: chip.obj("title")?.str("transformedLabel")
-            val own = if (id.isNullOrBlank() || label.isNullOrBlank()) emptyList() else listOf(SpotifyHomeChip(id, label))
-            own + parseHomeChips(chip.objects("subChips"))
+            val own = if (id.isNullOrBlank() || label.isNullOrBlank()) emptyList() else listOf(SpotifyHomeChip(id, label, parent))
+            own + parseHomeChips(chip.objects("subChips"), id.orEmpty())
         }
 
     /** The text of a title or a chip, which is given in one of three fields. */
@@ -93,7 +93,7 @@ internal object HomeCatalog {
         )
     }
 
-    private fun parseHomeItem(itemObj: JsonObject): SpotifyHomeFeedItem? {
+    internal fun parseHomeItem(itemObj: JsonObject): SpotifyHomeFeedItem? {
         // Liked Songs comes without a kind or content of its own; only its address tells what it is.
         itemObj.str("uri")?.takeIf(::isLikedSongs)?.let { return SpotifyHomeFeedItem.LikedSongs(it) }
         val content = itemObj.obj("content") ?: return null

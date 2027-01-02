@@ -11,6 +11,7 @@
 
 package com.music.spotui.automix
 
+import android.app.Application
 import com.music.spotui.stream.CrossfadeTiming
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -18,19 +19,31 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 import kotlin.math.abs
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
 class TransitionsTest {
     private fun entryOf(style: TransitionStyle) = when (style) {
         TransitionStyle.RISE -> 0.55f
         TransitionStyle.ECHO -> 0.12f
         TransitionStyle.BRAKE -> 0.87f
+        TransitionStyle.SPIN -> 0.92f
         TransitionStyle.CUT -> 0.5f
         else -> 0f
     }
 
     @Before
-    fun clear() = Transitions.forgetRecent()
+    fun clear() {
+        val context = RuntimeEnvironment.getApplication()
+        context.getSharedPreferences("spotishit_sound", 0).edit().clear().commit()
+        Transitions.refresh(context)
+        Transitions.forgetRecent()
+    }
 
     @Test
     fun everyStyleGoesFromTheOutgoingSongToTheIncomingOne() {
@@ -77,6 +90,20 @@ class TransitionsTest {
         }
         assertEquals(0f, rate, 0.001f)
         assertTrue(Transitions.frame(TransitionStyle.BRAKE, 0.9f, 0, 0.87f).incomingPlays)
+    }
+
+    @Test
+    fun aSpinBackPlaysOnThenTurnsAroundAndComesToRest() {
+        val t = Transitions.shape(TransitionStyle.SPIN, 150_000, 8_000, 8_000, 200_000, 0, 500.0, 1f)
+        fun at(ms: Int) = Transitions.frame(TransitionStyle.SPIN, ms / t.fadeMs.toFloat(), 0, t.incomingEntry)
+        assertEquals(1f, at(Transitions.SPIN_LEAD_MS - 20).outgoingRate, 0.001f)
+        assertTrue(at(Transitions.SPIN_LEAD_MS + 200).outgoingRate < -2f)
+        assertEquals(0f, at(Transitions.SPIN_LEAD_MS + Transitions.SPIN_MS).outgoingRate, 0.05f)
+        assertFalse(at(Transitions.SPIN_LEAD_MS + 600).incomingPlays)
+        // It is never pulled back further than the music that is remembered before it.
+        var back = 0f
+        for (ms in Transitions.SPIN_LEAD_MS..Transitions.SPIN_LEAD_MS + Transitions.SPIN_MS) back -= at(ms).outgoingRate.coerceAtMost(0f)
+        assertTrue("pulled back $back ms", back > 1_000f && back < Transitions.SPIN_LEAD_MS)
     }
 
     @Test
@@ -170,6 +197,46 @@ class TransitionsTest {
     }
 
     @Test
+    fun smartKeepsToWhatTheListenerAllows() {
+        val context = RuntimeEnvironment.getApplication()
+        // A much calmer song after a loud one is a moment for a trick, and the two take turns.
+        val calmer = shape(120f, refDb = -20f)
+        assertEquals(TransitionStyle.BRAKE, Transitions.smartStyle(plan(AutomixStyle.QUICK), shape(120f), calmer))
+        Transitions.used(TransitionStyle.BRAKE)
+        assertEquals(TransitionStyle.SPIN, Transitions.smartStyle(plan(AutomixStyle.QUICK), shape(120f), calmer))
+        Transitions.forgetRecent()
+        Transitions.setDjTricks(context, false)
+        val tricks = setOf(TransitionStyle.BRAKE, TransitionStyle.SPIN, TransitionStyle.RISE)
+        for (style in AutomixStyle.entries) for (swap in listOf(false, true)) for (next in listOf(calmer, shape(90f), shape(130f, refDb = -6f))) {
+            assertFalse(Transitions.smartStyle(plan(style, swap), shape(120f), next) in tricks)
+        }
+        Transitions.setAlwaysMix(context, true)
+        val together = setOf(TransitionStyle.SWAP, TransitionStyle.FILTER, TransitionStyle.FADE)
+        for (style in AutomixStyle.entries) assertTrue(Transitions.smartStyle(plan(style), shape(120f), calmer) in together)
+    }
+
+    @Test
+    fun theOldTempoSwitchBecomesTheFullRange() {
+        val context = RuntimeEnvironment.getApplication()
+        assertEquals(0, Transitions.tempoRange())
+        context.getSharedPreferences("spotishit_sound", 0).edit().putBoolean("xf_tempo", true).commit()
+        Transitions.refresh(context)
+        assertEquals(10, Transitions.tempoRange())
+        Transitions.setTempoRange(context, 0)
+        assertEquals(0, Transitions.tempoRange())
+    }
+
+    @Test
+    fun theMixLengthStretchesBlends() {
+        val context = RuntimeEnvironment.getApplication()
+        assertEquals(8_000, Automix.longest(0))
+        Transitions.setLength(context, 0)
+        assertEquals(7_200, Automix.longest(12_000))
+        Transitions.setLength(context, 2)
+        assertEquals(18_000, Automix.longest(12_000))
+    }
+
+    @Test
     fun smartDoesNotRepeatAnEffectRightAway() {
         Transitions.used(TransitionStyle.ECHO)
         assertEquals(TransitionStyle.CUT, Transitions.smartStyle(plan(AutomixStyle.QUICK), shape(120f), shape(124f)))
@@ -193,7 +260,7 @@ class TransitionsTest {
             180_000, -12f, 20_000, 126f, 0.8f, 0, -1, 1,
         )
         assertEquals(AutomixStyle.QUICK, AutomixPlanner.plan(outgoing, incoming, 200_000, 8_000)!!.style)
-        val matched = AutomixPlanner.plan(outgoing, incoming, 200_000, 8_000, tempoMatch = true)
+        val matched = AutomixPlanner.plan(outgoing, incoming, 200_000, 8_000, MixWishes(tempoRange = 0.1f))
         assertNotNull(matched)
         assertEquals(AutomixStyle.BEAT, matched!!.style)
         assertEquals(120f / 126f, matched.incomingSpeed, 0.001f)
@@ -203,7 +270,7 @@ class TransitionsTest {
             "c", 180_000, incoming.head, incoming.headLow, incoming.tail, incoming.tailLow,
             180_000, -12f, 20_000, 140f, 0.8f, 0, -1, 1,
         )
-        val unmatched = AutomixPlanner.plan(outgoing, far, 200_000, 8_000, tempoMatch = true)!!
+        val unmatched = AutomixPlanner.plan(outgoing, far, 200_000, 8_000, MixWishes(tempoRange = 0.1f))!!
         assertEquals(1f, unmatched.incomingSpeed, 0f)
         assertTrue(abs(unmatched.beatMs) < 1e-9 || unmatched.style == AutomixStyle.BEAT)
     }

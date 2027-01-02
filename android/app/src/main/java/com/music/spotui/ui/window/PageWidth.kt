@@ -37,12 +37,12 @@ import androidx.compose.ui.unit.isSpecified
  */
 
 /**
- * The width of a page: that of the window without what stands beside the page, and zero in a window
- * that is not wide. Outside the app's shell it is unspecified, and the window's own width is used.
+ * The width of a page: that of the window without what stands beside the page, and zero in an upright
+ * window that is not wide. Outside the app's shell it is unspecified, and the window's own width is used.
  */
 val LocalPageWidth = compositionLocalOf { Dp.Unspecified }
 
-/** The width a page has in a wide window, or zero in any other. */
+/** The width a page has in a wide window or beside the panel of a low one, or zero in any other. */
 @Composable
 fun widePageWidth(): Dp {
     val given = LocalPageWidth.current
@@ -51,22 +51,30 @@ fun widePageWidth(): Dp {
     return if (window.wide) window.widthDp.dp else 0.dp
 }
 
-/** The space at each side of a page's rows, which keeps them within [ReadingWidth] in the middle. */
+/**
+ * The space at each side of a page's rows, which keeps them within [ReadingWidth] in the middle. A low
+ * window has little room, so the rows there go from one side of the page to the other.
+ */
 @Composable
-fun pageSide(): Dp = ((widePageWidth() - ReadingWidth) / 2).coerceAtLeast(0.dp)
+fun pageSide(): Dp =
+    if (windowLayout().lowLandscape) 0.dp else ((widePageWidth() - ReadingWidth) / 2).coerceAtLeast(0.dp)
 
-/** The padding of a page's list, with its rows in the middle of a wide page. */
+/**
+ * The padding of a page's list, with its rows in the middle of a wide page. With [toEdge] it is that of a
+ * list which goes [toWindowEdge].
+ */
 @Composable
-fun pagePadding(top: Dp = 0.dp, bottom: Dp = 0.dp, side: Dp = 0.dp): PaddingValues {
+fun pagePadding(top: Dp = 0.dp, bottom: Dp = 0.dp, side: Dp = 0.dp, toEdge: Boolean = false): PaddingValues {
     val beside = pageSide() + side
-    return PaddingValues(start = beside, top = top, end = beside, bottom = bottom)
+    val edges = if (toEdge) LocalPageEdges.current else null
+    return PaddingValues(start = beside + (edges?.start ?: 0.dp), top = top, end = beside + (edges?.end ?: 0.dp), bottom = bottom)
 }
 
 /** Keeps this element in the middle of a wide page, as [pagePadding] does with the rows of a list. */
 @Composable
-fun Modifier.insidePage(): Modifier {
+fun Modifier.insidePage(toEdge: Boolean = false): Modifier {
     val beside = pageSide()
-    return if (beside > 0.dp) padding(horizontal = beside) else this
+    return if (beside > 0.dp) padding(horizontal = beside) else if (toEdge) offWindowEdge() else this
 }
 
 /** Keeps the content of a dialog that covers the window in the middle of a wide window. */
@@ -74,11 +82,14 @@ fun Modifier.insidePage(): Modifier {
 fun Modifier.insideWindow(): Modifier =
     if (windowLayout().wide) fillMaxWidth().wrapContentWidth().widthIn(max = ReadingWidth).fillMaxWidth() else this
 
-/** Lets an item of a list with [pagePadding] go across the whole page, such as the backdrop of a header. */
+/**
+ * Lets an item of a list with [pagePadding] go across the whole page, such as the backdrop of a header. In
+ * a list that goes [toWindowEdge] it needs the same [toEdge] as the padding.
+ */
 @Composable
-fun Modifier.acrossPage(): Modifier {
+fun Modifier.acrossPage(toEdge: Boolean = false): Modifier {
     val beside = pageSide()
-    if (beside <= 0.dp) return this
+    if (beside <= 0.dp) return if (toEdge) toWindowEdge() else this
     return layout { measurable, constraints ->
         val side = beside.roundToPx()
         val item = measurable.measure(
@@ -96,18 +107,28 @@ fun Modifier.acrossPage(): Modifier {
 /** The height of a picture across the top of a wide page, which its own shape would make too tall. */
 private val WidePictureHeight = 360.dp
 
-/** The size of a picture across the top of a page: the shape [ratio], or a strip on a wide page. */
+/** The part of a low window's height that a picture across the top of a page has. */
+private const val LOW_PICTURE_SHARE = 0.56f
+
+/** The size of a picture across the top of a page: the shape [ratio], or a strip on a wide page and in a low window. */
 @Composable
-fun Modifier.pictureAcross(ratio: Float): Modifier =
-    if (pageSide() > 0.dp) fillMaxWidth().height(WidePictureHeight) else fillMaxWidth().aspectRatio(ratio)
+fun Modifier.pictureAcross(ratio: Float): Modifier {
+    val window = windowLayout()
+    return when {
+        window.lowLandscape -> fillMaxWidth().height(minOf(WidePictureHeight, window.heightDp.dp * LOW_PICTURE_SHARE))
+        pageSide() > 0.dp -> fillMaxWidth().height(WidePictureHeight)
+        else -> fillMaxWidth().aspectRatio(ratio)
+    }
+}
 
 /**
  * The shape of an upright clip for a card that fills the height of its page: in the middle, so that
- * a wide page does not cut the clip to a strip. It fills any other page.
+ * a wide page does not cut the clip to a strip. It fills any other page, and a low window, whose height
+ * would leave it narrower than a phone.
  */
 @Composable
 fun Modifier.uprightClip(): Modifier {
-    if (widePageWidth() <= 0.dp) return this
+    if (widePageWidth() <= 0.dp || windowLayout().lowLandscape) return this
     return layout { measurable, constraints ->
         val width = (constraints.maxHeight * 9 / 16).coerceAtMost(constraints.maxWidth)
         val card = measurable.measure(Constraints.fixed(width, constraints.maxHeight))
@@ -117,7 +138,7 @@ fun Modifier.uprightClip(): Modifier {
 
 /** The part of a picture that a wide strip shows: mostly the upper half, where faces are. */
 @Composable
-fun pictureAlignment(): Alignment = if (pageSide() > 0.dp) BiasAlignment(0f, -0.6f) else Alignment.Center
+fun pictureAlignment(): Alignment = if (pageSide() > 0.dp || windowLayout().lowLandscape) BiasAlignment(0f, -0.6f) else Alignment.Center
 
 /** The width of a phone's page in dp, for which the number of columns of a grid was chosen. */
 private const val PHONE_PAGE = 400f
@@ -129,3 +150,11 @@ private const val PHONE_PAGE = 400f
 @Composable
 fun columnsOnPage(onPhone: Int, atMost: Int = Int.MAX_VALUE): Int =
     (widePageWidth().value / PHONE_PAGE * onPhone).toInt().coerceAtMost(atMost).coerceAtLeast(onPhone)
+
+/** The least width of a page beside the side panel that shows four shortcuts in a row. */
+private val FourShortcuts = 520.dp
+
+/** The number of columns of the shortcuts at the top of Home: four on a phone on its side, as in Spotify's app. */
+@Composable
+fun shortcutColumns(): Int =
+    if (windowLayout().sidePanel && widePageWidth() >= FourShortcuts) 4 else columnsOnPage(2, atMost = 4)

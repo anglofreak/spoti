@@ -29,6 +29,7 @@ import com.music.spotui.audio.AudioOffloadPolicy
 import com.music.spotui.audio.BeatVisualizerAudioProcessor
 import com.music.spotui.audio.CrossfadeFilterAudioProcessor
 import com.music.spotui.audio.OutputDelay
+import com.music.spotui.audio.SeamlessOutput
 import com.music.spotui.di.PlaybackRenderers
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -80,7 +81,7 @@ class FfmpegDecoderChoiceTest {
         )
         val selector = DefaultTrackSelector(app)
         val filter = CrossfadeFilterAudioProcessor { false }
-        val renderer = PlaybackRenderers(app, selector, filter, BeatVisualizerAudioProcessor(1f), OutputDelay())
+        val renderer = PlaybackRenderers(app, selector, filter, BeatVisualizerAudioProcessor(1f), OutputDelay(), SeamlessOutput())
             .createRenderers(
                 Handler(Looper.getMainLooper()),
                 object : VideoRendererEventListener {},

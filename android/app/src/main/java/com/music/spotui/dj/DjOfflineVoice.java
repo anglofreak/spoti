@@ -42,8 +42,8 @@ final class DjOfflineVoice {
     /** Voice names shown in DJ settings, in the order of {@link SupertonicEngine#STYLES}. */
     static final String[] NAMES = {"Otis", "Eleanor", "Frank", "Edith", "Miles", "June", "Theo", "Iris", "Felix", "Nora"};
     /** A file every complete pack contains, used to tell whether the voice is present. */
-    static final String MARKER_MODEL = SupertonicEngine.MODELS[2];
-    static final String[] MODELS = SupertonicEngine.MODELS;
+    static final String MARKER_MODEL = DjVoicePack.VOICE_MODELS[2];
+    static final String[] MODELS = DjVoicePack.VOICE_MODELS;
     private static final String BUNDLED = "dj-voice-bundled";
     private static final ScheduledExecutorService IDLE = Workers.timer("dj-voice-idle");
     private static DjOfflineVoice current;

@@ -69,6 +69,7 @@ public final class SearchApi {
         }
     };
     private static volatile boolean suggestBroken;
+    private static volatile boolean badgesGone;
     private static volatile long warmedAt;
 
     private SearchApi() {
@@ -89,7 +90,13 @@ public final class SearchApi {
         boolean explicit;
         int durationMs;
 
+        /** Whether an artist has Spotify's badge. */
+        boolean verified;
+
         String subtitle(boolean typed) {
+            if (type == ARTIST) {
+                return typed ? kind : "";
+            }
             if (type == TRACK) {
                 return typed ? "Song • " + Lang.name(artists) : Lang.name(artists);
             }
@@ -361,7 +368,6 @@ public final class SearchApi {
 
     private static Page read(String raw, int limit) throws Exception {
         String key = norm(raw);
-        String hash = SpotifyHashProvider.INSTANCE.getHash("searchDesktop");
         JSONObject vars = new JSONObject();
         vars.put("searchTerm", raw.trim());
         vars.put("offset", 0);
@@ -372,7 +378,7 @@ public final class SearchApi {
         vars.put("includePreReleases", false);
         vars.put("includeLocalConcertsField", false);
         vars.put("includeAuthors", false);
-        JSONObject root = obj(obj(post("searchDesktop", hash, vars), "data"), "searchV2");
+        JSONObject root = obj(obj(everything(vars), "data"), "searchV2");
         Page page = new Page();
         page.query = key;
         JSONArray top = arr(obj(root, "topResultsV2"), "itemsV2");
@@ -397,6 +403,23 @@ public final class SearchApi {
         }
         page.at = SystemClock.elapsedRealtime();
         return page;
+    }
+
+    /** The answer that also says who has a badge, or the plain one once the service refuses it. */
+    private static JSONObject everything(JSONObject vars) throws Exception {
+        if (!badgesGone) {
+            try {
+                return post("searchDesktop", hashOf("searchDesktop with badges"), vars);
+            } catch (HashGone gone) {
+                badgesGone = true;
+                Log.w(TAG, "searchDesktop with badges rejected, using the plain one");
+            }
+        }
+        return post("searchDesktop", hashOf("searchDesktop"), vars);
+    }
+
+    private static String hashOf(String query) {
+        return SpotifyHashProvider.INSTANCE.getHash(query);
     }
 
     private static void section(List<Hit> into, JSONObject root, String name) {
@@ -544,6 +567,8 @@ public final class SearchApi {
             h.title = s(obj(d, "profile"), "name");
             h.image = image(obj(obj(d, "visuals"), "avatarImage"), 300);
             h.kind = "Artist";
+            JSONObject badge = obj(obj(d, "onPlatformReputationTrait"), "verification");
+            h.verified = badge != null && badge.optBoolean("isVerified");
         } else if (tn.equals("AlbumResponseWrapper") && dt.equals("Album")) {
             h.type = ALBUM;
             h.title = s(d, "name");

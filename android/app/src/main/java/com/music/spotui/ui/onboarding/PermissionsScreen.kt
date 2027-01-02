@@ -27,8 +27,10 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -43,6 +45,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -81,6 +84,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
@@ -99,6 +104,7 @@ import com.music.spotui.stream.Lang
 import com.music.spotui.ui.components.rememberPermissionQuestion
 import com.music.spotui.ui.navigation.Routes
 import com.music.spotui.ui.theme.AppTitle
+import com.music.spotui.ui.window.fadedWhereItGoesOn
 import kotlinx.coroutines.delay
 
 /** Progress from the permissions screen through the optional accounts screen. */
@@ -229,11 +235,13 @@ fun PermissionsScreen(navController: NavController) {
                 Spacer(Modifier.height(if (side) 0.dp else 24.dp))
             },
         ) { side, height ->
+            val scroll = rememberScrollState()
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
+                    .fadedWhereItGoesOn(scroll)
+                    .verticalScroll(scroll),
             ) {
                 if (side) {
                     Spacer(Modifier.height(16.dp))
@@ -272,29 +280,42 @@ fun PermissionsScreen(navController: NavController) {
                 )
             }
             Spacer(Modifier.height(12.dp))
-            AnimatedContent(
-                targetState = recommendedMissing,
-                transitionSpec = { fadeIn(tween(260)) togetherWith fadeOut(tween(160)) },
-                label = "permissions-action",
-                modifier = Modifier.riseIn(520, 30.dp),
-            ) { missing ->
-                GlowButton(
-                    text = if (missing) Lang.t("Turn on recommended") else Lang.t("Continue"),
-                    onClick = if (missing) turnOnRecommended else next,
-                )
+            val goOn: @Composable (Modifier) -> Unit = { place ->
+                AnimatedContent(
+                    targetState = recommendedMissing,
+                    transitionSpec = { fadeIn(tween(260)) togetherWith fadeOut(tween(160)) },
+                    label = "permissions-action",
+                    modifier = place.riseIn(520, 30.dp),
+                ) { missing ->
+                    GlowButton(
+                        text = if (missing) Lang.t("Turn on recommended") else Lang.t("Continue"),
+                        onClick = if (missing) turnOnRecommended else next,
+                    )
+                }
             }
-            AnimatedVisibility(visible = recommendedMissing, enter = fadeIn(), exit = fadeOut()) {
+            val notNow: @Composable (Modifier) -> Unit = { place ->
                 Text(
                     text = Lang.t("Not now"),
                     color = BrandMuted,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier
-                        .padding(top = 6.dp)
+                    modifier = place
                         .clip(RoundedCornerShape(50))
                         .clickable(onClick = next)
                         .padding(horizontal = 18.dp, vertical = 10.dp),
                 )
+            }
+            if (side) {
+                // Beside each other they leave the switches the height that a low window lacks.
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AnimatedVisibility(recommendedMissing, enter = fadeIn() + expandHorizontally(), exit = fadeOut() + shrinkHorizontally()) {
+                        notNow(Modifier.padding(end = 6.dp))
+                    }
+                    goOn(Modifier.weight(1f))
+                }
+            } else {
+                goOn(Modifier)
+                AnimatedVisibility(visible = recommendedMissing, enter = fadeIn(), exit = fadeOut()) { notNow(Modifier.padding(top = 6.dp)) }
             }
             Spacer(Modifier.height(14.dp))
         }
@@ -342,7 +363,8 @@ private fun GroupLabel(text: String, modifier: Modifier = Modifier) {
 /**
  * One permission on a single line: a round icon, a title with a short caption, and a toggle.
  * When [on] turns true the icon lights red and a ring pulses out from it. Without [onTurnOff] it
- * stays on, as a permission does.
+ * stays on, as a permission does. With [onOpen] a tap opens more about it, and only the toggle itself
+ * switches.
  */
 @Composable
 internal fun ToggleRow(
@@ -353,8 +375,10 @@ internal fun ToggleRow(
     icon: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     onTurnOff: () -> Unit = {},
+    onOpen: (() -> Unit)? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val turn: (Boolean) -> Unit = { if (it) onTurnOn() else onTurnOff() }
     val light by animateFloatAsState(if (on) 1f else 0f, tween(360, easing = FastOutSlowInEasing), label = "row-light")
     val pulse = remember { Animatable(1f) }
     var wasOn by remember { mutableStateOf(on) }
@@ -375,7 +399,10 @@ internal fun ToggleRow(
             .clip(shape)
             .background(Color.White.copy(alpha = 0.045f + 0.03f * light))
             .border(1.dp, androidx.compose.ui.graphics.lerp(Color.White.copy(alpha = 0.08f), BrandRed.copy(alpha = 0.55f), light), shape)
-            .toggleable(on, interactionSource = interaction, indication = null, role = Role.Switch) { if (it) onTurnOn() else onTurnOff() }
+            .then(
+                if (onOpen != null) Modifier.clickable(interaction, indication = null, role = Role.Button, onClick = onOpen)
+                else Modifier.toggleable(on, interactionSource = interaction, indication = null, role = Role.Switch, onValueChange = turn),
+            )
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
         // Without room for the longest word of the title beside it, the icon is left out.
@@ -421,7 +448,14 @@ internal fun ToggleRow(
                 )
             }
             Spacer(Modifier.width(TOGGLE_GAP))
-            GlowToggle(on = on, light = light)
+            if (onOpen == null) GlowToggle(on = on, light = light)
+            else Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .toggleable(on, interactionSource = null, indication = null, role = Role.Switch, onValueChange = turn)
+                    .semantics { contentDescription = title },
+            ) { GlowToggle(on = on, light = light) }
         }
     }
 }

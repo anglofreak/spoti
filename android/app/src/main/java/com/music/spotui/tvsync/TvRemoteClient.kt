@@ -12,8 +12,12 @@
 package com.music.spotui.tvsync
 
 import com.music.spotui.data.entity.SongsModel
+import com.music.spotui.desk.DeskLink
+import com.music.spotui.desk.DeskRows
+import com.music.spotui.desk.linkNow
 import com.music.spotui.stream.Lang
 import com.music.spotui.update.ShownError
+import kotlin.math.roundToLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -21,7 +25,7 @@ import java.nio.charset.StandardCharsets
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
-/** Playback state of a paired TV as reported to the phone. */
+/** Playback state of a paired TV or a linked computer as reported to the phone. */
 data class TvRemoteState(
     val title: String = "",
     val artist: String = "",
@@ -43,12 +47,41 @@ data class TvRemoteState(
     val volumeMax: Int = 0,
     val interfaceRunning: Boolean = false,
     /** The TV's queue around its current track, present when the state was requested in full. */
-    val queue: List<com.music.spotui.data.entity.SongsModel> = emptyList(),
+    val queue: List<SongsModel> = emptyList(),
     /** Index of the current track in [queue], or -1. */
     val queueIndex: Int = -1,
+    /** How fast the device plays: 1.25 with Nightcore. */
+    val rate: Float = 1f,
+    /** The moment at which the device was at [positionMs], on this phone's clock ([linkNow]); 0 when it does not say. */
+    val at: Double = 0.0,
+    /** The moment at which the device last started to play, on the same clock; 0 when it does not say. */
+    val since: Double = 0.0,
+    /** The device plays, but is loading and does not move on. */
+    val buffering: Boolean = false,
+    /** False while the music of the computer's account plays on another device. */
+    val here: Boolean = true,
+    /** The song that the device plays next, ready to go on with. */
+    val nextTrackId: String = "",
 ) {
+    /** The position at [now], a moment of [linkNow], when [positionMs] was read at [from]. */
+    fun positionAt(now: Double, from: Double): Long {
+        val passed = if (playing && !buffering) (now - from).coerceAtLeast(0.0) * rate else 0.0
+        val position = positionMs + passed.roundToLong()
+        return if (durationMs > 0L) position.coerceAtMost(durationMs) else position
+    }
+
+    /** The position at [now], a moment of [linkNow], with fractions and also past the end of the song. */
+    internal fun exactAt(now: Double): Double = positionMs + if (playing && !buffering) (now - at) * rate else 0.0
+
     companion object {
-        fun fromJson(o: JSONObject) = TvRemoteState(
+        /** Reads what a TV says, or with [computer] what a linked computer says, whose rows are read by [DeskRows]. */
+        fun fromJson(o: JSONObject, computer: Boolean = false): TvRemoteState {
+            val at = o.optInt("queueIndex", -1)
+            val (songs, index) = if (computer) DeskRows.parse(o.optJSONArray("queue"), at) else TvRemote.parseSongs(o.optJSONArray("queue")) to at
+            return state(o, songs, index)
+        }
+
+        private fun state(o: JSONObject, songs: List<SongsModel>, index: Int) = TvRemoteState(
             title = o.optString("title"),
             artist = o.optString("artist"),
             album = o.optString("album"),
@@ -66,8 +99,14 @@ data class TvRemoteState(
             volume = o.optInt("volume"),
             volumeMax = o.optInt("volumeMax"),
             interfaceRunning = o.optBoolean("interfaceRunning"),
-            queue = TvRemote.parseSongs(o.optJSONArray("queue")),
-            queueIndex = o.optInt("queueIndex", -1),
+            queue = songs,
+            queueIndex = index,
+            rate = o.optDouble("rate", 1.0).takeIf { it.isFinite() && it > 0.0 }?.toFloat() ?: 1f,
+            at = o.optDouble("at", 0.0).takeIf { it.isFinite() } ?: 0.0,
+            since = o.optDouble("since", 0.0).takeIf { it.isFinite() } ?: 0.0,
+            buffering = o.optBoolean("buffering"),
+            here = o.optBoolean("here", true),
+            nextTrackId = o.optString("nextTrackId"),
         )
     }
 }
@@ -80,6 +119,9 @@ data class TvRemoteState(
  * command stamp uses TV time, so a television whose clock is off still accepts the phone.
  */
 object TvRemoteClient {
+
+    /** A computer answers a list of songs once the first one is heard, which can take a source a while. */
+    private const val COMPUTER_TIMEOUT_MS = 15_000L
 
     private val clockOffsets = ConcurrentHashMap<String, Long>()
 
@@ -98,21 +140,29 @@ object TvRemoteClient {
         return send(tv, body)
     }
 
-    /** Starts [songs] at [index] on the TV, from [positionMs], and opens its Now Playing screen. */
+    /**
+     * Starts [songs] at [index] on the TV, from [positionMs], and opens its Now Playing screen. A
+     * computer is told as well when the position was read ([at], see [linkNow]) and at which speed the
+     * song goes on, so it starts where the phone is by then.
+     */
     suspend fun playQueue(
         tv: PairedTv,
         songs: List<SongsModel>,
         index: Int,
         positionMs: Long,
+        at: Double = 0.0,
+        sound: JSONObject? = null,
     ): Result<TvRemoteState> {
         // Long queues are trimmed around the current track to keep the request small.
         val start = (index - 50).coerceAtLeast(0)
         val window = songs.subList(start, (start + 300).coerceAtMost(songs.size))
         val body = JSONObject()
             .put("cmd", "playQueue")
-            .put("songs", TvRemote.songsToJson(window))
+            .put("songs", if (tv.isComputer) DeskRows.toJson(window) else TvRemote.songsToJson(window))
             .put("index", index - start)
             .put("positionMs", positionMs)
+        if (at > 0.0) body.put("at", at)
+        if (sound != null) body.put("sound", sound)
         return send(tv, body)
     }
 
@@ -164,6 +214,10 @@ object TvRemoteClient {
 
     private suspend fun send(tv: PairedTv, body: JSONObject): Result<TvRemoteState> = withContext(Dispatchers.IO) {
         runCatching {
+            if (tv.isComputer) {
+                val link = DeskLink.session(tv.pairId) ?: throw ShownError(Lang.format("Couldn't reach {}", tv.label))
+                return@runCatching TvRemoteState.fromJson(link.ask("cmd", body, COMPUTER_TIMEOUT_MS), computer = true)
+            }
             val key = TvSyncCrypto.decodeBase64Url(tv.pairKeyBase64)
             body.put("nonce", UUID.randomUUID().toString())
             val resp = post(tv, "/v1/remote", connectTimeoutMs = 2_000, readTimeoutMs = 6_000) {

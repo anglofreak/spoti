@@ -13,6 +13,7 @@ package com.music.spotui.data.preferences
 
 import android.content.Context
 import com.music.spotui.data.entity.AlbumsModel
+import com.music.spotui.play.PrivateSession
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -34,6 +35,8 @@ data class RecentItem(
     val spotifyTrackId: String = "",
     val explicit: Boolean = false,
     val durationMs: Int = 0,
+    /** For an artist: whether Spotify's badge stands behind the name. */
+    val verified: Boolean = false,
 )
 
 private const val PREF = "RecentItems"
@@ -45,6 +48,7 @@ private fun RecentItem.toJson(): JSONObject = JSONObject().apply {
     put("image", image); put("songId", songId); put("songAlbum", songAlbum)
     put("songUrl", songUrl); put("spotifyTrackId", spotifyTrackId)
     put("explicit", explicit); put("durationMs", durationMs)
+    if (verified) put("verified", true)
 }
 
 private fun JSONObject.toRecentItem(): RecentItem = RecentItem(
@@ -53,6 +57,7 @@ private fun JSONObject.toRecentItem(): RecentItem = RecentItem(
     songId = optInt("songId", -1), songAlbum = optString("songAlbum"),
     songUrl = optString("songUrl"), spotifyTrackId = optString("spotifyTrackId"),
     explicit = optBoolean("explicit", false), durationMs = optInt("durationMs", 0),
+    verified = optBoolean("verified", false),
 )
 
 fun getRecentItems(context: Context): List<RecentItem> {
@@ -83,7 +88,7 @@ internal fun recentAlbum(album: AlbumsModel) = RecentItem(
 internal val RecentItem.catalogId: String get() = key.takeIf { it != name }.orEmpty()
 
 fun addRecentItem(context: Context, item: RecentItem) {
-    if (item.name.isBlank()) return
+    if (item.name.isBlank() || PrivateSession.active(context)) return
     val rest = getRecentItems(context).filterNot {
         // An item that was noted by its name before is the same one as with its id.
         it.type == item.type && (it.key == item.key || it.catalogId.isEmpty() && it.name == item.name && it.singer == item.singer)

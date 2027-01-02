@@ -175,7 +175,7 @@ internal fun listeningHistoryStore(context: Context): ListeningHistoryStore {
 fun getListeningHistory(context: Context): List<HistoryEntry> = listeningHistoryStore(context).entries
 
 fun addListeningHistory(context: Context, entry: HistoryEntry) {
-    if (entry.title.isBlank()) return
+    if (entry.title.isBlank() || com.music.spotui.play.PrivateSession.active(context)) return
     listeningHistoryStore(context).add(entry)
 }
 

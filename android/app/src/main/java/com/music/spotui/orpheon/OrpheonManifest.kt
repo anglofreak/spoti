@@ -55,6 +55,8 @@ data class OrpheonManifest(
     val settings: List<OrpheonSetting>,
     val homepage: String?,
     val icon: String?,
+    /** A wide picture that advertises the extension in the store. */
+    val banner: String? = null,
     val minAppVersion: String?,
     /** What the extension does and what is left to set up, shown on its page after install. */
     val welcome: OrpheonWelcome? = null,
@@ -137,6 +139,7 @@ data class OrpheonManifest(
                 settings = parseSettings(json),
                 homepage = json.optString("homepage").takeIf { it.isNotBlank() },
                 icon = json.optString("icon").takeIf { it.isNotBlank() },
+                banner = json.optString("banner").takeIf { it.isNotBlank() },
                 minAppVersion = json.optString("minAppVersion").takeIf { it.isNotBlank() },
                 welcome = parseWelcome(json.optJSONObject("welcome")),
                 replaces = json.optJSONArray("replaces")?.let { list ->

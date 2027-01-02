@@ -64,6 +64,7 @@ import com.music.spotui.ui.navigation.bottomChromeInset
 import com.music.spotui.ui.theme.ZiroTextSecondary
 import com.music.spotui.ui.viewmodel.PlayerViewModel
 import com.music.spotui.ui.window.pagePadding
+import com.music.spotui.ui.window.toWindowEdge
 
 /** What sets one list of songs of [LocalSongsPage] apart from another; [id] also names its saved order. */
 internal class LocalSongsKind(
@@ -183,8 +184,8 @@ internal fun LocalSongsPage(
     Box(Modifier.fillMaxSize().background(pageBackground())) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize().nestedScroll(findReveal.connection),
-            contentPadding = pagePadding(bottom = bottomInset),
+            modifier = Modifier.toWindowEdge().fillMaxSize().nestedScroll(findReveal.connection),
+            contentPadding = pagePadding(bottom = bottomInset, toEdge = true),
         ) {
             playlistFindBarItem(reveal = findReveal, queryState = queryState, paletteState = paletteState, topColor = kind.look.top)
             item(key = HEADER) {
@@ -283,6 +284,7 @@ internal fun LocalSongsPage(
             leadItems = leadItems,
             top = PLAYLIST_BAR_CLEARANCE,
             bottom = bottomInset,
+            listed = ListedSongs(shownSongs, playerViewModel.currentSongId),
         )
         PlaylistSelectionBar(
             visible = selecting && checked.isNotEmpty(),

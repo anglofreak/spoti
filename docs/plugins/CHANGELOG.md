@@ -10,6 +10,15 @@ sponsored by any music streaming service.
 
 # Plugin API Changelog
 
+## Host behavior after 1.6.1: listening to playback
+
+No API change. What the host does for an extension with the capability `playback_observer`:
+
+- It is connected when a song starts, also when it offers nothing else.
+- The snapshot's track names its cover in the extra `ALBUM_ART_URL`.
+- In Incognito it is told `IDLE` without a track. Script extensions hear that the song stopped, and `player.state` and `player.queue` answer null.
+- Spoti Desktop sends the snapshots to packages (`.sxt`) too.
+
 ## Host behavior after 1.6.1
 
 No API change. A source plugin that also offers a `library` can have its songs added to playlists and Liked Songs:

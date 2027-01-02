@@ -13,6 +13,7 @@ package com.music.spotui.data.preferences
 
 import android.content.Context
 import com.metrolist.music.constants.AudioQuality
+import com.music.spotui.desk.DeskLink
 
 /**
  * Audio quality tiers offered in the playback settings. Each tier selects a format
@@ -49,6 +50,7 @@ private const val KEY_LIBRARY_GRID = "library_grid_view"
 private const val KEY_LIBRARY_SORT = "library_sort_order"
 private const val KEY_PODCAST_SORT = "podcast_sort_order"
 private const val KEY_LIBRARY_CUSTOM_ORDER = "library_custom_order"
+private const val KEY_LIBRARY_ORDER_AT = "library_custom_order_at"
 private const val KEY_LIBRARY_PLAYLIST_FILTER = "library_playlist_filter_active"
 
 /** Longest crossfade overlap accepted by the setting and by the web player. */
@@ -105,8 +107,17 @@ fun setLibraryCustomOrder(c: Context, order: List<String>) {
         edit.putString(KEY_LIBRARY_CUSTOM_ORDER, order.joinToString("\n"))
             .putString(KEY_LIBRARY_SORT, "CUSTOM")
     }
-    edit.apply()
+    // This is the latest change, also when the clock of the device that made the last one is ahead.
+    edit.putLong(KEY_LIBRARY_ORDER_AT, maxOf(System.currentTimeMillis(), getLibraryOrderTime(c) + 1)).apply()
+    DeskLink.orderChanged()
 }
+
+/** When the custom Library order was changed last, as [System.currentTimeMillis]; 0 when that is not known. */
+fun getLibraryOrderTime(c: Context): Long = prefs(c).getLong(KEY_LIBRARY_ORDER_AT, 0L)
+
+/** Keeps the custom order that the listener made on another device at [changedAt]. The chosen sort order stays. */
+fun keepLibraryCustomOrder(c: Context, order: List<String>, changedAt: Long) =
+    prefs(c).edit().putString(KEY_LIBRARY_CUSTOM_ORDER, order.joinToString("\n")).putLong(KEY_LIBRARY_ORDER_AT, changedAt).apply()
 
 /** Whether the library shows only playlists. */
 fun isLibraryPlaylistFilterActive(c: Context): Boolean =

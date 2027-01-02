@@ -18,6 +18,7 @@ import com.music.spotui.replay.compat.Song
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.time.YearMonth
+import java.time.ZoneId
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -76,6 +77,27 @@ class ListeningStatsChangesTest {
         .songs.associate { it.song.videoId to (it.plays to it.ms) }.filterKeys { it != "next" }
 
     @Test
+    fun thePlaysOfASongCountByItsIdAndByItsName() {
+        play(1)
+        play(2)
+        // The same recording on another release has another id.
+        repeat(12) {
+            ListeningStats.record(Song("other", " SONG 1", "Artist 1, Someone", null, albumName = "Best Of"), 5_000L, countsAsPlay = it == 6)
+        }
+        for (again in 1..2) {
+            val counts = ListeningStats.playCounts()
+            assertEquals(2, counts["song1"])
+            assertEquals(1, counts["other"])
+            assertEquals(3, counts[ListeningStats.playKey("Song 1", "Artist 1")])
+            assertEquals(1, counts[ListeningStats.playKey("Song 2", "Artist 2")])
+            assertEquals(null, counts[ListeningStats.playKey("Song 3", "Artist 3")])
+            // The second round reads the files.
+            flush()
+            restart()
+        }
+    }
+
+    @Test
     fun aSongIsAddedBesideTheMonthAndIsThereAfterARestart() {
         val stored = month.readBytes()
         play(2)
@@ -127,5 +149,26 @@ class ListeningStatsChangesTest {
         assertEquals(mapOf("song1" to (1 to 60_000L), "song2" to (1 to 60_000L)), plays())
         restart()
         assertEquals("nothing is counted twice", mapOf("song1" to (1 to 60_000L), "song2" to (1 to 60_000L)), plays())
+    }
+
+    /** Ten years are kept, and all of them count in Lifetime. A damaged file takes none of the others with it. */
+    @Test
+    fun tenYearsAreKeptAndCount() {
+        val now = YearMonth.now()
+        val song = Song("old", "Old", "Artist", null, albumName = "Album")
+        ListeningStats.importAll(
+            (1L..125L).map { ago ->
+                val day = now.minusMonths(ago).atDay(5).atTime(12, 0).atZone(ZoneId.systemDefault())
+                ListeningStats.OpenBucket.empty(YearMonth.from(day)).apply { add(song, day, 60_000L, true) }.snapshot()
+            },
+        )
+        play(1)
+        ListeningStats.writeWhole()
+        restart()
+        assertEquals((119L downTo 0L).map(now::minusMonths), ListeningStats.months())
+        assertEquals(mapOf("song1" to (1 to 60_000L), "old" to (119 to 119 * 60_000L)), plays())
+        File(context.filesDir, "listening/${now.minusMonths(50)}.json").writeText("{\"month\":")
+        ListeningStats.sourcesChanged()
+        assertEquals(118, plays()["old"]?.first)
     }
 }

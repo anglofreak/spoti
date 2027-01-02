@@ -14,7 +14,6 @@ package com.music.spotui.library
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
-import android.view.View
 import com.metrolist.spotify.Spotify
 import com.music.spotui.data.api.HomeCache
 import com.music.spotui.data.api.SnapshotEdits
@@ -22,9 +21,9 @@ import com.music.spotui.data.api.SpotifyTokenProvider
 import com.music.spotui.data.preferences.addFollowedArtist
 import com.music.spotui.data.preferences.followedArtistIds
 import com.music.spotui.data.preferences.removeFollowedArtist
+import com.music.spotui.home.following.FollowingFeed
 import com.music.spotui.stream.Lang
 import com.music.spotui.update.AppNotice
-import java.util.function.Consumer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -64,6 +63,11 @@ object FollowedArtists {
     /** Whether an artist is followed, by artist id. An artist that is missing here was not looked up yet. */
     val states: StateFlow<Map<String, Boolean>> = _states
 
+    /** Whether any artist is known to be followed, now and after every change ([know] reads the stored ones). */
+    val anybody: Flow<Boolean> = _states.map { followsAnybody() }.distinctUntilChanged()
+
+    fun followsAnybody(): Boolean = _states.value.containsValue(true)
+
     private val _changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     /** Sends a value each time Spotify confirmed that an artist is followed, or no longer followed. */
@@ -72,6 +76,9 @@ object FollowedArtists {
     /** When each artist was last asked for, and when the listener last changed it. */
     private val askedAt = HashMap<String, Long>()
     private val changedAt = HashMap<String, Long>()
+
+    /** How many changes of each artist are on their way to the account. */
+    private val underWay = HashMap<String, Int>()
 
     /** The account data generation the states belong to, or -1 while nothing is loaded. */
     private var generation = -1L
@@ -95,24 +102,13 @@ object FollowedArtists {
     /** Whether the artist is followed, now and after every change. */
     fun followed(artistId: String): Flow<Boolean> = states.map { it[artistId] == true }.distinctUntilChanged()
 
-    /** Calls [show] with whether the artist is followed, now and after every change, while [view] is attached. */
-    @JvmStatic
-    fun watch(view: View, artistId: String, show: Consumer<Boolean>) {
-        val watcher = object : View.OnAttachStateChangeListener {
-            private var job: Job? = null
+    /** Calls [show] with whether the artist is followed, now and after every change, until the job is cancelled. */
+    fun watch(artistId: String, show: (Boolean) -> Unit): Job = scope.launch { followed(artistId).collect(show) }
 
-            override fun onViewAttachedToWindow(v: View) {
-                job?.cancel()
-                job = scope.launch { followed(artistId).collect(show::accept) }
-            }
-
-            override fun onViewDetachedFromWindow(v: View) {
-                job?.cancel()
-            }
-        }
-        show.accept(follows(artistId))
-        view.addOnAttachStateChangeListener(watcher)
-        if (view.isAttachedToWindow) watcher.onViewAttachedToWindow(view)
+    /** Reads the followed artists stored for the signed-in account, unless that was done. It asks nobody. */
+    fun know(context: Context) {
+        val app = context.applicationContext
+        scope.launch { open(app) }
     }
 
     /** Asks Spotify about the artists in [artistIds] whose state is not known, or was read a while ago. */
@@ -132,7 +128,7 @@ object FollowedArtists {
             if (!HomeCache.isCurrent(app, account.key, account.generation)) return@launch
             answer.onSuccess { followed ->
                 // A change the listener made after the question counts more than its answer.
-                _states.value += due.zip(followed).filter { (id, _) -> changedAt[id].let { it == null || it < now } }
+                _states.value += due.zip(followed).filter { (id, _) -> id !in underWay && changedAt[id].let { it == null || it < now } }
             }.onFailure {
                 Log.w(TAG, "reading ${due.size} artists failed: ${it.message}")
                 askedAt -= due.toSet()
@@ -161,18 +157,25 @@ object FollowedArtists {
             val account = open(app)
             keep(app, artistId, name, follow)
             if (account.owner.isBlank()) return@launch
-            val sent = sending.withLock {
-                // A later tap that took this one back leaves nothing to send.
-                if (follows(artistId) != follow) return@launch
-                withContext(Dispatchers.IO) {
-                    if (SpotifyTokenProvider.ensureToken(app)) sender(uri(artistId), follow) else Result.failure(Spotify.SpotifyException(401, "not signed in"))
+            underWay.merge(artistId, 1, Int::plus)
+            val sent = try {
+                sending.withLock {
+                    // A later tap that took this one back leaves nothing to send.
+                    if (follows(artistId) != follow) return@launch
+                    withContext(Dispatchers.IO) {
+                        if (SpotifyTokenProvider.ensureToken(app)) sender(uri(artistId), follow) else Result.failure(Spotify.SpotifyException(401, "not signed in"))
+                    }
                 }
+            } finally {
+                underWay.computeIfPresent(artistId) { _, left -> (left - 1).takeIf { it > 0 } }
             }
             if (!HomeCache.isCurrent(app, account.key, account.generation)) return@launch
             sent.onSuccess {
                 changedAt[artistId] = SystemClock.elapsedRealtime()
                 SnapshotEdits.followedArtistsChanged()
+                FollowingFeed.releases.outdate()
                 _changes.emit(Unit)
+                if (!follow) withContext(Dispatchers.IO) { SnapshotEdits.forgetFollowedArtist(app, account, artistId) }
             }.onFailure {
                 Log.w(TAG, "the change of an artist was not accepted: ${it.message}")
                 if (follows(artistId) != follow) return@onFailure

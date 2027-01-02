@@ -20,6 +20,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences
 import androidx.media3.exoplayer.ExoPlayer
+import com.music.spotui.stream.SoundFx
 import java.lang.reflect.Proxy
 import java.time.Duration
 import kotlinx.coroutines.CoroutineScope
@@ -76,6 +77,9 @@ class PlayerOffloadTest {
         earlierPlayer = activeField.get(SongPlayer)
         activeField.set(SongPlayer, active.exo)
         SongPlayer.appCtx = app
+        // An effect that another test left on would keep the audio chip out.
+        SoundFx.applyExternal(app)
+        shadowOf(Looper.getMainLooper()).idle()
         offload.refresh()
         assertTrue(active.usesChip)
     }

@@ -58,7 +58,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -73,6 +75,7 @@ import com.google.zxing.DecodeHintType
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
+import com.music.spotui.desk.DeskCode
 import com.music.spotui.tvsync.TvPairingUri
 import com.music.spotui.ui.create.EdgeToEdgeWindow
 import com.music.spotui.ui.theme.AppPalette
@@ -82,14 +85,36 @@ import com.music.spotui.ui.theme.ZiroTextPrimary
 import com.music.spotui.ui.theme.ZiroTextSecondary
 import java.util.concurrent.atomic.AtomicBoolean
 
+/** A code that the scanner read: that of a TV or that of a computer. */
+sealed interface ScannedCode {
+    /** The pairing code on the screen of Spotishit TV. */
+    data class Tv(val uri: TvPairingUri) : ScannedCode
+
+    /** The code that Spotishit shows on a computer. */
+    data class Computer(val code: DeskCode) : ScannedCode
+
+    /** A Listen together (Jam) room code or invite link. */
+    data class Room(val code: String) : ScannedCode
+
+    companion object {
+        /** The code in [text], or null for one of something else. */
+        fun parse(text: String?): ScannedCode? =
+            TvPairingUri.parse(text)?.let(::Tv)
+                ?: DeskCode.parse(text)?.let(::Computer)
+                ?: com.music.spotui.room.RoomAddress.parseInvitation(text)?.let(::Room)
+    }
+}
+
 /**
- * Full-screen Camera2 + ZXing QR code scanner dialog used on Spotishit Mobile to scan the pairing
- * QR displayed on Spotishit TV. Gracefully falls back if camera permission is denied or unavailable.
+ * Full-screen Camera2 + ZXing QR code scanner dialog used on Spotishit Mobile to scan the code that
+ * Spotishit shows on a TV or a computer. It reads both, and [forComputer] only chooses its words.
+ * Gracefully falls back if camera permission is denied or unavailable.
  */
 @Composable
 fun QrScannerDialog(
-    onScanned: (TvPairingUri) -> Unit,
+    onScanned: (ScannedCode) -> Unit,
     onDismiss: () -> Unit,
+    forComputer: Boolean = false,
 ) {
     val context = LocalContext.current
     var hasPermission by remember {
@@ -121,7 +146,7 @@ fun QrScannerDialog(
         ) {
             if (hasPermission && cameraError == null) {
                 CameraQrPreview(
-                    onDecoded = { uri -> onScanned(uri) },
+                    onDecoded = onScanned,
                     onError = { err -> cameraError = err },
                 )
                 // Viewfinder framing overlay
@@ -139,18 +164,23 @@ fun QrScannerDialog(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        text = "Scan Spoti TV QR Code",
+                        text = if (forComputer) "Scan the code on your computer" else "Scan Spoti TV QR Code",
                         color = Color.White,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "Point your camera at the QR code on your TV screen",
-                        color = Color.White.copy(alpha = 0.78f),
-                        fontSize = 14.sp,
                         textAlign = TextAlign.Center,
+                        style = OnPicture,
                     )
+                    if (!forComputer) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "Point your camera at the QR code on your TV screen",
+                            color = Color.White.copy(alpha = 0.78f),
+                            fontSize = 14.sp,
+                            textAlign = TextAlign.Center,
+                            style = OnPicture,
+                        )
+                    }
                 }
             } else {
                 Column(
@@ -169,20 +199,18 @@ fun QrScannerDialog(
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                     )
-                    Text(
-                        text = cameraError ?: "Allow camera access or enter the 6-digit code shown on your TV.",
-                        color = ZiroTextSecondary,
-                        fontSize = 14.sp,
-                        textAlign = TextAlign.Center,
-                    )
-                    Button(
-                        onClick = onDismiss,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = AppPalette,
-                            contentColor = ZiroBackground,
-                        ),
-                    ) {
-                        Text("Enter 6-digit code instead", fontWeight = FontWeight.Bold)
+                    val reason = cameraError ?: "Allow camera access or enter the 6-digit code shown on your TV.".takeUnless { forComputer }
+                    if (reason != null) Text(text = reason, color = ZiroTextSecondary, fontSize = 14.sp, textAlign = TextAlign.Center)
+                    if (!forComputer) {
+                        Button(
+                            onClick = onDismiss,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AppPalette,
+                                contentColor = ZiroBackground,
+                            ),
+                        ) {
+                            Text("Enter 6-digit code instead", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
@@ -195,16 +223,19 @@ fun QrScannerDialog(
                     .padding(bottom = 36.dp)
                     .fillMaxWidth(0.5f),
             ) {
-                Text("Cancel", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text("Cancel", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, style = OnPicture)
             }
         }
     }
 }
 
+/** White text over the picture of the camera, which can be white as well. */
+private val OnPicture = TextStyle(shadow = Shadow(Color.Black, blurRadius = 14f))
+
 @SuppressLint("MissingPermission")
 @Composable
 private fun CameraQrPreview(
-    onDecoded: (TvPairingUri) -> Unit,
+    onDecoded: (ScannedCode) -> Unit,
     onError: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -241,7 +272,7 @@ private fun CameraQrPreview(
 internal class CameraScannerHolder(
     private val context: Context,
     private val delivered: AtomicBoolean,
-    private val onDecoded: (TvPairingUri) -> Unit,
+    private val onDecoded: (ScannedCode) -> Unit,
     private val onError: (String) -> Unit,
 ) {
     private var thread: HandlerThread? = null
@@ -306,7 +337,7 @@ internal class CameraScannerHolder(
                     val bitmap = BinaryBitmap(HybridBinarizer(source))
                     val result = runCatching { reader.decode(bitmap, hints) }.getOrNull()
                     reader.reset()
-                    val parsed = TvPairingUri.parse(result?.text)
+                    val parsed = ScannedCode.parse(result?.text)
                     if (parsed != null && delivered.compareAndSet(false, true)) {
                         Handler(context.mainLooper).post { onDecoded(parsed) }
                     }

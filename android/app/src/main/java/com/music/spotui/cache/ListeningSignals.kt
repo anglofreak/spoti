@@ -16,6 +16,7 @@ import android.util.JsonToken
 import android.util.Log
 import com.music.spotui.data.ChangeList
 import com.music.spotui.data.entity.SongsModel
+import com.music.spotui.hide.TasteProfile
 import com.music.spotui.threads.Workers
 import java.io.BufferedReader
 import java.io.EOFException
@@ -276,6 +277,7 @@ object ListeningSignals {
      * from before this visit (see [contextVisits]).
      */
     fun rememberContextOpened(contextId: String, songs: List<SongsModel>, nowMs: Long = System.currentTimeMillis()): Double {
+        if (com.music.spotui.play.PrivateSession.active()) return 0.0
         val ids = songs.mapNotNull { it.spotifyTrackId.takeIf { id -> id.length == 22 } }
         val before: Double
         var changed: Boolean
@@ -319,7 +321,7 @@ object ListeningSignals {
 
     /** Records that [trackIds] were on screen. Repeated sightings within 10 minutes count once. */
     fun noteSeen(trackIds: List<String>, nowMs: Long = System.currentTimeMillis()) {
-        if (trackIds.isEmpty()) return
+        if (trackIds.isEmpty() || com.music.spotui.play.PrivateSession.active()) return
         var changed = false
         synchronized(lock) {
             for (id in trackIds) {
@@ -337,9 +339,15 @@ object ListeningSignals {
         if (changed) markDirty()
     }
 
+    /** The song that plays without counting for the taste profile; its end is not recorded either. */
+    @Volatile
+    private var leftOut: String? = null
+
     /** Records that [trackId] started playing, attributed to the most recent context holding it. */
     fun notePlayStarted(trackId: String, nowMs: Long = System.currentTimeMillis()) {
-        if (trackId.isBlank()) return
+        if (trackId.isBlank() || com.music.spotui.play.PrivateSession.active() || com.music.spotui.room.RoomGate.suppressesTasteLearning()) return
+        leftOut = trackId.takeIf(TasteProfile::leavesOut)
+        if (leftOut != null) return
         val single = synchronized(lock) {
             playStartedLocked(trackId, nowMs)
             trimTracksIfNeededLocked(nowMs)
@@ -373,7 +381,8 @@ object ListeningSignals {
      * skipped and lowers the song's score.
      */
     fun notePlayEnded(trackId: String, positionMs: Long, durationMs: Long, nowMs: Long = System.currentTimeMillis()) {
-        if (trackId.isBlank() || durationMs <= 0L) return
+        if (trackId.isBlank() || durationMs <= 0L || com.music.spotui.play.PrivateSession.active() || com.music.spotui.room.RoomGate.suppressesTasteLearning()) return
+        if (trackId == leftOut || TasteProfile.songExcluded(trackId)) return
         val single = synchronized(lock) {
             if (!playEndedLocked(trackId, positionMs, durationMs, nowMs)) return
             noteChangesLocked(listOf("$ENDED $trackId $positionMs $durationMs $nowMs"))
@@ -381,19 +390,23 @@ object ListeningSignals {
         if (single) markChanged() else markDirty()
     }
 
+    private fun isFinished(positionMs: Long, durationMs: Long): Boolean =
+        positionMs.toDouble() / durationMs >= 0.7 || durationMs - positionMs <= 30_000L
+
+    /** Whether a song of [durationMs] that was left at [positionMs] counts as skipped; see [notePlayEnded]. */
+    internal fun isSkip(positionMs: Long, durationMs: Long): Boolean =
+        durationMs > 0 && !isFinished(positionMs, durationMs) && positionMs.toDouble() / durationMs < 0.3 && positionMs < 40_000L
+
     /** Returns false when the song is not known. */
     private fun playEndedLocked(trackId: String, positionMs: Long, durationMs: Long, nowMs: Long): Boolean {
         val track = tracks[trackId] ?: return false
-        val ratio = positionMs.toDouble() / durationMs.toDouble()
-        val finished = ratio >= 0.7 || durationMs - positionMs <= 30_000L
-        val skipped = !finished && ratio < 0.3 && positionMs < 40_000L
         val current = Decay.at(track.playScore, track.playAt, nowMs, PLAY_HALF_LIFE)
         track.playScore = when {
-            finished -> {
+            isFinished(positionMs, durationMs) -> {
                 track.completes++
                 current + COMPLETE_WEIGHT
             }
-            skipped -> {
+            isSkip(positionMs, durationMs) -> {
                 track.skips++
                 (current - SKIP_PENALTY).coerceAtLeast(0.0)
             }

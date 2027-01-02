@@ -97,7 +97,7 @@ internal fun StartPanel(editor: Editor) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 2.dp, bottom = 18.dp)) {
         Section(editor, "Designs", "See all", { editor.select(Part.DESIGNS) })
         DesignRow(editor, expanded = false)
-        Section(editor, "Colours", "See all", { editor.select(Part.COLOURS) })
+        Section(editor, "Colors", "See all", { editor.select(Part.COLOURS) })
         val colours = rememberPalettes(context, editor.ui.revision, all = false)
         ChoiceRow(listOf(null) + colours.items, initial = colours.items.indexOfFirst { it.second == colours.current } + 1) { item ->
             if (item == null) {
@@ -223,45 +223,46 @@ private fun DrawScope.drawDesign(design: Design, p: IntArray) {
 // Fonts
 // ---------------------------------------------------------------------------------------------
 
-/**
- * The fonts as "Aa" tiles, ending in a tile that adds a font file. With [titles] the row sets the
- * font of headings, and starts with one that follows the text.
- */
+/** The fonts of the whole app. With [titles] the row sets the font of headings, and starts with one that follows the text. */
 @Composable
 internal fun FontRow(editor: Editor, titles: Boolean, expanded: Boolean) {
     val context = LocalContext.current
+    val choice = AppFonts.choice
+    FontTiles(editor, if (titles) choice.titles else choice.text, same = if (titles) AppFonts.font(choice.text) else null, expanded = expanded) { id ->
+        editor.change { AppFonts.save(context, if (titles) AppFonts.choice.copy(titles = id) else AppFonts.choice.copy(text = id)) }
+    }
+}
+
+/**
+ * The fonts as "Aa" tiles, ending in a tile that adds a font file. A row for text that can follow
+ * the text around it starts with the font [same], whose id is empty.
+ */
+@Composable
+internal fun FontTiles(editor: Editor, chosen: String, same: AppFont?, expanded: Boolean = false, onPick: (String) -> Unit) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { AppFonts.unpackAll(context) } }
-    val choice = AppFonts.choice
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             val font = withContext(Dispatchers.IO) { AppFonts.add(context, uri) }
-            if (font == null) {
-                editor.ui.notice = Lang.t("Not a font file")
-            } else {
-                editor.change { AppFonts.save(context, if (titles) AppFonts.choice.copy(titles = font.id) else AppFonts.choice.copy(text = font.id)) }
-            }
+            if (font == null) editor.ui.notice = Lang.t("Not a font file") else onPick(font.id)
         }
     }
     val fonts: List<AppFont> = AppFonts.added.reversed() + AppFonts.BUILT_IN
-    // The first entry of the headings row is "same as the text", and the last of each row adds a font.
-    val items: List<String> = (if (titles) listOf(SAME) else emptyList()) + fonts.map { it.id } + ADD
-    val chosen = if (titles) choice.titles.ifEmpty { SAME } else choice.text
-    ChoiceRow(items, expanded = expanded, initial = items.indexOf(chosen).coerceAtLeast(0)) { id ->
+    // The first entry can be "same as the text", and the last of each row adds a font.
+    val items: List<String> = (if (same != null) listOf(SAME) else emptyList()) + fonts.map { it.id } + ADD
+    val selected = if (same != null && AppFonts.known(chosen) == null) SAME else chosen
+    ChoiceRow(items, expanded = expanded, initial = items.indexOf(selected).coerceAtLeast(0)) { id ->
         when (id) {
             ADD -> ChoiceTile(Lang.t("Add"), false, onClick = {
-                runCatching { picker.launch(arrayOf("font/*", "application/x-font-ttf", "application/x-font-otf", "application/octet-stream", "application/vnd.ms-opentype")) }
+                runCatching { picker.launch(AppFonts.FILE_TYPES) }
                     .onFailure { editor.ui.notice = Lang.t("Could not open the file picker") }
             }, height = 62.dp) { Canvas(Modifier.size(22.dp)) { drawPlus(Kit.Text) } }
             else -> {
-                val font = AppFonts.font(if (id == SAME) choice.text else id)
+                val font = if (id == SAME && same != null) same else AppFonts.font(id)
                 val family = remember(font.id) { AppFonts.family(font) }
-                ChoiceTile(if (id == SAME) Lang.t("Same") else font.name, id == chosen, onClick = {
-                    editor.change {
-                        AppFonts.save(context, if (titles) AppFonts.choice.copy(titles = if (id == SAME) "" else id) else AppFonts.choice.copy(text = id))
-                    }
-                }, height = 62.dp) {
+                ChoiceTile(if (id == SAME) Lang.t("Same") else font.name, id == selected, onClick = { onPick(if (id == SAME) "" else id) }, height = 62.dp) {
                     Text("Aa", color = if (id == SAME) Kit.Muted else Kit.Text, fontSize = (24f * font.fit).sp, fontFamily = family, fontWeight = FontWeight.Bold)
                 }
             }
@@ -306,16 +307,19 @@ internal fun FontChoices(editor: Editor) {
         }
         KitText("A", 22.sp, weight = FontWeight.Bold)
     }
-    val added = listOf(choice.text, choice.titles).map { AppFonts.font(it) }.filter { it.added }.distinct()
-    if (added.isNotEmpty()) {
-        Spacer(Modifier.height(14.dp))
-        KitGroup {
-            added.forEachIndexed { i, font ->
-                if (i > 0) RowDivider()
-                DangerRow(Lang.format("Remove {}", font.name)) {
-                    editor.forget(font)
-                }
-            }
+    RemoveFonts(editor, choice.text, choice.titles)
+}
+
+/** A row to delete each of the fonts [ids] that is a file the listener added. */
+@Composable
+internal fun RemoveFonts(editor: Editor, vararg ids: String) {
+    val added = ids.mapNotNull { AppFonts.known(it) }.filter { it.added }.distinct()
+    if (added.isEmpty()) return
+    Spacer(Modifier.height(14.dp))
+    KitGroup {
+        added.forEachIndexed { i, font ->
+            if (i > 0) RowDivider()
+            DangerRow(Lang.format("Remove {}", font.name)) { editor.forget(font) }
         }
     }
 }

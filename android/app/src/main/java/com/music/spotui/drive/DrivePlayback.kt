@@ -19,6 +19,7 @@ import com.music.spotui.plugin.api.v1.TrackDescriptor
 import com.music.spotui.plugin.host.PluginHost
 import com.music.spotui.plugin.host.dispatch.ResolvedPlayback
 import com.music.spotui.stream.PluginRoutes
+import com.music.spotui.update.NetworkNotice
 
 /**
  * Chooses a copy in Google Drive for a song that starts, so that no source has to be asked for it.
@@ -83,6 +84,7 @@ internal object DrivePlayback {
         val held = DriveCopies.of(context, track.spotifyTrackId.orEmpty()).filter { it.chosen || !chosenOnly }
         if (held.isEmpty()) return null
         return ordered(held, track.preferredQuality, metered = false) { true }
+            .sortedBy(DriveCopy::unchecked)
             .firstOrNull { DriveStreams.playable(context, it) }?.let { playback(context, it) }
     }
 
@@ -104,7 +106,7 @@ internal object DrivePlayback {
     private fun copies(
         context: Context, host: PluginHost, track: TrackDescriptor, pinned: String?, excluded: Set<String>,
     ): List<DriveCopy> {
-        val held = DriveCopies.of(context, track.spotifyTrackId.orEmpty())
+        val held = DriveCopies.of(context, track.spotifyTrackId.orEmpty()).filter { !it.unchecked || NetworkNotice.isOffline(context) }
         if (held.isEmpty()) return held
         return ordered(held, track.preferredQuality, metered(context)) { PlaybackCache.isFullyCached(context, it.name.key) }.filter { copy ->
             val provider = copy.name.provider
@@ -139,6 +141,7 @@ internal object DrivePlayback {
     /** A copy of the song [trackId] that the phone holds in full, which plays without a connection. */
     fun offline(context: Context, trackId: String, excluded: Set<String>): ResolvedPlayback? =
         DriveCopies.of(context, trackId)
+            .sortedBy(DriveCopy::unchecked)
             .firstOrNull { it.name.provider !in excluded && PlaybackCache.isFullyCached(context, it.name.key) }
             ?.let { playback(context, it) }
 

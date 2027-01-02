@@ -27,12 +27,14 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.music.spotui.MainActivity
 import com.music.spotui.R
+import com.music.spotui.desk.DeskPairing
+import com.music.spotui.desk.DeskStore
 import com.music.spotui.stream.Lang
 
 /**
  * Optional low-priority foreground service on Spotishit Mobile that keeps [PhoneCompanionServer]
  * reachable over Wi-Fi so a paired Spotishit TV can stream the phone's downloaded tracks even
- * while the phone screen is turned off.
+ * while the phone screen is turned off, and so a linked computer finds the phone at any time.
  */
 class TvCompanionService : Service() {
 
@@ -47,16 +49,16 @@ class TvCompanionService : Service() {
             return START_NOT_STICKY
         }
 
-        val tvs = TvSyncStore.pairedTvs(this)
-        val options = TvSyncStore.mobileSyncOptions(this)
-        if (tvs.isEmpty() || !options.streamDownloadsToTv) {
+        val tvs = if (TvSyncStore.mobileSyncOptions(this).streamDownloadsToTv) TvSyncStore.pairedTvs(this) else emptyList()
+        if (tvs.isEmpty() && !DeskStore.staysReachable(this)) {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
 
         PhoneCompanionServer.ensureStarted(this)
-        val notification = buildNotification(tvs.first().tvName, tvs.size)
+        val notification = if (tvs.isEmpty()) computerNotification() else buildNotification(tvs.first().tvName, tvs.size)
+        running = true
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
@@ -78,7 +80,17 @@ class TvCompanionService : Service() {
     }
 
     override fun onDestroy() {
+        running = false
         super.onDestroy()
+    }
+
+    /** Says which computers the phone waits for. */
+    private fun computerNotification(): Notification {
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.createNotificationChannel(
+            NotificationChannel(COMPUTER_CHANNEL_ID, Lang.t("Computer"), NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) },
+        )
+        return show(COMPUTER_CHANNEL_ID, Lang.format("Linked with {}", DeskStore.all(this).joinToString { it.name }), null)
     }
 
     private fun buildNotification(primaryTvName: String, tvCount: Int): Notification {
@@ -92,22 +104,25 @@ class TvCompanionService : Service() {
             setShowBadge(false)
         }
         manager.createNotificationChannel(channel)
+        val subtitle = if (tvCount == 1) {
+            Lang.format("Ready to stream downloads to {}", primaryTvName)
+        } else {
+            Lang.format("Ready to stream downloads to {} paired TVs", tvCount)
+        }
+        return show(CHANNEL_ID, Lang.t("Spoti TV Companion"), subtitle)
+    }
 
+    private fun show(channelId: String, title: String, text: String?): Notification {
         val openIntent = PendingIntent.getActivity(
             this,
             0,
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val subtitle = if (tvCount == 1) {
-            Lang.format("Ready to stream downloads to {}", primaryTvName)
-        } else {
-            Lang.format("Ready to stream downloads to {} paired TVs", tvCount)
-        }
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        return NotificationCompat.Builder(this, channelId)
             .setSmallIcon(R.drawable.ic_devices)
-            .setContentTitle(Lang.t("Spoti TV Companion"))
-            .setContentText(subtitle)
+            .setContentTitle(title)
+            .setContentText(text)
             .setOngoing(true)
             .setSilent(true)
             .setContentIntent(openIntent)
@@ -117,22 +132,36 @@ class TvCompanionService : Service() {
     companion object {
         private const val TAG = "SpotishitTvCompanion"
         private const val CHANNEL_ID = "spotishit_tv_companion"
+        private const val COMPUTER_CHANNEL_ID = "spotishit_computer"
         private const val NOTIFICATION_ID = 0x5456
         private const val ACTION_STOP = "com.music.spotui.tvsync.STOP_COMPANION"
 
-        /** Starts or stops the companion service to match current pairing & streaming settings. */
+        @Volatile
+        private var running = false
+
+        /**
+         * Starts the service for a computer that has just connected, unless it runs or the listener switched it
+         * off. After an update or a restart by the system the app serves its computers without having been opened.
+         * Android then counts it among the unused apps and stops the processes of its extensions in the middle of
+         * a song. From the background only an app that may work there without limits can start the service.
+         */
+        fun serveComputer(context: Context) {
+            if (!running && DeskStore.staysReachable(context)) syncServiceState(context)
+        }
+
+        /** Starts or stops the companion service to match the paired TVs, the linked computers and their settings. */
         fun syncServiceState(context: Context) {
             if (TvMode.isTv(context)) return
             val app = context.applicationContext
             val tvs = TvSyncStore.pairedTvs(app)
             val options = TvSyncStore.mobileSyncOptions(app)
-            if (tvs.isNotEmpty() && options.streamDownloadsToTv) {
+            if (tvs.isNotEmpty() && options.streamDownloadsToTv || DeskStore.staysReachable(app)) {
                 PhoneCompanionServer.ensureStarted(app)
                 runCatching {
                     ContextCompat.startForegroundService(app, Intent(app, TvCompanionService::class.java))
                 }
             } else {
-                if (tvs.isEmpty()) PhoneCompanionServer.stop()
+                if (tvs.isEmpty() && DeskStore.all(app).isEmpty() && !DeskPairing.expects) PhoneCompanionServer.stop()
                 runCatching {
                     app.startService(Intent(app, TvCompanionService::class.java).setAction(ACTION_STOP))
                 }

@@ -24,6 +24,8 @@ import com.music.spotui.data.api.HomeCache
 import com.music.spotui.data.api.SpotifyTokenProvider
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.dj.DjReelTaste
+import com.music.spotui.library.AiArtists
+import com.music.spotui.library.Offered
 import com.music.spotui.playlistedit.AddCandidate
 import com.music.spotui.playlistedit.PlaylistEdit
 import com.music.spotui.playlistedit.PlaylistEditLogic
@@ -184,6 +186,8 @@ class RecommendedSongs internal constructor(
             override fun removeEldestEntry(eldest: Map.Entry<String, RecommendedSongs>) = size > KEPT
         }
 
+        private var keptUnder = AiArtists.revision
+
         init {
             HomeCache.addRetireListener(Runnable { synchronized(kept) { kept.clear() } })
         }
@@ -192,6 +196,9 @@ class RecommendedSongs internal constructor(
         fun of(context: Context, playlistId: String): RecommendedSongs {
             val app = context.applicationContext
             return synchronized(kept) {
+                // Those of before a change of what may be chosen are not shown again.
+                if (keptUnder != AiArtists.revision) kept.clear()
+                keptUnder = AiArtists.revision
                 kept.getOrPut(playlistId) {
                     RecommendedSongs { subject, offered, round -> songs(app, playlistId, subject, offered, round) }
                 }
@@ -219,7 +226,7 @@ class RecommendedSongs internal constructor(
                     val answers = listOf(whole.await()) + alike
                     if (answers.all { it.isFailure }) throw checkNotNull(answers.first().exceptionOrNull())
                     val lists = answers.mapIndexed { index, answer ->
-                        SongRanking.Source(answer.getOrNull().orEmpty().mapNotNull(PlaylistEdit::candidate), if (index == 0) 1.0 else 0.45)
+                        SongRanking.Source(Offered.of(app, answer.getOrNull().orEmpty()).mapNotNull(PlaylistEdit::candidate), if (index == 0) 1.0 else 0.45)
                     }
                     SongRanking.order(
                         lists,

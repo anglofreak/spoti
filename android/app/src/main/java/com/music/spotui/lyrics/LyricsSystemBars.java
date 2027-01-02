@@ -12,6 +12,7 @@
 package com.music.spotui.lyrics;
 
 import android.os.Build;
+import android.view.DisplayCutout;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -22,7 +23,7 @@ import androidx.core.graphics.Insets;
  * The system bars while the lyrics fill the screen. With gesture navigation both bars are hidden and
  * a swipe brings them back. With two- or three-button navigation only the status bar is hidden: the
  * buttons stay where the listener expects them, the lyrics background still reaches the screen edge
- * behind them, and the renderer keeps its controls above them (see {@link #buttons}).
+ * behind them, and the renderer keeps its controls above them (see {@link #edges}).
  */
 final class LyricsSystemBars {
     private boolean immersive;
@@ -92,10 +93,29 @@ final class LyricsSystemBars {
         return tappable.bottom > 0 || tappable.left > 0 || tappable.right > 0;
     }
 
-    /** The space the navigation buttons take in {@code view}; none while they are hidden. */
-    Insets buttons(View view) {
-        WindowInsets insets = keepButtons && immersive ? view.getRootWindowInsets() : null;
+    /**
+     * The space at the edges of {@code view} for the navigation buttons, unless they are hidden, and for a
+     * cutout at the side of a phone that lies on its side.
+     */
+    Insets edges(View view) {
+        WindowInsets insets = immersive ? view.getRootWindowInsets() : null;
         if (insets == null) return Insets.NONE;
+        Insets buttons = keepButtons ? buttons(insets) : Insets.NONE;
+        return Build.VERSION.SDK_INT >= 28 ? withCutout(buttons, insets.getDisplayCutout()) : buttons;
+    }
+
+    /** {@code buttons} with the room that a {@code cutout} at a side needs. */
+    @RequiresApi(28)
+    private static Insets withCutout(Insets buttons, DisplayCutout cutout) {
+        if (cutout == null) return buttons;
+        return Insets.of(
+                Math.max(buttons.left, cutout.getSafeInsetLeft()),
+                buttons.top,
+                Math.max(buttons.right, cutout.getSafeInsetRight()),
+                buttons.bottom);
+    }
+
+    private static Insets buttons(WindowInsets insets) {
         if (Build.VERSION.SDK_INT >= 29) return tappable(insets);
         return Insets.of(
                 insets.getStableInsetLeft(),

@@ -75,6 +75,17 @@ class EpisodeParsersTest {
     }
 
     @Test
+    fun theWordsOfAMomentBecomeLines() {
+        fun word(text: String, at: Long, segment: Int) = """{"word":"$text","startTimeMs":$at,"endTimeMs":${at + 100},"segmentId":$segment}"""
+        val moment = EpisodeParsers.words("""{"timeSyncedText":[${word("Hello", 1000, 7)},${word("there", 1500, 7)},${word("Next", 3000, 8)}]}""")!!
+        assertEquals(TranscriptTiming.WORDS, moment.timing)
+        assertEquals(listOf(1000L to "Hello there", 3000L to "Next"), moment.spoken.map { it.startMs to it.text })
+        assertEquals(6, moment.spokenChars(0, 1200))
+        assertNull(EpisodeParsers.words("""{"timeSyncedText":[]}"""))
+        assertNull(EpisodeParsers.words(null))
+    }
+
+    @Test
     fun lineTimedTranscriptMovesThroughWholeWords() {
         val body = """
             {"timeSyncedStatus":"SENTENCE_SYNCED","section":[
@@ -121,6 +132,22 @@ class EpisodeParsersTest {
         assertEquals(Chapter("Opening", 0, 60_000), chapters[0])
         assertEquals(Chapter("Main part", 60_000, 300_000), chapters[1])
         assertEquals(Chapter("Chapter 3", 300_000, 600_000), chapters[2])
+    }
+
+    @Test
+    fun chaptersWithoutATitleAreNamedByAddress() {
+        val body = """
+            {"pages":[{"tracks":[
+              {"uri":"spotify:podcast-chapter:b","metadata":{"chapter.start_position_in_milliseconds":"180000","chapter.end_position_in_milliseconds":"480000"}},
+              {"uri":"spotify:podcast-chapter:a","metadata":{"chapter.start_position_in_milliseconds":"0","chapter.end_position_in_milliseconds":"180000"}},
+              {"uri":"spotify:podcast-chapter:c","metadata":{"title":"The end","chapter.start_position_in_milliseconds":"480000"}}
+            ]}]}
+        """.trimIndent()
+        assertEquals(listOf("spotify:podcast-chapter:a", "spotify:podcast-chapter:b"), EpisodeParsers.unnamedChapters(body))
+        assertEquals(
+            listOf(Chapter("The story of the year", 0, 180_000), Chapter("Chapter 2", 180_000, 480_000), Chapter("The end", 480_000, 600_000)),
+            EpisodeParsers.chaptersFromList(body, 600_000, mapOf("spotify:podcast-chapter:a" to "The story of the year")),
+        )
     }
 
     @Test
@@ -253,14 +280,30 @@ class EpisodeParsersTest {
     }
 
     @Test
-    fun timeAgoUsesShortUnits() {
-        val now = java.time.Instant.parse("2026-12-13T12:00:00Z").toEpochMilli()
-        assertEquals("5m", timeAgo("2026-12-13T11:55:00Z", now))
-        assertEquals("3h", timeAgo("2026-12-13T09:00:00Z", now))
-        assertEquals("2d", timeAgo("2026-12-11T12:00:00Z", now))
-        assertEquals("2w", timeAgo("2026-11-29T12:00:00Z", now))
-        assertEquals("1y", timeAgo("2025-12-01T12:00:00Z", now))
-        assertEquals("", timeAgo("garbage", now))
+    fun chaptersHaveTheirOwnNamesAndPictures() {
+        val body = """{"pages":[{"tracks":[
+            {"uri":"spotify:podcast-chapter:a","metadata":{"chapter.start_position_in_milliseconds":"0","chapter.end_position_in_milliseconds":"60000"}},
+            {"uri":"spotify:podcast-chapter:b","metadata":{"chapter.start_position_in_milliseconds":"60000"}}
+        ]}]}"""
+        assertEquals(listOf("spotify:podcast-chapter:a", "spotify:podcast-chapter:b"), EpisodeParsers.chapterAddresses(body))
+        assertEquals(
+            listOf(Chapter("One", 0, 60_000, "https://i.scdn.co/image/1"), Chapter("Two", 60_000, 90_000)),
+            EpisodeParsers.chaptersFromList(
+                body, 90_000,
+                mapOf("spotify:podcast-chapter:a" to "One", "spotify:podcast-chapter:b" to "Two"),
+                mapOf("spotify:podcast-chapter:a" to "https://i.scdn.co/image/1"),
+            ),
+        )
+    }
+
+    @Test
+    fun theCommonestReactionsOfACommentAreRead() {
+        val page = EpisodeParsers.comments(obj("""{"data":{"comments":[{"__typename":"CommentPage","totalCount":1,"items":[
+            {"uri":"c1","commentString":"Hi","reactionsMetadata":{"numberOfReactions":112,"topReactionUnicode":["\u2764\uFE0F","\uD83D\uDE02"],"usersReactionUnicode":""}}]}]}}"""))!!
+        val comment = page.comments.single()
+        assertEquals(112, comment.reactions)
+        assertEquals(listOf("\u2764\uFE0F", "\uD83D\uDE02"), comment.topReactions)
+        assertNull(comment.myReaction)
     }
 
     @Test

@@ -12,6 +12,7 @@ package com.music.spotui.plugin.host.dispatch
 
 import com.music.spotui.plugin.host.PluginHostError
 import com.music.spotui.plugin.host.registry.ProviderCandidate
+import com.music.spotui.plugin.host.registry.ProviderCapability
 import com.music.spotui.plugin.host.registry.ProviderDefaults
 import com.music.spotui.plugin.host.registry.ProviderRegistry
 
@@ -137,10 +138,20 @@ internal class SourcePatience(private val registry: ProviderRegistry, val limits
  * The [candidates] in groups, for a download that waits for its sources: a group is asked once no
  * source of the one before it has the song. At a lossless [tier] the sources with lossless files come
  * first. YouTube, whose files are the smallest, is asked after all others there; at the other tiers it
- * keeps the place that the listener gave it.
+ * keeps the place that the listener gave it. When the listener mixed the lossless sources with the
+ * others, each run of the same kind is a group, so none is asked before those listed ahead of it.
  */
 internal fun ProviderRegistry.downloadGroups(candidates: List<ProviderCandidate>, tier: String): List<List<ProviderCandidate>> {
-    val groups = if (ProviderDefaults.isLosslessTier(tier) && losslessFirst) {
+    val groups = if (ProviderDefaults.isLosslessTier(tier) && losslessFirst && !asksLosslessFirst(ProviderCapability.DOWNLOAD, tier)) {
+        val runs = ArrayList<MutableList<ProviderCandidate>>()
+        for (candidate in candidates) {
+            val before = runs.lastOrNull()?.last()
+            val joins = before != null && returnsLossless(before) == returnsLossless(candidate) &&
+                ProviderDefaults.YOUTUBE_ID != before.id && ProviderDefaults.YOUTUBE_ID != candidate.id
+            if (joins) runs.last() += candidate else runs += mutableListOf(candidate)
+        }
+        runs
+    } else if (ProviderDefaults.isLosslessTier(tier) && losslessFirst) {
         val (last, others) = candidates.partition { it.id == ProviderDefaults.YOUTUBE_ID }
         val (lossless, compressed) = others.partition(::returnsLossless)
         listOf(lossless, compressed, last)

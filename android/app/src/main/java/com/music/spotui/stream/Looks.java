@@ -154,6 +154,9 @@ public final class Looks {
     public static final int FLOATING = 1;
     public static final int SPLIT = 2;
 
+    /** The value of {@link #MOTION} for a marker that does not move but appears in its new place. */
+    public static final int INSTANT_MOTION = 2;
+
     /** Values of {@link #NAV_MATERIAL} and {@link #MINI_MATERIAL}. */
     public static final int CLEAR = 0;
 
@@ -246,7 +249,7 @@ public final class Looks {
         new Key("font", SHAPE, "Font", FONTS, 0),
         new Key("strip", SHAPE, "Bottom shade", 0, 1, 0.05f, 1, "%"),
         new Key(
-                "mini_colour", MINI, "Song colour",
+                "mini_colour", MINI, "Song color",
                 new String[] {"Off", "Soft", "Full", "Glow"}, SONG_SOFT),
     };
 

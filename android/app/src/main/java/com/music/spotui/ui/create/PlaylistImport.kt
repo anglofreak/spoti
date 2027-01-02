@@ -127,6 +127,12 @@ object PlaylistImport {
         return matchAll(playlist.tracks, progress, ::matchOne)
     }
 
+    /** The songs that the catalog finds for [query]. Throws when it gives no answer. */
+    internal suspend fun hits(context: Context, query: String, limit: Int): List<SpotifyTrack> {
+        if (!SpotifyTokenProvider.ensurePublicCatalogToken(context.applicationContext)) throw unreachable()
+        return search(query, limit)
+    }
+
     /**
      * What [find] answers for each of [tracks], in their order. A song whose search got no answer is
      * looked up once more after the others. If the connection is lost then, or the server refused every

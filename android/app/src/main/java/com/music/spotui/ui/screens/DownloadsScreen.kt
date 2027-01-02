@@ -88,6 +88,7 @@ import com.music.spotui.ui.theme.ZiroTextPrimary
 import com.music.spotui.ui.theme.ZiroTextSecondary
 import com.music.spotui.ui.viewmodel.PlayerViewModel
 import com.music.spotui.ui.window.pagePadding
+import com.music.spotui.ui.window.toWindowEdge
 import com.music.spotui.update.AppNotice
 import com.music.spotui.update.AppNoticeKind
 import com.music.spotui.update.NetworkNoticeStore
@@ -169,8 +170,8 @@ fun DownloadsScreen(navController: NavController) {
     Box(Modifier.fillMaxSize().background(pageBackground())) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize().nestedScroll(findReveal.connection),
-            contentPadding = pagePadding(bottom = bottomInset),
+            modifier = Modifier.toWindowEdge().fillMaxSize().nestedScroll(findReveal.connection),
+            contentPadding = pagePadding(bottom = bottomInset, toEdge = true),
         ) {
             playlistFindBarItem(reveal = findReveal, queryState = query, paletteState = palette, topColor = DownloadedLook.top)
             item(key = "downloads-header") {
@@ -222,12 +223,19 @@ fun DownloadsScreen(navController: NavController) {
             leadItems = leadItems,
             top = PLAYLIST_BAR_CLEARANCE,
             bottom = bottomInset,
+            listed = ListedSongs(shownSongs, player.currentSongId),
         )
         SelectionBar(shown, selection, sheets, player, Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset))
     }
 }
 
-/** How many songs are saved and how much space they take. */
+/** The bitrate of all files together, each given by its bytes and milliseconds; null when nothing is known about them. */
+internal fun averageKbps(files: List<Pair<Long, Int>>): Long? {
+    val known = files.filter { (bytes, ms) -> bytes > 0 && ms > 0 }
+    return if (known.isEmpty()) null else known.sumOf { it.first } * 8 / known.sumOf { it.second.toLong() }
+}
+
+/** How many songs are saved, how much space they take and their average bitrate. */
 private fun countOf(downloads: DownloadedSongs): String {
     val entries = downloads.entries
     val library = downloads.library
@@ -238,6 +246,7 @@ private fun countOf(downloads: DownloadedSongs): String {
             val lossless = entries.count { it.quality >= TRUE_LOSSLESS }
             append(songCount(entries.size))
             append(" · ").append(formatBytes(library.bytes))
+            averageKbps(entries.map { it.sizeBytes to it.song.durationMs })?.let { append(" · $it kbps") }
             if (lossless > 0) append(" · ").append(Lang.format("{} lossless", lossless))
         }
     }

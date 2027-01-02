@@ -271,7 +271,7 @@ private fun BackgroundPanel(state: CoverEditorState, renderer: CoverRenderer, pa
         }
         Heading("Gradients")
         BackgroundRow(renderer, CoverPresets.GRADIENTS, bg, round = false, onPick = pick)
-        Heading("Colours")
+        Heading("Colors")
         val solids = remember { CoverPresets.SOLIDS.map { CoverBackground(BackgroundKind.SOLID, listOf(it)) } }
         BackgroundRow(renderer, solids, bg, round = true, onPick = pick)
         Heading("Style")
@@ -507,7 +507,7 @@ private fun StickerOptions(state: CoverEditorState, renderer: CoverRenderer, lay
                 }
             }
         } else {
-            Heading("Colour")
+            Heading("Color")
             ColorRow(colors, layer.color) { state.update(layer.copy(color = it)) }
             Heading("Swap shape")
             LazyRow(
@@ -638,7 +638,7 @@ private fun LabelOptions(state: CoverEditorState, renderer: CoverRenderer, layer
             state.labelStyle = it
             state.update(layer.copy(style = it))
         }
-        Heading("Colour")
+        Heading("Color")
         ColorRow(colors, layer.color) { state.update(layer.copy(color = it)) }
     }
 }
@@ -653,7 +653,7 @@ private fun alignIcon(align: CoverAlign): ImageVector = when (align) {
 
 private fun alignLabel(align: CoverAlign): String = when (align) {
     CoverAlign.LEFT -> "Left"
-    CoverAlign.CENTER -> "Centre"
+    CoverAlign.CENTER -> "Center"
     CoverAlign.RIGHT -> "Right"
 }
 
@@ -670,7 +670,7 @@ private fun TextPanel(state: CoverEditorState, renderer: CoverRenderer, layer: T
         }
         Heading("Font")
         FontRow(renderer, layer.font) { font -> state.update(renderer.shrinkToFit(layer.copy(font = font))) }
-        Heading("Colour")
+        Heading("Color")
         ColorRow(colors, layer.color) { state.update(layer.copy(color = it)) }
     }
 }

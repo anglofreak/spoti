@@ -49,6 +49,10 @@ import java.util.concurrent.TimeUnit
  * by Android WebView's fetch stack. Relaying them through the platform HTTP engine with clean
  * same-origin browser headers and syncing `Set-Cookie` responses back into [CookieManager]
  * allows email-code and password sign-in to succeed inside the embedded sign-in page.
+ *
+ * The service words the refusal of a request like a wrong password. After a password that was not
+ * accepted, Android 14+ therefore sends the next one through the other client ([LoginRoute]). The
+ * same request is not repeated, because the page's reCAPTCHA token is valid once.
  */
 class SpotifyLoginTransport(
     private val view: WebView,
@@ -60,6 +64,8 @@ class SpotifyLoginTransport(
         .callTimeout(25, TimeUnit.SECONDS)
         .followRedirects(false)
         .build()
+
+    private val route = LoginRoute()
 
     /** Installs the WebMessage listener and document-start fetch relay script on [view]. */
     fun install() {
@@ -127,7 +133,7 @@ class SpotifyLoginTransport(
             .getOrElse { "application/json".toMediaType() }
         val request = requestBuilder.post(body.toRequestBody(mediaType)).build()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !route.usesOkHttp(url)) {
             PlatformHttpEngine.fetch(
                 context = view.context.applicationContext,
                 url = url,
@@ -142,21 +148,21 @@ class SpotifyLoginTransport(
                     .firstOrNull { it.first.equals("content-type", ignoreCase = true) }
                     ?.second
                     ?: "application/json"
-                complete(id, doc, code, respContentType, text, setCookies)
+                complete(id, doc, url, code, respContentType, text, setCookies)
             }
             return
         }
 
         okHttp.newCall(request).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                complete(id, doc, 0, "application/json", "", emptyList())
+                complete(id, doc, url, 0, "application/json", "", emptyList())
             }
 
             override fun onResponse(call: Call, response: Response) {
                 response.use { r ->
                     val text = runCatching { r.body.string() }.getOrElse { "" }
                     val respContentType = r.header("content-type") ?: "application/json"
-                    complete(id, doc, r.code, respContentType, text, r.headers.values("set-cookie"))
+                    complete(id, doc, url, r.code, respContentType, text, r.headers.values("set-cookie"))
                 }
             }
         })
@@ -165,6 +171,7 @@ class SpotifyLoginTransport(
     private fun complete(
         id: Int,
         doc: String,
+        url: String,
         status: Int,
         contentType: String,
         body: String,
@@ -174,7 +181,10 @@ class SpotifyLoginTransport(
             val jar = cookieJar()
             setCookies.forEach { jar.setCookie(ORIGIN, it) }
             jar.flush()
-            Log.d(TAG, "Relayed login POST -> HTTP $status (cookies=${setCookies.size})")
+            val client = if (route.usesOkHttp(url)) "OkHttp" else "default"
+            val error = if (status in 200..299) "" else runCatching { JSONObject(body).optString("error") }.getOrDefault("")
+            Log.d(TAG, "Relayed login POST ${URI(url).path} ($client) -> HTTP $status $error (cookies=${setCookies.size})")
+            route.answered(url, status)
             val reply = JSONObject()
                 .put("id", id)
                 .put("doc", doc)
@@ -290,6 +300,19 @@ class SpotifyLoginTransport(
             })();
         """.trimIndent()
     }
+}
+
+/** Which client sends the next password on Android 14+: the other one after each that was not accepted. */
+internal class LoginRoute {
+    private var okHttp = false
+
+    fun usesOkHttp(url: String): Boolean = okHttp && isPassword(url)
+
+    fun answered(url: String, status: Int) {
+        if (isPassword(url) && status !in 200..299) okHttp = !okHttp
+    }
+
+    private fun isPassword(url: String): Boolean = URI(url).path == "/login/password"
 }
 
 /** Upload provider backed by an in-memory byte array for Android 14+ [HttpEngine]. */

@@ -14,6 +14,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.provider.Settings
 import java.util.UUID
+import com.music.spotui.desk.DeskLink
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -113,7 +114,10 @@ object DriveStore {
         load(context)
         val next = change(states.value)
         if (next == states.value) return
+        val signed = next.connected != states.value.connected
         states.value = next
+        // A linked computer uses the phone's permission.
+        if (signed) DeskLink.driveChanged()
         prefs(context).edit()
             .putBoolean("connected", next.connected)
             .putString("name", next.name)

@@ -84,6 +84,7 @@ class SpotifyCodeTest {
         assertNull(SpotifyCodes.parseTarget("not json"))
         assertEquals("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M", SpotifyCodes.webLink("spotify:playlist:37i9dQZF1DXcBWIGoYBM5M"))
         assertNull(SpotifyCodes.webLink("spotify:user:someone"))
+        assertEquals("https://open.spotify.com/episode/75X7gQ2jQm3wwJrNmUs7X0", SpotifyCodes.webLink("spotify:episode:75X7gQ2jQm3wwJrNmUs7X0"))
         assertEquals(
             "https://scannables.scdn.co/uri/plain/png/1A2B3C/white/640/spotify:track:3fiQnCM4NNgSyee4WLkwgR",
             SpotifyCodes.imageUrl("spotify:track:3fiQnCM4NNgSyee4WLkwgR", 0xff1a2b3c.toInt(), true),

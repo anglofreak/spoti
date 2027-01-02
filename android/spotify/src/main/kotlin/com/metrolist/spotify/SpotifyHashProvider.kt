@@ -27,7 +27,12 @@ object SpotifyHashProvider {
         "fetchPlaylist" to "346811f856fb0b7e4f6c59f8ebea78dd081c6e2fb01b77c954b26259d5fc6763",
         "fetchLibraryTracks" to "087278b20b743578a6262c2b0b4bcd20d879c503cc359a2285baf083ef944240",
         "searchDesktop" to "4801118d4a100f756e833d33984436a3899cff359c532f8fd3aaf174b60b3b49",
-        "queryArtistOverview" to "5b9e64f43843fa3a9b6a98543600299b0a2cbbbccfdcdcef2402eb9c1017ca4c",
+        // The desktop client's version, read on 2026-12-29. Its answer says which artists Spotify
+        // has verified and is about a third larger, so only the search page asks with it.
+        "searchDesktop with badges" to "dd4baf2c2759133c5422531bda654eadd8363589991778e0496abb8b9d9a40bc",
+        // The desktop client's version of the query, read on 2026-12-29. Its answer also says
+        // whether Spotify has verified the artist, which the web player's version does not.
+        "queryArtistOverview" to "eafb1620d783ece118e72fbfede2b0064483e029d3c1aafafa1c2de0e25a89e7",
         "queryArtistDiscographyAll" to "5e07d323febb57b4a56a42abbf781490e58764aa45feb6e3dc0591564fc56599",
         "queryShowMetadataV2" to "b475447846f37cc426add800b995a7859c169c53c72b62de6338c0c40a5dacea",
         "queryPodcastEpisodes" to "3539d746cf882f3909660de40b4ef472b3f5893a0761d617c282541de5d412c5",
@@ -52,10 +57,19 @@ object SpotifyHashProvider {
         // The web player's query for which albums, artists, tracks or shows are in the library.
         // Read from the web player's bundle on 2026-12-22.
         "areEntitiesInLibrary" to "134337999233cc6fdd6b1e6dbf94841409f04a946c5c7b744b09ba0dfe5a85ed",
+        // The web player's query for which tracks are in Liked Songs or in a playlist of the
+        // listener. Read from the web player's bundle on 2027-01-01.
+        "isCurated" to "e4ed1f91a2cc5415befedb85acf8671dc1a4bf3ca1a5b945a6386101a22e28a6",
         // The web player's list of the playlists a song can be saved to, which also says which
         // of them hold it. Read from the web player's bundle on 2026-12-21.
         "editablePlaylists" to "d5c4b8096437dcc2ac9528c91dfcd299e35b747cda2f8f75d28f41f49c5092ba",
         "home" to "23e37f2e58d82d567f27080101d36609009d8c3676457b1086cb0acc55b72a5d",
+        // The desktop client's description of the episodes in its queue, read on 2026-12-30.
+        "decorateContextEpisodesOrChapters" to "383de00240775c39a6afe0b1055dc562b2a3930894201f9762f3fc32a74971c7",
+        // Read from the web player's bundle on 2026-12-30.
+        "browsePage" to "6725ed9af4252225fb94a93debf333e019889f1e2ee732642a3285d0f342ed2d",
+        "browseSection" to "eec3907047e0e3b0810507547000fde97b499bb9cb8ea48ae96ea91a8a9dc220",
+        "internalLinkRecommenderShow" to "6c369ff272a666b31fef1629c169925a1bd80f372195396c82304142cacd89e8",
         "internalLinkRecommenderTrack" to "eda0a1e9140af4114340bf3098980172dfd1003b65cfc980c36ab238dbfcef84",
     )
 

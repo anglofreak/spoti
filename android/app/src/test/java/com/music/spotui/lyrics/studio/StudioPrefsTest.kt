@@ -40,14 +40,27 @@ class StudioPrefsTest {
     }
 
     @Test
+    fun aRemovedFontFileGivesTheLyricsFont() {
+        val json = JSONObject().put("font", StudioPrefs.FONT_ADDED).put(StudioPrefs.KEY_FONT_ADDED, "added:gone")
+        assertEquals(StudioPrefs.FONT_LYRICS, studioConfigFrom(json).font)
+        assertEquals("added:gone", studioConfigFrom(json).fontAdded)
+        val page = JSONObject().put("page_font", StudioPrefs.FONT_ADDED).put(StudioPrefs.KEY_PAGE_FONT_ADDED, "added:gone")
+        assertEquals(StudioPrefs.FONT_LYRICS, studioConfigFrom(page).pageFont)
+    }
+
+    @Test
     fun everyOptionTheRendererReadsUsesItsStoredKey() {
         // Each option set to a value other than its default must change the config read back.
         val defaults = StudioConfig()
-        for (option in StudioPrefs.LOOK_OPTIONS + StudioPrefs.BEHAVIOUR_OPTIONS) {
+        for (option in StudioPrefs.LOOK_OPTIONS + StudioPrefs.PAGE_OPTIONS + StudioPrefs.BEHAVIOUR_OPTIONS) {
             val json = JSONObject()
             when (val default = option.default) {
                 is Boolean -> json.put(option.key, !default)
-                is Int -> json.put(option.key, if (default == option.range!!.first) option.range!!.last else option.range!!.first)
+                is Int -> {
+                    // The last font stands for a file of the listener, and there is none here.
+                    val last = option.range!!.last - if (option.key in listOf("font", "page_font")) 1 else 0
+                    json.put(option.key, if (default == option.range!!.first) last else option.range!!.first)
+                }
             }
             assertTrue("${option.key} is not read by the renderer", studioConfigFrom(json) != defaults)
         }

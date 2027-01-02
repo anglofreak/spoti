@@ -13,20 +13,35 @@ package com.music.spotui.home
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import com.music.spotui.power.PowerMode
+import com.music.spotui.runLeftoverComposeWork
 import com.music.spotui.stream.LookUi
 import com.music.spotui.stream.Looks
 import com.music.spotui.stream.ThemeStore
@@ -34,8 +49,12 @@ import com.music.spotui.ui.screens.HomeFacet
 import com.music.spotui.vibes.ChipStyle
 import com.music.spotui.vibes.VibeSettings
 import com.music.spotui.vibes.Vibes
+import java.io.File
+import java.time.Duration
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -44,8 +63,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.io.File
-import java.time.Duration
+import org.robolectric.shadows.ShadowChoreographer
 
 /**
  * Checks the Home filter chip bar: where a chosen chip that is cut off scrolls to, how the chosen
@@ -68,6 +86,80 @@ class FilterChipsTest {
     )
 
     private val items = filterChipItems(HomeFacet.entries.toList())
+
+    private val pairs = filterChipItems(listOf(HomeFacet.ALL, HomeFacet.MUSIC, HomeFacet.PODCASTS), setOf(HomeFacet.MUSIC, HomeFacet.PODCASTS))
+
+    /** A bar with "Following" beside two of its chips, in a window of its own, that can be tapped and measured. */
+    private inner class Bar(style: ChipStyle, direction: LayoutDirection = LayoutDirection.Ltr) : AutoCloseable {
+        val chosen = mutableIntStateOf(0)
+        private val joined = mutableStateOf(false)
+        private val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        private val view = ComposeView(controller.get())
+
+        init {
+            runLeftoverComposeWork()
+            view.setContent {
+                CompositionLocalProvider(LocalDensity provides Density(2f, 1f), LocalLayoutDirection provides direction) {
+                    FilterChipBar(
+                        items = pairs,
+                        selected = chosen.intValue,
+                        onSelect = { chosen.intValue = it },
+                        style = style,
+                        colors = colors,
+                        modifier = Modifier.width(1_000.dp),
+                        joinedChosen = joined.value,
+                        onJoined = { joined.value = !joined.value },
+                    )
+                }
+            }
+            controller.get().setContentView(view, ViewGroup.LayoutParams(2_000, 200))
+            goOn(100)
+        }
+
+        fun goOn(millis: Long) {
+            // A change made by the test itself is only seen once it is announced.
+            Snapshot.sendApplyNotifications()
+            repeat((millis / 20).toInt()) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(20)) }
+            // Chips are placed anew when the window is drawn.
+            view.draw(Canvas(Bitmap.createBitmap(2_000, 200, Bitmap.Config.ARGB_8888)))
+        }
+
+        fun find(name: String): SemanticsNode? = tree((view.getChildAt(0) as RootForTest).semanticsOwner.unmergedRootSemanticsNode)
+            .firstOrNull { name in it.config.getOrElse(SemanticsProperties.ContentDescription) { emptyList() } }
+
+        fun place(name: String): Rect = find(name)!!.boundsInRoot
+
+        fun tap(name: String) {
+            find(name)!!.config[SemanticsActions.OnClick].action!!.invoke()
+            goOn(60)
+        }
+
+        private fun tree(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::tree)
+
+        override fun close() {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Before
+    fun aPhoneThatDoesNotSaveBattery() {
+        saveBattery(false)
+        // Frames come with the clock of the test, or an animation would run to its end at once.
+        ShadowChoreographer.setPaused(true)
+        ShadowChoreographer.setFrameDelay(Duration.ofMillis(10))
+    }
+
+    @After
+    fun forgetWhatWasSet() {
+        saveBattery(false)
+        ShadowChoreographer.reset()
+    }
+
+    private fun saveBattery(on: Boolean) {
+        val context = RuntimeEnvironment.getApplication()
+        PowerMode.set(context, if (on) PowerMode.SAVER else PowerMode.STANDARD)
+        PowerMode.setFollowsSystem(context, false)
+    }
 
     @Test
     fun aChipThatShowsKeepsTheScrollWhereItIs() {
@@ -96,6 +188,105 @@ class FilterChipsTest {
     fun theFiltersKeepTheirOrderAndOnlyWrappedIsMarked() {
         assertEquals(listOf(ChipGlyph.ALL, ChipGlyph.MUSIC, ChipGlyph.PODCASTS, ChipGlyph.AUDIOBOOKS, ChipGlyph.WRAPPED), items.map { it.glyph })
         assertEquals(listOf(false, false, false, false, true), items.map { it.wrapped })
+    }
+
+    @Test
+    fun followingComesOutBesideTheChosenFilterOnly() {
+        assertEquals(listOf(null, "Following", "Following"), pairs.map { it.joined?.label })
+        assertEquals(ChipGlyph.FOLLOWING, pairs[1].joined?.glyph)
+        assertTrue(items.all { it.joined == null })
+    }
+
+    @Test
+    fun theChipBeforeTheChosenOneStandsAtTheStart() {
+        // All, Music with Following, Podcasts, Audiobooks: everything fits beside the first chip.
+        assertEquals(0, barScroll(before = 0, start = 150, end = 550, width = 1300, pad = 45, viewport = 900, margin = 40f))
+        assertEquals(150, barScroll(before = 150, start = 350, end = 800, width = 1300, pad = 45, viewport = 900, margin = 40f))
+        // No further than the end of the row, and not at all when the row fits.
+        assertEquals(490, barScroll(before = 700, start = 1000, end = 1300, width = 1300, pad = 45, viewport = 900, margin = 40f))
+        assertEquals(0, barScroll(before = 150, start = 350, end = 600, width = 700, pad = 45, viewport = 900, margin = 40f))
+        // A pair that is too wide beside the chip before it is shown to its end.
+        assertEquals(485, barScroll(before = 300, start = 700, end = 1300, width = 2000, pad = 45, viewport = 900, margin = 40f))
+    }
+
+    @Test
+    fun followingSlidesOutMovesTheOthersAndGoesBack() {
+        for (direction in LayoutDirection.entries) for (style in ChipStyle.entries) {
+            val name = "${style.label}, $direction"
+            Bar(style, direction).use { bar ->
+                val rest = bar.place("Podcasts")
+                assertEquals(name, null, bar.find("Following"))
+                bar.chosen.intValue = 1
+                bar.goOn(120)
+                val halfway = bar.place("Podcasts")
+                bar.goOn(600)
+                val out = bar.place("Podcasts")
+                val way = if (direction == LayoutDirection.Ltr) 1 else -1
+                assertTrue("$name: $rest $halfway $out", (halfway.left - rest.left) * way > 0 && (out.left - halfway.left) * way > 0)
+                val following = bar.place("Following")
+                assertEquals(name, following.width, (out.left - rest.left) * way, 1.5f)
+                val music = bar.place("Music")
+                if (way > 0) assertEquals(name, music.right, following.left, 1f) else assertEquals(name, music.left, following.right, 1f)
+                bar.chosen.intValue = 0
+                bar.goOn(120)
+                // It cannot be tapped on its way back, and the others come along.
+                assertEquals(name, null, bar.find("Following"))
+                val back = bar.place("Podcasts")
+                assertTrue("$name: $back", (out.left - back.left) * way > 0 && (back.left - rest.left) * way > 0)
+                bar.goOn(600)
+                assertEquals(name, rest, bar.place("Podcasts"))
+            }
+        }
+    }
+
+    @Test
+    fun nothingMovesWhileThePhoneSavesBattery() {
+        saveBattery(true)
+        Bar(ChipStyle.CLASSIC).use { bar ->
+            val rest = bar.place("Podcasts")
+            bar.chosen.intValue = 1
+            bar.goOn(40)
+            assertEquals(bar.place("Following").width, bar.place("Podcasts").left - rest.left, 1.5f)
+            bar.chosen.intValue = 0
+            bar.goOn(40)
+            assertEquals(rest, bar.place("Podcasts"))
+        }
+    }
+
+    @Test
+    fun bothChipsOfAPairAreTabsAndSayWhetherTheyAreChosen() {
+        for (style in ChipStyle.entries) Bar(style).use { bar ->
+            bar.chosen.intValue = 1
+            bar.goOn(700)
+            fun chosen(name: String) = bar.find(name)!!.config[SemanticsProperties.Selected]
+            assertEquals(listOf(false, true, false, false), listOf("All", "Music", "Following", "Podcasts").map(::chosen))
+            assertEquals(Role.Tab, bar.find("Following")!!.config[SemanticsProperties.Role])
+            bar.tap("Following")
+            assertEquals(listOf(true, true), listOf("Music", "Following").map(::chosen))
+            bar.tap("Podcasts")
+            assertEquals(2, bar.chosen.intValue)
+            // Its own "Following" comes out; the one that goes away cannot be tapped any more.
+            bar.chosen.intValue = 0
+            bar.goOn(60)
+            assertEquals(style.label, null, bar.find("Following"))
+        }
+    }
+
+    @Test
+    fun theJoinedPairIsDrawnInEveryStyle() {
+        val rows = mutableListOf<Pair<String, Bitmap>>()
+        for (style in ChipStyle.entries) {
+            val beside = render(style, from = 1, to = 1, midwayMillis = null, items = pairs)
+            val chosen = render(style, from = 1, to = 1, midwayMillis = null, items = pairs, joinedChosen = true)
+            rows += "${style.label} · Music, Following beside it" to beside
+            rows += "${style.label} · Following chosen" to chosen
+            rows += "${style.label} · coming out" to render(style, from = 0, to = 1, midwayMillis = 130, items = pairs)
+            rows += "${style.label} · right to left" to render(style, from = 1, to = 1, midwayMillis = null, items = pairs, joinedChosen = true, direction = LayoutDirection.Rtl)
+            assertTrue("${style.label}: chosen and not chosen look the same", !beside.sameAs(chosen))
+        }
+        val out = System.getenv("CHIPS_RENDER_OUT")?.takeIf { it.isNotBlank() } ?: return
+        File(out).mkdirs()
+        rows.chunked(16).forEachIndexed { index, part -> save(sheet(part), File(out, "chip_pairs_$index.png")) }
     }
 
     @Test
@@ -183,13 +374,23 @@ class FilterChipsTest {
         (-2..2).any { dy -> (-2..2).any { dx -> y + dy in 0 until bitmap.height && bitmap.getPixel(x + dx, y + dy) != colors.background.toArgb() } }
 
     /** Draws the bar in [style] with [from] chosen, then chooses [to] and draws it [midwayMillis] later (or settled). */
-    private fun render(style: ChipStyle, from: Int, to: Int, midwayMillis: Long?, colors: ChipColors = this.colors): Bitmap {
+    private fun render(
+        style: ChipStyle,
+        from: Int,
+        to: Int,
+        midwayMillis: Long?,
+        colors: ChipColors = this.colors,
+        items: List<FilterChipItem> = this.items,
+        joinedChosen: Boolean = false,
+        direction: LayoutDirection = LayoutDirection.Ltr,
+    ): Bitmap {
+        runLeftoverComposeWork()
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val activity = controller.get()
         val view = ComposeView(activity)
         val chosen: MutableIntState = mutableIntStateOf(from)
         view.setContent {
-            CompositionLocalProvider(LocalDensity provides Density(2.8125f, 1f)) {
+            CompositionLocalProvider(LocalDensity provides Density(2.8125f, 1f), LocalLayoutDirection provides direction) {
                 FilterChipBar(
                     items = items,
                     selected = chosen.intValue,
@@ -197,6 +398,7 @@ class FilterChipsTest {
                     style = style,
                     colors = colors,
                     modifier = Modifier.fillMaxWidth().background(colors.background),
+                    joinedChosen = joinedChosen,
                 )
             }
         }
@@ -205,7 +407,8 @@ class FilterChipsTest {
         looper.idleFor(Duration.ofMillis(800))
         if (to != from) {
             chosen.intValue = to
-            looper.idleFor(Duration.ofMillis(midwayMillis ?: 1_000L))
+            Snapshot.sendApplyNotifications()
+            repeat(((midwayMillis ?: 1_000L) / 10).toInt()) { looper.idleFor(Duration.ofMillis(10)) }
         }
         view.measure(
             View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),

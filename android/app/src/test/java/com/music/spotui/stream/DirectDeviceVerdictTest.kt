@@ -64,7 +64,28 @@ class DirectDeviceVerdictTest {
             assertFalse(DirectDeviceVerdict.declined(context))
             assertEquals(2, changes)
         } finally {
+            DirectDeviceVerdict.noteSuccess(context)
             DirectDeviceVerdict.onChange = null
+        }
+    }
+
+    @Test
+    fun theFormerSevenDayVerdictIsGoneAndItsKeysAreRemoved() {
+        val context = RuntimeEnvironment.getApplication()
+        DirectDeviceVerdict.noteSuccess(context)
+        val prefs = context.getSharedPreferences("spotishit_direct_device", 0)
+        prefs.edit()
+            .putString("build", "old-build")
+            .putStringSet("refused_tracks", setOf("a", "b", "c"))
+            .putLong("unavailable_until", System.currentTimeMillis() + DirectDeviceVerdict.USED_LATELY_MS)
+            .putBoolean("declined", true)
+            .putBoolean("succeeded", true)
+            .commit()
+        assertFalse(DirectDeviceVerdict.unavailable(context))
+        assertFalse(DirectDeviceVerdict.declined(context))
+        DirectDeviceVerdict.noteSuccess(context)
+        for (key in listOf("build", "refused_tracks", "unavailable_until", "declined", "succeeded")) {
+            assertFalse("$key is removed", prefs.contains(key))
         }
     }
 }

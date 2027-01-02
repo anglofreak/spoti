@@ -154,7 +154,7 @@ class BundleInstaller(
             connectTimeout = CONNECT_TIMEOUT_MS
             readTimeout = READ_TIMEOUT_MS
             instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "Spoti-ExtensionHost/1.2 (Android)")
+            setRequestProperty("User-Agent", "Spotishit-ExtensionHost/1.2 (Android)")
         }
         try {
             val code = conn.responseCode

@@ -22,6 +22,7 @@ import android.util.AtomicFile
 import android.util.Log
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.data.preferences.commitDownloadPrivate
+import com.music.spotui.data.preferences.getIndexedDownloadEntries
 import com.music.spotui.data.preferences.savedPlaybackPath
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.downloads.DownloadActivity
@@ -62,6 +63,10 @@ import java.util.concurrent.TimeUnit
  * where it stopped after a lost connection, and at the next start of the app or by
  * [EpisodeDownloadJob] when the app was closed. A download begun on Wi-Fi goes on over mobile data
  * only when "Only on Wi-Fi" is off or the listener asks for the episode again.
+ *
+ * A host may have joined advertisements into the file it answered with. They are cut out of the complete
+ * file before it is put in place ([InsertedAds.clean]). What could not be found then, for example on a
+ * connection that costs data, is looked for again at a later start of the app ([cleanLater]).
  */
 object EpisodeDownloads {
     private const val TAG = "EpisodeDownloads"
@@ -79,6 +84,12 @@ object EpisodeDownloads {
     private val RETRY_MS = longArrayOf(1_500L, 4_000L, 10_000L, 20_000L, 40_000L)
 
     private const val PAUSE_STEP_MS = 200L
+
+    /** How often parts that could not be found are looked for in the same episode. */
+    private const val CHECKS = 3
+
+    /** How long after the start of the app saved episodes are looked at. */
+    private const val CLEAN_AFTER_MS = 20_000L
 
     /** Times a file is begun anew because the host served another version of it. */
     private const val MAX_RESTARTS = 3
@@ -144,6 +155,9 @@ object EpisodeDownloads {
         context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == true
     }
 
+    /** Cuts what a host added out of a complete file; replaced by tests. */
+    internal var cleaner: (Context, String, File, String, Long, () -> Boolean) -> InsertedAds.Cleaned = InsertedAds::clean
+
     /** Whether [url] names a podcast episode. */
     @JvmStatic
     fun isEpisode(url: String?): Boolean = EpisodeNow.episodeId(url) != null
@@ -193,6 +207,13 @@ object EpisodeDownloads {
             }
             runningCount.update { it - 1 }
         }
+    }
+
+    /** Saves [song] without the listener having asked for it now: on mobile data it waits when downloads need Wi-Fi. */
+    internal fun startByItself(app: Context, song: SongsModel, done: (Boolean) -> Unit) {
+        val id = EpisodeNow.episodeId(song.url) ?: return done(false)
+        continued += id
+        SongPlayer.downloadSong(song, app, false, done)
     }
 
     /** Runs [work] for the episode [id] after what was begun for it before has ended, so two runs never share a file. */
@@ -278,7 +299,13 @@ object EpisodeDownloads {
             }
             if (entry.calledOff) return Outcome.CALLED_OFF
             when (end) {
-                EpisodeTransfer.End.DONE -> return if (keep(app, id, entry, part, transfer.contentType)) Outcome.SAVED else Outcome.FAILED
+                EpisodeTransfer.End.DONE -> {
+                    val cleaned = clean(app, id, part, entry.address, entry.song.durationMs.toLong()) { entry.calledOff }
+                    if (entry.calledOff) return Outcome.CALLED_OFF
+                    if (!keep(app, id, entry, part, transfer.contentType)) return Outcome.FAILED
+                    note(app, id, cleaned)
+                    return Outcome.SAVED
+                }
                 EpisodeTransfer.End.FULL -> return Outcome.FULL
                 EpisodeTransfer.End.RESTART -> {
                     if (++restarts > MAX_RESTARTS) return Outcome.FAILED
@@ -301,6 +328,47 @@ object EpisodeDownloads {
             }
         }
     }
+
+    private fun clean(app: Context, id: String, file: File, address: String, lengthMs: Long, stopped: () -> Boolean): InsertedAds.Cleaned =
+        runCatching { cleaner(app, id, file, address, lengthMs, stopped) }
+            .onFailure { Log.w(TAG, "$id not checked: ${it.message}") }
+            .getOrDefault(InsertedAds.Cleaned.LATER)
+
+    private fun marks(app: Context) = app.getSharedPreferences("spotishit_episode_checks", Context.MODE_PRIVATE)
+
+    /** Notes how a check of [id] ended. An episode for which the host answers alike each time is not asked for without end. */
+    private fun note(app: Context, id: String, cleaned: InsertedAds.Cleaned) {
+        val marks = marks(app)
+        val checks = if (cleaned != InsertedAds.Cleaned.LATER) CHECKS else marks.getInt(id, 0) + if (onMetered(app)) 0 else 1
+        marks.edit().putInt(id, checks).apply()
+    }
+
+    /**
+     * Checks the saved episodes that were not checked to the end when they were downloaded, one after the
+     * other, on a connection that costs nothing. The one that plays is left for another time, because the
+     * player holds a place in its file.
+     */
+    private suspend fun cleanLater(app: Context) {
+        if (!InsertedAds.enabled(app) || !InsertedAds.compareEnabled(app)) return
+        val saved = getIndexedDownloadEntries(app).mapNotNull { (song, path) ->
+            val id = EpisodeNow.episodeId(song.url) ?: return@mapNotNull null
+            File(path).takeIf { it.isFile && it.extension == "mp3" }?.let { Triple(id, song, it) }
+        }
+        val marks = marks(app)
+        val gone = marks.all.keys - saved.map { it.first }.toSet()
+        if (gone.isNotEmpty()) marks.edit().apply { gone.forEach { remove(it) } }.apply()
+        for ((id, song, file) in saved) {
+            if (marks.getInt(id, 0) >= CHECKS) continue
+            if (offline(app) || onMetered(app)) return
+            if (inUse(id)) continue
+            val address = source(app, id, false)?.first ?: continue
+            val cleaned = clean(app, id, file, address, song.durationMs.toLong()) { inUse(id) }
+            if (!inUse(id)) note(app, id, cleaned)
+        }
+    }
+
+    /** Whether the player holds the episode [id]. */
+    private fun inUse(id: String): Boolean = EpisodeNow.episodeId(SongPlayer.currentRequest) == id
 
     /** What [entry] has to wait for before it may use the connection, or null when it may. */
     private fun waitsFor(app: Context, entry: Pending): Waits? = when {
@@ -387,7 +455,14 @@ object EpisodeDownloads {
     @JvmStatic
     fun resume(context: Context) {
         val app = context.applicationContext
-        scope.launch { resumeNow(app) }
+        scope.launch {
+            resumeNow(app)
+            if (folder(app).isDirectory) {
+                // The start of the app comes first.
+                delay(CLEAN_AFTER_MS)
+                runCatching { cleanLater(app) }.onFailure { Log.w(TAG, "saved episodes not checked: ${it.message}") }
+            }
+        }
     }
 
     /** [resume], ending when every download that could go on was started. */

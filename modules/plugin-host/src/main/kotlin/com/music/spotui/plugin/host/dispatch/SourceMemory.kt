@@ -18,6 +18,7 @@ import com.music.spotui.plugin.host.dispatch.PluginDispatcher.Companion.SESSION_
 import com.music.spotui.plugin.host.dispatch.PluginDispatcher.Companion.UNAVAILABLE_NOT_FOUND_MS
 import com.music.spotui.plugin.host.dispatch.PluginDispatcher.Companion.WRONG_TRACK_MS
 import com.music.spotui.plugin.host.dispatch.SourceFailures.TRACK_MISS_COOLDOWN_MS
+import com.music.spotui.plugin.host.match.RecordingIdentity
 import com.music.spotui.plugin.host.registry.ProviderDefaults
 import com.music.spotui.plugin.host.singleWorker
 import java.io.File
@@ -64,6 +65,13 @@ internal class SourceMemory(
      * recording also succeeds.
      */
     private val wrongTrackUntilMs = ConcurrentHashMap<String, Long>()
+
+    /**
+     * Tracks for which a provider only had the opposite explicit state, keyed by [explicitMismatchKey],
+     * kept in memory so repeat taps skip it during the strict pass while still allowing it as a
+     * last-resort fallback when no other source can play the track.
+     */
+    private val explicitMismatchUntilMs = ConcurrentHashMap<String, Long>()
 
     /** Last time each provider served any track, used to tell a track refusal from a session problem. */
     private val lastSuccessMs = ConcurrentHashMap<String, Long>()
@@ -194,6 +202,29 @@ internal class SourceMemory(
         return until > clockMs()
     }
 
+    /** True when [pluginId] recently declined [track] at [tier] solely because of its explicit state. */
+    fun isExplicitMismatch(pluginId: String, track: TrackDescriptor, tier: String): Boolean {
+        val key = explicitMismatchKey(pluginId, track, tier)
+        val until = explicitMismatchUntilMs[key] ?: return false
+        if (until > clockMs()) return true
+        explicitMismatchUntilMs.remove(key, until)
+        return false
+    }
+
+    /** [isExplicitMismatch] for a request that needs the right version of [track]. */
+    fun hasOnlyOtherVersion(pluginId: String, track: TrackDescriptor): Boolean =
+        !RecordingIdentity.allowsOtherVersion(track) && isExplicitMismatch(pluginId, track, track.preferredQuality)
+
+    /** Remembers in memory that [pluginId] only had the opposite explicit state for [track] at [tier]. */
+    fun noteExplicitMismatch(pluginId: String, track: TrackDescriptor, tier: String) {
+        val now = clockMs()
+        if (explicitMismatchUntilMs.size >= MAX_TRACK_MISS_ENTRIES) {
+            explicitMismatchUntilMs.entries.removeIf { it.value <= now }
+            if (explicitMismatchUntilMs.size >= MAX_TRACK_MISS_ENTRIES) explicitMismatchUntilMs.clear()
+        }
+        explicitMismatchUntilMs[explicitMismatchKey(pluginId, track, tier)] = now + TRACK_MISS_COOLDOWN_MS
+    }
+
     /**
      * Forgets for which tracks [pluginId] had no audio or the wrong audio. Called when an extension
      * was installed, updated, signed in to or set up differently, because its earlier answers may
@@ -203,6 +234,7 @@ internal class SourceMemory(
         timings?.forgetRefusals(pluginId)
         signInRefusals.remove(pluginId)
         fun forget(verdicts: MutableMap<String, Long>) = verdicts.keys.removeIf { it.startsWith("$pluginId|") }
+        forget(explicitMismatchUntilMs)
         if (forget(unavailableUntilMs) or forget(wrongTrackUntilMs)) scheduleSaveUnavailable()
         if (forget(trackMissUntilMs)) schedulePersistTrackMisses()
     }
@@ -232,6 +264,7 @@ internal class SourceMemory(
         backgroundHoldUntilMs.remove(pluginId)
         backgroundHolds.remove(pluginId)
         clearTrackMiss(pluginId, track, tier)
+        explicitMismatchUntilMs.remove(explicitMismatchKey(pluginId, track, tier))
         networkFailureAtMs.remove(trackMissKey(pluginId, track, tier))
         val now = clockMs()
         val previousSuccess = lastSuccessMs.put(pluginId, now)
@@ -248,6 +281,8 @@ internal class SourceMemory(
     ) {
         noteUnavailable(pluginId, track, tier, error, interactiveTap)
         when {
+            SourceFailures.isExplicitMismatch(error) ->
+                noteExplicitMismatch(pluginId, track, tier)
             error is PluginHostError.PluginReported && SourceFailures.isTrackRefusal(error) ->
                 noteTrackMiss(pluginId, track, tier, TRACK_MISS_COOLDOWN_MS)
             error is PluginHostError.PluginReported && SourceFailures.isNetworkFailure(error) ->
@@ -278,6 +313,16 @@ internal class SourceMemory(
         logSources {
             "$pluginId cannot play ${canonicalTrackKey(track)}; skipping it for this track for ${unavailableForMs / 3_600_000L} h"
         }
+    }
+
+    /**
+     * Notes that the app holds audio of [track] from [pluginId], which just refused the track. The refusal
+     * is then about this moment, and the track is skipped only for as long as any other failed one.
+     */
+    fun noteHadTrack(pluginId: String, track: TrackDescriptor) {
+        val key = trackMissKey(pluginId, track, track.preferredQuality)
+        val until = clockMs() + TRACK_MISS_COOLDOWN_MS
+        if (unavailableUntilMs.computeIfPresent(key) { _, held -> minOf(held, until) } == until) scheduleSaveUnavailable()
     }
 
     private fun noteNetworkFailure(pluginId: String, track: TrackDescriptor, tier: String) {
@@ -401,6 +446,10 @@ internal class SourceMemory(
         return "$pluginId|$canonicalTrack|${tier.lowercase()}"
     }
 
+    /** Like [trackMissKey], with the explicit state that was asked for. */
+    private fun explicitMismatchKey(pluginId: String, track: TrackDescriptor, tier: String): String =
+        trackMissKey(pluginId, track, tier) + "|" + track.explicitTrack
+
     /** Names [track] of [pluginId] at every tier. */
     fun songKey(pluginId: String, track: TrackDescriptor): String = "$pluginId|${canonicalTrackKey(track)}"
 
@@ -463,7 +512,10 @@ internal class SourceMemory(
         runCatching {
             if (!file.isFile) return
             val now = clockMs()
-            for (line in file.readLines(StandardCharsets.UTF_8)) {
+            val lines = file.readLines(StandardCharsets.UTF_8)
+            // Earlier versions also kept what a failing server had answered. Their refusals are asked for again once.
+            val trusted = lines.firstOrNull() == RECORDS
+            for (line in lines) {
                 val parts = line.split('\t')
                 if (parts.size == 3 && parts[0] == "S") {
                     parts[2].toLongOrNull()?.let { lastSuccessMs[parts[1]] = it }
@@ -476,7 +528,7 @@ internal class SourceMemory(
                     if (wrongKey.isNotBlank()) wrongTrackUntilMs[wrongKey] = minOf(wrongUntil, now + WRONG_TRACK_MS)
                     continue
                 }
-                if (parts.size < 2) continue
+                if (!trusted || parts.size < 2) continue
                 val until = parts[0].toLongOrNull() ?: continue
                 if (until <= now) continue
                 val storedKey = line.substring(line.indexOf('\t') + 1)
@@ -496,7 +548,7 @@ internal class SourceMemory(
                 unavailablePersistDirty.set(false)
                 runCatching {
                     val now = clockMs()
-                    val sb = StringBuilder()
+                    val sb = StringBuilder(RECORDS).append('\n')
                     for ((id, at) in lastSuccessMs) sb.append("S\t").append(id).append('\t').append(at).append('\n')
                     for ((key, until) in wrongTrackUntilMs) {
                         if (until > now) sb.append("W\t").append(until).append('\t').append(key).append('\n')
@@ -545,6 +597,9 @@ internal class SourceMemory(
 
         /** Longest background hold after repeated network failures. */
         const val MAX_SERVER_FAILURE_HOLD_MS = 10L * 60_000L
+
+        /** The first line of [unavailableFile] since refusals of a failing server are told from real ones. */
+        private const val RECORDS = "V\t2"
 
         private const val MAX_TRACK_MISS_ENTRIES: Int = 512
         private const val MAX_UNAVAILABLE_MS: Long = UNAVAILABLE_NOT_FOUND_MS

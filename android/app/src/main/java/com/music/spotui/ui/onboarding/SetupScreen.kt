@@ -93,6 +93,7 @@ import com.music.spotui.ui.extensions.ExtensionsViewModel
 import com.music.spotui.ui.navigation.Routes
 import com.music.spotui.extensions.PROVIDER_QUALITY_TIERS
 import com.music.spotui.ui.theme.AppTitle
+import com.music.spotui.ui.window.fadedWhereItGoesOn
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -115,6 +116,7 @@ private val DEFAULT_SOURCES = listOf(
 private val LOSSLESS_SOURCES = ProviderDefaults.LOSSLESS_SEED.map { id ->
     id to when (id) {
         ProviderDefaults.AK1RA_ID -> "Ak1ra"
+        ProviderDefaults.STASH_ID -> "Stash"
         ProviderDefaults.CYAN_ID -> "Cyan"
         ProviderDefaults.LOSSLESS_FLAC_ID -> "Lossless FLAC"
         ProviderDefaults.ARCOD_ID -> "ARCOD"
@@ -258,10 +260,12 @@ fun SetupScreen(navController: NavController) {
                 Spacer(Modifier.height(18.dp))
                 // Every extension is a tile in one grid, installed side by side, so the whole
                 // setup is visible at once; the play order and the library follow as two chips.
+                val scroll = rememberScrollState()
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .verticalScroll(rememberScrollState()),
+                        .fadedWhereItGoesOn(scroll)
+                        .verticalScroll(scroll),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     val sources = tasks.filter { it.id != "order" && it.id != "library" }

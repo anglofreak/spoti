@@ -93,6 +93,9 @@ object ProfileCache {
             if (SpotifyTokenProvider.ensureToken(context)) {
                 profileSource().onSuccess { user ->
                     val account = user.toAccountModel()
+                    if (HomeCache.generation() == generation) {
+                        com.music.spotui.playcount.SpotifyCatchup.onUser(context, HomeCache.accountOwner(context), user.id)
+                    }
                     android.util.Log.i("SpotishitProfile", "profile picture ${pictureKind(account.imageUrl)}, ${user.images.size} size(s)")
                     HomeCache.saveAccount(context, accountKey, generation, account) {
                         name = account.name

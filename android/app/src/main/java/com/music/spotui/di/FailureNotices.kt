@@ -29,6 +29,7 @@ import com.music.spotui.stream.DirectDeviceVerdict
 import com.music.spotui.stream.Lang
 import com.music.spotui.stream.PlaybackStart
 import com.music.spotui.stream.PluginRoutes
+import com.music.spotui.stream.SourceError
 import com.music.spotui.stream.TvSyncStreamBridge
 import com.music.spotui.ui.components.openAppSettings
 import com.music.spotui.update.AppNotice
@@ -183,11 +184,11 @@ internal class FailureNotices(
                 )
             } else if (directRateLimited) {
                 PlaybackStart.notifyDirectRateLimited(false, false, true)
-            } else if (!offline && DirectDeviceVerdict.unavailable(appContext) &&
+            } else if (!offline && DirectDeviceVerdict.declined(appContext) &&
                 !PluginRoutes.streamRouted(query)
             ) {
-                // Direct is declined on this device and nothing else can stream, so every song
-                // would fail the same way. The message says so and points to the extensions.
+                // Direct was refused in this run and nothing else can stream, so every song would
+                // fail the same way. The message says so and points to the extensions.
                 ExtensionEvents.emit(ExtensionEvent.NoSourceOnDevice)
             } else if (!offline && !signedIn(appContext) && !PluginRoutes.streamRouted(query)) {
                 ExtensionEvents.emit(ExtensionEvent.NoSource)
@@ -199,6 +200,20 @@ internal class FailureNotices(
         } else {
             postCouldNotPlay(appContext, title)
         }
+    }
+
+    /**
+     * Says what went wrong with the source [providerId] that the listener chose for a song, while the
+     * other sources take over: whoever picks a source wants to know why it did not play.
+     */
+    fun chosenSourceFailed(appContext: Context, providerId: String, error: SourceError) {
+        if (!isAppForeground()) return
+        AppNotice.show(
+            appContext,
+            error.notice(com.music.spotui.downloads.DownloadSources.nameOf(providerId)),
+            AppNoticeKind.WARNING,
+            AppNotice.LONG_MS,
+        )
     }
 
     /** Whether the listener was told about the outage that lasts, see [showOutage]. */

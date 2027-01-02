@@ -18,6 +18,7 @@ import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.os.Build;
 import com.music.spotui.NewerAndroid;
+import com.music.spotui.audio.dac.DacOutput;
 import java.util.List;
 
 /** Where the sound comes out: the phone's speaker, headphones, a car and so on. */
@@ -51,6 +52,9 @@ final class SoundRoute {
                 return new SoundRoute("car", "Car (Android Auto)", CAR);
         } catch (Throwable ignored) {
         }
+        // Android does not list a DAC that the app drives itself.
+        String dac = DacOutput.directDeviceName();
+        if (dac != null) return of(USB, dac);
         try {
             AudioManager manager = c.getSystemService(AudioManager.class);
             AudioDeviceInfo device = mediaOutput(manager);

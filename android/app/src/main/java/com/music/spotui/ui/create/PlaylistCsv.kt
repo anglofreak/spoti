@@ -12,6 +12,9 @@
 package com.music.spotui.ui.create
 
 import com.metrolist.spotify.SpotifyLocalFile
+import com.music.spotui.data.entity.SongsModel
+import com.music.spotui.playlistedit.PlaylistEdit
+import com.music.spotui.playlisttools.decodeFilePath
 import java.util.Locale
 
 /** One song read from an imported playlist file. Empty strings and zero mean "not given". */
@@ -45,7 +48,7 @@ data class CsvPlaylist(
 )
 
 /**
- * Reads playlist exports saved as CSV (comma, semicolon or tab separated).
+ * Reads playlist exports saved as CSV (comma, semicolon or tab separated) or as extended M3U.
  *
  * Recognised layouts:
  * - Exportify: "Track URI", "Track Name", "Artist Name(s)", "Album Name", "Duration (ms)", "ISRC".
@@ -75,11 +78,57 @@ object PlaylistCsv {
 
     private val base62Id = Regex("^[0-9A-Za-z]{22}$")
     private val trackLink = Regex("(?:spotify:track:|open\\.spotify\\.com/(?:[a-z-]+/)?track/)([0-9A-Za-z]{22})")
+    /** The first line of an M3U file without a header: the address of a music file. */
+    private val songFile = Regex("[^,;\t\"]+\\.(?:mp3|m4a|aac|flac|ogg|oga|opus|wav|wma|aiff?|alac)", RegexOption.IGNORE_CASE)
     private val clock = Regex("^(\\d{1,2}):(\\d{1,2})(?::(\\d{1,2}))?(?:\\.\\d+)?$")
+
+    /**
+     * Exports [songs] of [playlistName] as an RFC 4180 CSV that [parse] reads back losslessly,
+     * including quotes, commas, emojis, right-to-left scripts and embedded line breaks. The byte
+     * order mark tells spreadsheet programs that the text is UTF-8.
+     */
+    fun export(playlistName: String, songs: List<SongsModel>): String {
+        val sb = StringBuilder(64 + songs.size * 96)
+        sb.append("\uFEFFTrack URI,Track Name,Artist Name(s),Album Name,Duration (ms),Album Image URL,Playlist name\r\n")
+        val escapedPlaylist = escapeCell(playlistName)
+        for (song in songs) {
+            sb.append(escapeCell(spotifyUri(song))).append(',')
+                .append(escapeCell(song.title)).append(',')
+                .append(escapeCell(song.singer)).append(',')
+                .append(escapeCell(song.album)).append(',')
+                .append(song.durationMs.coerceAtLeast(0)).append(',')
+                .append(escapeCell(song.coverUri.takeIf { it.startsWith("http") }.orEmpty())).append(',')
+                .append(escapedPlaylist).append("\r\n")
+        }
+        return sb.toString()
+    }
+
+    /** What Spotify calls [song] in a playlist, or "" for a song of the phone, a server or an extension. */
+    internal fun spotifyUri(song: SongsModel): String {
+        val id = PlaylistEdit.listedId(song)
+        return if (id.isEmpty() || id.startsWith("spotify:")) id else "spotify:track:$id"
+    }
+
+    /** A cell that a spreadsheet program would read as a formula, also behind marks such as those put before it here. */
+    private val formula = Regex("^'*[=+\\-@\t]")
+
+    private fun escapeCell(text: String): String {
+        val value = if (formula.containsMatchIn(text)) "'$text" else text
+        val needsQuotes = value.any { it == ',' || it == '"' || it == '\n' || it == '\r' || it == '\t' || it == ';' }
+        if (!needsQuotes) return value
+        val sb = StringBuilder(value.length + 4)
+        sb.append('"')
+        for (ch in value) {
+            if (ch == '"') sb.append("\"\"") else sb.append(ch)
+        }
+        sb.append('"')
+        return sb.toString()
+    }
 
     /** Parses [text], the whole file. */
     fun parse(text: String): CsvPlaylist {
         val clean = text.removePrefix("\uFEFF")
+        if (clean.trimStart().startsWith("#EXT") || songFile.matches(clean.trimStart().lineSequence().first().trim())) return parseM3u(clean)
         val delimiter = detectDelimiter(clean)
         val rows = readRows(clean, delimiter)
         if (rows.isEmpty()) return CsvPlaylist("", emptyList(), "CSV", 0)
@@ -98,6 +147,7 @@ object PlaylistCsv {
         for (row in body) {
             if (row.cells.all { it.isBlank() }) continue
             fun cell(field: Field): String = layout[field]?.let { row.cells.getOrNull(it) }?.trim().orEmpty()
+                .let { if (it.startsWith("'") && formula.containsMatchIn(it)) it.drop(1) else it }
 
             if (playlistName.isEmpty()) playlistName = cell(Field.PLAYLIST)
             val link = cell(Field.SPOTIFY)
@@ -130,6 +180,45 @@ object PlaylistCsv {
         }
         return CsvPlaylist(playlistName, tracks, formatName(header.cells, hasHeader, layout), skipped)
     }
+
+    /**
+     * Reads an extended M3U file: "#EXTINF:seconds,Artist - Title" before the address of each song. A Spotify link
+     * names the song itself. A song without such a line goes by the name of its file.
+     */
+    private fun parseM3u(text: String): CsvPlaylist {
+        var name = ""
+        var info = ""
+        val tracks = ArrayList<CsvTrack>()
+        text.lineSequence().forEachIndexed { index, raw ->
+            val line = raw.trim()
+            when {
+                line.isEmpty() -> Unit
+                line.startsWith("#EXTINF:") -> info = line.removePrefix("#EXTINF:")
+                line.startsWith("#PLAYLIST:") -> name = line.removePrefix("#PLAYLIST:").trim()
+                line.startsWith("#") -> Unit
+                else -> {
+                    val seconds = info.substringBefore(',').trim().substringBefore(' ').toDoubleOrNull() ?: 0.0
+                    val label = info.substringAfter(',', "").trim()
+                        .ifEmpty { if (spotifyTrackId(line).isEmpty()) fileTitle(line) else "" }
+                    val artist = label.substringBefore(" - ", "").trim()
+                    tracks += CsvTrack(
+                        line = index + 1,
+                        title = if (artist.isEmpty()) label.removePrefix("- ") else label.substringAfter(" - ").trim(),
+                        artist = artist,
+                        durationMs = (seconds * 1000).toInt().coerceAtLeast(0),
+                        spotifyId = spotifyTrackId(line),
+                    )
+                    info = ""
+                }
+            }
+        }
+        val (known, unknown) = tracks.partition { it.title.isNotEmpty() || it.spotifyId.isNotEmpty() }
+        return CsvPlaylist(name, known, "M3U", unknown.size)
+    }
+
+    /** The name of the file at [address], without its folders, its ending and a track number before it. */
+    private fun fileTitle(address: String): String =
+        decodeFilePath(address.replace('\\', '/')).substringAfterLast('/').substringBeforeLast('.').replace(Regex("^\\d{1,3}[ ._-]+(?=\\D)"), "").trim()
 
     /** The Spotify track id in [value] (a URI, an open.spotify.com link or a bare id), or "". */
     fun spotifyTrackId(value: String): String {

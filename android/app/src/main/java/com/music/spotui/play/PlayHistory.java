@@ -13,6 +13,7 @@ package com.music.spotui.play;
 
 import com.music.spotui.di.SongPlayer;
 import com.music.spotui.AppContext;
+import com.music.spotui.hide.TasteProfile;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
@@ -26,6 +27,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -43,7 +45,17 @@ public final class PlayHistory {
         String title;
         String artist;
         String album;
+        /** Whether the song or its list did not count for the taste profile when it played. */
+        boolean leftOut;
+
+        /** Whether this play says something about what the listener likes. */
+        boolean counts() {
+            return !leftOut && !TasteProfile.songExcluded(sid);
+        }
     }
+
+    /** Ends the line of a play that is left out of the taste profile. */
+    private static final String LEFT_OUT = "x";
 
     private static final int KEEP = 3000;
     private static final long HALF_LIFE_MS = 30L * 24 * 3600 * 1000;
@@ -164,6 +176,15 @@ public final class PlayHistory {
         return file;
     }
 
+    private static boolean leftOut(String[] columns) {
+        return columns.length > 8 && LEFT_OUT.equals(columns[8]);
+    }
+
+    /** Whether the history line [line] is of a play that is left out of the taste profile. */
+    public static boolean leftOut(String line) {
+        return leftOut(line.split("\t", -1));
+    }
+
     /** Parses one history line, or returns null for a line that is incomplete or damaged. */
     private static Entry parse(String line) {
         String[] p = line.split("\t", -1);
@@ -180,6 +201,7 @@ public final class PlayHistory {
             e.title = p[5];
             e.artist = p[6];
             e.album = p[7];
+            e.leftOut = leftOut(p);
             return e;
         } catch (NumberFormatException damaged) {
             return null;
@@ -237,7 +259,15 @@ public final class PlayHistory {
     }
 
     private static String line(Entry e) {
-        return e.ts + "\t" + e.sid + "\t" + e.id + "\t" + e.durMs + "\t" + e.playedMs + "\t" + clean(e.title) + "\t" + clean(e.artist) + "\t" + clean(e.album) + "\n";
+        return e.ts + "\t" + e.sid + "\t" + e.id + "\t" + e.durMs + "\t" + e.playedMs + "\t" + clean(e.title) + "\t" + clean(e.artist) + "\t" + clean(e.album) + (e.leftOut ? "\t" + LEFT_OUT : "") + "\n";
+    }
+
+    /** Clears any in-flight play when a private session starts so it is not written later. */
+    static void onPrivateSessionStarted() {
+        synchronized (LOCK) {
+            current = null;
+            currentPlayed = false;
+        }
     }
 
     /**
@@ -245,6 +275,9 @@ public final class PlayHistory {
      * holds more than [KEEP] + 500 lines it is rewritten with the newest [KEEP] entries.
      */
     static void record(Entry e) {
+        if (PrivateSession.active()) {
+            return;
+        }
         synchronized (LOCK) {
             File f = file();
             if (f == null) {
@@ -330,7 +363,7 @@ public final class PlayHistory {
     private static void finish() {
         Entry e = current;
         current = null;
-        if (e == null) {
+        if (e == null || PrivateSession.active()) {
             return;
         }
         long wall = SystemClock.elapsedRealtime() - currentStartedAt;
@@ -350,7 +383,7 @@ public final class PlayHistory {
     static void started(Song song) {
         synchronized (LOCK) {
             finish();
-            if (song == null || !song.spotify()) {
+            if (song == null || !song.spotify() || PrivateSession.active()) {
                 return;
             }
             Entry e = new Entry();
@@ -361,6 +394,7 @@ public final class PlayHistory {
             e.title = song.title;
             e.artist = song.artist;
             e.album = song.album;
+            e.leftOut = TasteProfile.leavesOut(song.sid);
             current = e;
             currentPlayed = false;
             currentStartedAt = SystemClock.elapsedRealtime();
@@ -414,7 +448,7 @@ public final class PlayHistory {
 
     static String lead(String artist) {
         int comma = artist.indexOf(',');
-        return (comma < 0 ? artist : artist.substring(0, comma)).trim().toLowerCase();
+        return (comma < 0 ? artist : artist.substring(0, comma)).trim().toLowerCase(Locale.ROOT);
     }
 
     static Map<String, Double> artistAffinity(Set<Integer> likedIds) {
@@ -422,6 +456,9 @@ public final class PlayHistory {
         long now = System.currentTimeMillis();
         synchronized (LOCK) {
             for (Entry e : entries()) {
+                if (!e.counts()) {
+                    continue;
+                }
                 // Plays of a time when the clock was ahead count as new ones.
                 double decay = Math.pow(0.5, (double) Math.max(0L, now - e.ts) / HALF_LIFE_MS);
                 double w = weight(e) * decay;
@@ -434,6 +471,21 @@ public final class PlayHistory {
             }
         }
         return map;
+    }
+
+    /** The last [max] plays that count for the taste profile, the newest last. */
+    static List<Entry> recentLiked(int max) {
+        synchronized (LOCK) {
+            List<Entry> list = entries();
+            ArrayList<Entry> out = new ArrayList<Entry>();
+            for (int i = list.size() - 1; i >= 0 && out.size() < max; i--) {
+                if (list.get(i).counts()) {
+                    out.add(list.get(i));
+                }
+            }
+            java.util.Collections.reverse(out);
+            return out;
+        }
     }
 
     static List<Entry> recent(int max) {
@@ -461,6 +513,24 @@ public final class PlayHistory {
             String sid = list.get(i).sid;
             if (sid != null && sid.length() == 22 && seen.add(sid)) {
                 out.add(sid);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * The last {@code max} different songs that were played: for each its id, and its title and first
+     * artist in lower case with a tab between them.
+     */
+    static Set<Object> recentSongs(int max) {
+        Set<Object> out = new HashSet<Object>();
+        Set<Integer> ids = new HashSet<Integer>();
+        List<Entry> list = recent(KEEP);
+        for (int i = list.size() - 1; i >= 0 && ids.size() < max; i--) {
+            Entry e = list.get(i);
+            if (ids.add(e.id)) {
+                out.add(e.id);
+                out.add(e.title.trim().toLowerCase(Locale.ROOT) + "\t" + lead(e.artist));
             }
         }
         return out;

@@ -29,12 +29,14 @@
  *    below), because the page's player works without either;
  *  - plays songs at the speed Spotishit plays at (the rate command, 0.5x to 2x), so the page keeps
  *    step with what the listener hears;
- *  - while "Leave out advertisements" is on (shortAds), changes each track-playback reply so a
- *    song whose end leads to an advertisement item leads to the song after it instead (see
- *    withoutAds), plays an advertisement item that the player starts anyway at the highest
- *    playback rate the browser allows, still muted, so the page reaches the real track sooner,
- *    and reports whether the player's queue holds an advertisement item (PageAdFilter uses this
- *    to let that item's own requests through).
+ *  - while "Leave out advertisements" is on (shortAds), takes the advertisement items out of every
+ *    player queue that Spotify sends, before the player reads it, wherever the queue comes from: the
+ *    replies to the page's own reports, the replies to a state the page turned down, and the states
+ *    pushed over the dealer WebSocket. A queue whose current state is such an item starts at the song
+ *    behind it, so the player neither asks for the item's audio nor loads it (see "queue" below);
+ *  - keeps one way out: an item whose song cannot be found plays muted at the highest playback rate
+ *    the browser allows, so it does not hold the page, and it is reported to the host (PageAdFilter
+ *    then lets that item's own requests through).
  *
  * Host -> page: window.__spPlayCount.run({cmd, ...})
  * Page -> host: one JSON string per message through window.SpotishitPlayCount.postMessage:
@@ -52,53 +54,55 @@
   var shortAds = "__SHORT_ADS__" === "1";
   // The highest rate Chromium accepts for a media element.
   var AD_RATE = 16;
-  // Media elements the page has played, including ones never attached to the document.
+  // Media elements the page has created or played, including ones never attached to the document.
   var seenMedia = [];
   var rememberMedia = function (el) {
     if (!el || seenMedia.indexOf(el) >= 0) return;
     seenMedia.push(el);
-    if (seenMedia.length > 8) seenMedia.shift();
+    if (seenMedia.length > 16) seenMedia.shift();
   };
   var adNow = false;
   // The speed Spotishit plays at, set by the rate command. Songs play at it on the page too, so the
   // page keeps step with what the listener hears; the host sends 1 while it replays missed plays.
   var musicRate = 1;
+  var rawRateGet = function (el) { return el.playbackRate; };
+  var rawRateSet = function (el, v) { el.playbackRate = v; };
+  var rawDefaultRateGet = function (el) { return el.defaultPlaybackRate; };
+  var rawDefaultRateSet = function (el, v) { el.defaultPlaybackRate = v; };
+  var wantedRate = function () { return shortAds && adNow ? AD_RATE : musicRate; };
 
-  // An advertisement item plays at AD_RATE; every element changed here returns to the music rate
-  // as soon as the player shows a track again.
-  var fastIfAd = function (el) {
-    try {
-      if (!shortAds || !adNow || !el) return;
-      if (el.playbackRate !== AD_RATE) { el.__spRate = true; el.playbackRate = AD_RATE; }
-    } catch (e) { /* the element keeps its rate */ }
-  };
   // Gives an element the rate it should have now: AD_RATE for a shortened advertisement, otherwise
-  // the music rate. The default rate is set as well, because loading a new source resets an
-  // element's rate to its default rate.
+  // the music rate. The default rate is set as well, because loading a new source (such as the next
+  // item in an advertisement break) resets an element's rate to its default rate.
   var applyRate = function (el) {
     try {
       if (!el) return;
-      if (shortAds && adNow) { fastIfAd(el); return; }
-      if (musicRate !== 1) {
+      var rate = wantedRate();
+      if (rate !== 1) {
         el.__spRate = true;
-        if (el.defaultPlaybackRate !== musicRate) el.defaultPlaybackRate = musicRate;
-        if (el.playbackRate !== musicRate) el.playbackRate = musicRate;
-      } else if (el.__spRate) {
+        if (rawDefaultRateGet(el) !== rate) rawDefaultRateSet(el, rate);
+        if (rawRateGet(el) !== rate) rawRateSet(el, rate);
+      } else if (el.__spRate || rawRateGet(el) !== 1 || rawDefaultRateGet(el) !== 1) {
         el.__spRate = false;
-        el.defaultPlaybackRate = 1;
-        el.playbackRate = 1;
+        if (rawDefaultRateGet(el) !== 1) rawDefaultRateSet(el, 1);
+        if (rawRateGet(el) !== 1) rawRateSet(el, 1);
       }
     } catch (e) { /* the element keeps its rate */ }
   };
+  var fastIfAd = function (el) {
+    if (shortAds && adNow) applyRate(el);
+  };
   var refreshRates = function () {
-    var elements = seenMedia.concat(Array.prototype.slice.call(document.querySelectorAll("audio,video")));
-    elements.forEach(applyRate);
+    var dom = document && typeof document.querySelectorAll === "function"
+      ? Array.prototype.slice.call(document.querySelectorAll("audio,video")) : [];
+    seenMedia.concat(dom).forEach(applyRate);
   };
   var setAdNow = function (value) {
-    if (adNow === value) return;
-    adNow = value;
-    refreshRates();
-    if (adNow && shortAds) log("advertisement item: played muted at " + AD_RATE + "x");
+    var next = !!value;
+    var changed = adNow !== next;
+    adNow = next;
+    if (changed || adNow) refreshRates();
+    if (changed && adNow && shortAds) log("advertisement item: played muted at " + AD_RATE + "x");
   };
 
   function post(message) {
@@ -240,14 +244,45 @@
     var proto = HTMLMediaElement.prototype;
     var volume = Object.getOwnPropertyDescriptor(proto, "volume");
     var muted = Object.getOwnPropertyDescriptor(proto, "muted");
+    var rateDesc = Object.getOwnPropertyDescriptor(proto, "playbackRate");
+    var defaultRateDesc = Object.getOwnPropertyDescriptor(proto, "defaultPlaybackRate");
+    var srcDesc = Object.getOwnPropertyDescriptor(proto, "src");
+    var srcObjectDesc = Object.getOwnPropertyDescriptor(proto, "srcObject");
+    if (rateDesc && rateDesc.get && rateDesc.set) {
+      rawRateGet = function (el) { return rateDesc.get.call(el); };
+      rawRateSet = function (el, v) { rateDesc.set.call(el, v); };
+    }
+    if (defaultRateDesc && defaultRateDesc.get && defaultRateDesc.set) {
+      rawDefaultRateGet = function (el) { return defaultRateDesc.get.call(el); };
+      rawDefaultRateSet = function (el, v) { defaultRateDesc.set.call(el, v); };
+    }
     var play = proto.play;
+    var load = proto.load;
     var quiet = function (el) {
       try {
         if (!muted.get.call(el)) muted.set.call(el, true);
         if (volume.get.call(el) > INAUDIBLE) volume.set.call(el, INAUDIBLE);
       } catch (e) { /* not a usable element */ }
     };
-    // The page reads back the volume and mute state it asked for; the element itself stays muted.
+    // The Web Player keeps its audio elements detached from the document, where document-level
+    // listeners never fire. Listeners are therefore attached to each element directly.
+    var hookMedia = function (el) {
+      if (!el) return;
+      rememberMedia(el);
+      if (el.__spHooked || typeof el.addEventListener !== "function") return;
+      el.__spHooked = true;
+      var sync = function () { quiet(el); applyRate(el); };
+      ["play", "playing", "loadedmetadata", "loadeddata", "canplay"].forEach(function (name) {
+        el.addEventListener(name, sync);
+      });
+      el.addEventListener("volumechange", function () { quiet(el); });
+      el.addEventListener("ratechange", function () {
+        if (rawRateGet(el) !== wantedRate()) applyRate(el);
+      });
+      el.addEventListener("timeupdate", function () { fastIfAd(el); });
+    };
+    // The page reads back the volume, mute state and playback rate it asked for; the element itself
+    // stays muted and plays at wantedRate().
     Object.defineProperty(proto, "volume", {
       configurable: true,
       get: function () { return typeof this.__spAsked === "number" ? this.__spAsked : volume.get.call(this); },
@@ -258,8 +293,60 @@
       get: function () { return !!this.__spMuted; },
       set: function (v) { this.__spMuted = !!v; quiet(this); }
     });
-    proto.play = function () { quiet(this); rememberMedia(this); applyRate(this); return play.apply(this, arguments); };
-    document.addEventListener("playing", function (e) { if (e.target instanceof HTMLMediaElement) { quiet(e.target); applyRate(e.target); } }, true);
+    if (rateDesc && rateDesc.get && rateDesc.set) {
+      Object.defineProperty(proto, "playbackRate", {
+        configurable: true,
+        get: function () { return typeof this.__spAskedRate === "number" ? this.__spAskedRate : rawRateGet(this); },
+        set: function (v) { this.__spAskedRate = Number(v) || 1; hookMedia(this); applyRate(this); }
+      });
+    }
+    if (defaultRateDesc && defaultRateDesc.get && defaultRateDesc.set) {
+      Object.defineProperty(proto, "defaultPlaybackRate", {
+        configurable: true,
+        get: function () { return typeof this.__spAskedDefaultRate === "number" ? this.__spAskedDefaultRate : rawDefaultRateGet(this); },
+        set: function (v) { this.__spAskedDefaultRate = Number(v) || 1; hookMedia(this); applyRate(this); }
+      });
+    }
+    if (srcDesc && srcDesc.set && srcDesc.configurable) {
+      Object.defineProperty(proto, "src", {
+        configurable: true,
+        get: srcDesc.get,
+        set: function (v) { hookMedia(this); quiet(this); srcDesc.set.call(this, v); applyRate(this); }
+      });
+    }
+    if (srcObjectDesc && srcObjectDesc.set && srcObjectDesc.configurable) {
+      Object.defineProperty(proto, "srcObject", {
+        configurable: true,
+        get: srcObjectDesc.get,
+        set: function (v) { hookMedia(this); quiet(this); srcObjectDesc.set.call(this, v); applyRate(this); }
+      });
+    }
+    proto.play = function () { hookMedia(this); quiet(this); applyRate(this); return play.apply(this, arguments); };
+    if (typeof load === "function") {
+      proto.load = function () { hookMedia(this); quiet(this); var r = load.apply(this, arguments); applyRate(this); return r; };
+    }
+    if (typeof window.Audio === "function") {
+      var OwnAudio = window.Audio;
+      var QuietAudio = function (src) {
+        var el = arguments.length ? new OwnAudio(src) : new OwnAudio();
+        hookMedia(el);
+        quiet(el);
+        applyRate(el);
+        return el;
+      };
+      QuietAudio.prototype = OwnAudio.prototype;
+      window.Audio = QuietAudio;
+    }
+    if (typeof Document !== "undefined" && Document.prototype && typeof Document.prototype.createElement === "function") {
+      var ownCreateElement = Document.prototype.createElement;
+      Document.prototype.createElement = function (tag) {
+        var el = ownCreateElement.apply(this, arguments);
+        var lower = String(tag || "").toLowerCase();
+        if (lower === "audio" || lower === "video") { hookMedia(el); quiet(el); applyRate(el); }
+        return el;
+      };
+    }
+    document.addEventListener("playing", function (e) { if (e.target instanceof HTMLMediaElement) { hookMedia(e.target); quiet(e.target); applyRate(e.target); } }, true);
     document.addEventListener("volumechange", function (e) { if (e.target instanceof HTMLMediaElement) quiet(e.target); }, true);
     document.addEventListener("timeupdate", function (e) { if (adNow && e.target instanceof HTMLMediaElement) fastIfAd(e.target); }, true);
   } catch (e) { log("media guard not installed: " + e); }
@@ -308,64 +395,247 @@
     return body;
   };
 
-  // A track-playback reply carries the player's queue ("state_machine"). Whether it names an
-  // advertisement item is reported to the host.
-  var AD_HINT = /"AD"|spotify:ad:|"is_advertisement"\s*:\s*"?true|"ad_id"\s*:\s*"[^"]/;
+  // A track-playback reply carries the player's queue ("state_machine"). Whether an advertisement
+  // item is active or still reachable in it is reported to the host.
+  var AD_HINT = /"AD"|spotify:(?:ad|interruption):|"is_advertisement"\s*:\s*"?true|"ad_id"\s*:\s*"[^"]|"track_provider"\s*:\s*"ad"/;
 
-  // A track of the state machine that is an advertisement item: content_type "AD", or metadata
-  // that marks it (is_advertisement true, a spotify:ad: uri, an ad_id). A song whose title merely
-  // contains "ad" is not one.
+  var stateNumber = function (value) {
+    var n = typeof value === "number" ? value : parseInt(value, 10);
+    return isNaN(n) ? null : n;
+  };
+
+  // A track of the state machine that is an advertisement item: content_type "AD", provider "ad",
+  // a spotify:ad: or spotify:interruption: uri (the player treats both alike), or metadata that marks
+  // it (is_advertisement true, an ad_id). A song whose title merely contains "ad" is not one.
+  var AD_URI = /^spotify:(?:ad|interruption):/;
   var isAdTrack = function (track) {
     if (!track || typeof track !== "object") return false;
-    if (track.content_type === "AD") return true;
+    if (track.content_type === "AD" || track.provider === "ad") return true;
+    if (AD_URI.test(track.uri || "")) return true;
     var meta = track.metadata;
     if (!meta || typeof meta !== "object") return false;
     if (String(meta.is_advertisement).toLowerCase() === "true") return true;
-    if (typeof meta.uri === "string" && meta.uri.indexOf("spotify:ad:") === 0) return true;
+    if (AD_URI.test(meta.uri || "")) return true;
     return typeof meta.ad_id === "string" && meta.ad_id.trim() !== "";
   };
 
-  // While "Leave out advertisements" is on, the reply's state machine is changed before the Web
-  // Player reads it: a song state whose "advance" (what follows when the song ends) leads to an
-  // advertisement item takes its "skip_next" target instead, when that target is a song. The
-  // player then goes from one song to the next one, as Spotishit does, and the page keeps
-  // following Spotishit's songs. Advertisement states themselves are left in place. The rule is
-  // adapted from Revera's bridge/AdBlock.kt (caruno-git/Revera, GPL-3.0). Returns the text
-  // unchanged when nothing applies or the reply cannot be read.
+  var isAdStateIn = function (states, tracks, i) {
+    if (i === null || i === undefined || i < 0 || i >= states.length) return false;
+    var state = states[i];
+    if (!state || typeof state !== "object") return false;
+    if (state.track_provider === "ad") return true;
+    var t = stateNumber(state.track);
+    return t !== null && t >= 0 && t < tracks.length && isAdTrack(tracks[t]);
+  };
+
+  // ---- queue -----------------------------------------------------------------------------
+
+  // Spotify describes the player's queue as a state machine: states that each name a track, and
+  // transitions between them ("advance" when a track ends, "skip_next", "show_next" for the list of
+  // songs shown). The player asks for a track's audio when a transition or the current state leads to
+  // it, so an advertisement item that nothing leads to is never requested.
+
+  var targetOf = function (way) { return way && typeof way === "object" ? stateNumber(way.state_index) : null; };
+  // How many advertisement items in a row are followed to the song behind them.
+  var LONGEST_BREAK = 8;
+
+  // Follows the advertisement states from index i. way leads to the first song behind them, or is null
+  // when the queue ends before it; last is the index of the last advertisement state seen.
+  var behindAds = function (states, tracks, i) {
+    var last = i;
+    for (var step = 0; step < LONGEST_BREAK; step++) {
+      var ways = (states[last] && states[last].transitions) || {};
+      var way = ways.advance || ways.skip_next;
+      var next = targetOf(way);
+      if (next === null || next < 0 || next >= states.length || next === last) break;
+      if (!isAdStateIn(states, tracks, next)) return { way: way, last: last };
+      last = next;
+    }
+    return { way: null, last: last };
+  };
+
+  // Points the transitions of every song state in machine that lead to an advertisement item to the
+  // song behind it. When the queue ends before that song, the song state is left without a next one:
+  // the player stops there, and Spotishit starts its next song on the page as it does at the end of a
+  // list. The advertisement states themselves stay, because Spotify numbers the states. Returns how
+  // many states were changed.
+  var rewriteMachine = function (machine) {
+    var tracks = machine && machine.tracks;
+    var states = machine && machine.states;
+    if (!Array.isArray(tracks) || !Array.isArray(states)) return 0;
+    var changed = 0;
+    for (var i = 0; i < states.length; i++) {
+      var ways = states[i] && typeof states[i] === "object" && states[i].transitions;
+      if (!ways || isAdStateIn(states, tracks, i)) continue;
+      var before = changed;
+      ["skip_next", "show_next", "advance"].forEach(function (name) {
+        var target = targetOf(ways[name]);
+        if (target === null || !isAdStateIn(states, tracks, target)) return;
+        var way = behindAds(states, tracks, target).way;
+        // The rule for "advance" is adapted from Revera's bridge/AdBlock.kt (caruno-git/Revera,
+        // GPL-3.0): without a song behind the item, what follows a skip follows the end as well.
+        if (!way && name === "advance") {
+          way = [ways.skip_next, ways.show_next].filter(function (other) {
+            var index = targetOf(other);
+            return index !== null && index >= 0 && index < states.length && !isAdStateIn(states, tracks, index);
+          })[0] || null;
+        }
+        if (way) ways[name] = way; else delete ways[name];
+        changed = before + 1;
+      });
+    }
+    return changed;
+  };
+
+  // The newest track-playback request of the page: where its device reports states, with which
+  // headers, and the number of its last report (or the one Spotify gave at the registration). Needed by
+  // songsBehind, whose own report repeats that number, so the page's count stays in step.
+  var reporting = { url: "", headers: null, seq: 0 };
+  var noteReporting = function (url, headers, body) {
+    var found = /^(.*\/track-playback\/v1\/devices)(?:\/([^/?]+))?/.exec(String(url));
+    if (!found) return;
+    if (headers) reporting.headers = headers;
+    try {
+      var json = typeof body === "string" && body.charAt(0) === "{" ? JSON.parse(body) : null;
+      var id = found[2] || (json && json.device && json.device.device_id);
+      if (id) reporting.url = found[1] + "/" + id + "/state";
+      var seq = json && (json.seq_num || (json.seq_nums && json.seq_nums[json.seq_nums.length - 1]));
+      if (seq) reporting.seq = seq;
+    } catch (e) { /* the last known values stay */ }
+  };
+
+  // Asks Spotify for the part of the queue behind the advertisement state at index i, with the report
+  // the player sends when it comes to a state. Resolves to the new machine and the index of the
+  // first song in it, or to null when there is none or no answer came in time.
+  var ANSWER_MS = 2500;
+  var songsBehind = function (machine, i, breaks) {
+    var state = machine.states[i];
+    if (!reporting.url || !reporting.headers || !reporting.seq || !state || !state.state_id) return Promise.resolve(null);
+    var report = {
+      seq_num: reporting.seq,
+      state_ref: { state_machine_id: machine.state_machine_id, state_id: state.state_id, paused: false },
+      sub_state: { playback_speed: 1, position: 0, duration: 0, media_type: "AUDIO", bitrate: 160000 },
+      previous_position: 0,
+      debug_source: "before_track_load"
+    };
+    var answer = ownFetch.call(window, reporting.url, {
+      method: "PUT", headers: reporting.headers, body: JSON.stringify(report)
+    }).then(function (response) {
+      if (!response || !response.ok) { log("the queue behind the advertisement item: HTTP " + (response && response.status)); return null; }
+      return response.text().then(function (text) {
+        var next = (JSON.parse(text) || {}).state_machine;
+        if (!next || !Array.isArray(next.states) || !Array.isArray(next.tracks)) return null;
+        var at = next.states.findIndex(function (s) { return s && s.state_id === state.state_id; });
+        if (at < 0) return null;
+        var behind = behindAds(next.states, next.tracks, at);
+        if (behind.way) return { machine: next, way: behind.way };
+        return behind.last !== at && breaks < 3 ? songsBehind(next, behind.last, breaks + 1) : null;
+      });
+    }).catch(function () { return null; });
+    return Promise.race([answer, new Promise(function (resolve) { setTimeout(function () { resolve(null); }, ANSWER_MS); })]);
+  };
+
+  // Songs that were started in place of an advertisement item lately, with the times. When Spotify
+  // names an item before the same song again and again, it insists on it: the item is then let through,
+  // so that the song is not started without end.
+  var placed = [];
+  var INSISTS = 4;
+  var INSISTS_MS = 30000;
+  var insists = function (uri) {
+    var now = Date.now();
+    placed = placed.filter(function (one) { return now - one.at < INSISTS_MS; });
+    placed.push({ uri: uri, at: now });
+    return placed.filter(function (one) { return one.uri === uri; }).length > INSISTS;
+  };
+
+  // Changes a replace_state command, with which Spotify places the player on a state of a queue: the
+  // queue as in rewriteMachine, and a current state that is an advertisement item becomes the song
+  // behind it. The player then starts that song and reports it, as after a skip. Returns whether the
+  // command was changed, or a promise of it when the song has to be asked for first.
+  var changeCommand = function (command) {
+    var machine = command && command.type === "replace_state" ? command.state_machine : null;
+    var ref = command && command.state_ref;
+    if (!shortAds || !machine || !Array.isArray(machine.tracks) || !Array.isArray(machine.states)) return false;
+    var place = function (next, way) {
+      var state = next.states[targetOf(way)];
+      var track = next.tracks[stateNumber(state && state.track)];
+      var uri = (track && track.metadata && track.metadata.uri) || "";
+      if (insists(uri)) {
+        log("Spotify insists on the advertisement item before " + uri);
+        return rewriteMachine(machine) > 0;
+      }
+      command.state_machine = next;
+      command.state_ref = Object.assign({}, ref, { state_index: targetOf(way) });
+      // The position belonged to the item; the song's state names its own.
+      delete command.seek_to;
+      rewriteMachine(next);
+      log("advertisement item left out: the page starts with " + uri);
+      return true;
+    };
+    var current = ref && typeof ref === "object" ? stateNumber(ref.state_index) : null;
+    if (current === null || !isAdStateIn(machine.states, machine.tracks, current)) {
+      var changed = rewriteMachine(machine);
+      if (changed) log("advertisement item left out of the player's queue (" + changed + ")");
+      return changed > 0;
+    }
+    var behind = behindAds(machine.states, machine.tracks, current);
+    if (behind.way) return place(machine, behind.way);
+    log("the queue ends with an advertisement item: asked for the song behind it");
+    return songsBehind(machine, behind.last, 1).then(function (found) {
+      if (found) return place(found.machine, found.way);
+      log("no song behind the advertisement item: it plays muted");
+      return rewriteMachine(machine) > 0;
+    });
+  };
+
+  // The text of a track-playback reply without its advertisement items: the queue of a state report,
+  // and the commands Spotify answers with when the page turned a state down (state_conflict).
+  // Returns the text unchanged when nothing applies or the reply cannot be read, or a promise.
   var withoutAds = function (text) {
     if (!shortAds || typeof text !== "string" || text.indexOf('"state_machine"') < 0 || !AD_HINT.test(text)) return text;
+    try {
+      var root = JSON.parse(text);
+      var changed = rewriteMachine(root && root.state_machine);
+      if (changed) log("advertisement item left out of the player's queue (" + changed + ")");
+      var commands = (root && Array.isArray(root.commands) ? root.commands : []).map(changeCommand);
+      return Promise.all(commands).then(function (results) {
+        ((root && root.commands) || []).forEach(notePlace);
+        return changed || results.some(Boolean) ? JSON.stringify(root) : text;
+      }).catch(function () { return text; });
+    } catch (e) {
+      return text;
+    }
+  };
+
+  // Whether the queue in text currently sits on an advertisement item or still advances into one.
+  // Advertisement entries that withoutAds already unlinked from song transitions return false, so
+  // PageAdFilter keeps declining third-party advertising hosts during normal song playback.
+  var hasScheduledAd = function (text) {
+    if (typeof text !== "string" || text.indexOf('"state_machine"') < 0 || !AD_HINT.test(text)) return false;
     try {
       var root = JSON.parse(text);
       var machine = root && root.state_machine;
       var tracks = machine && machine.tracks;
       var states = machine && machine.states;
-      if (!Array.isArray(tracks) || !Array.isArray(states)) return text;
-      var number = function (value) {
-        var n = typeof value === "number" ? value : parseInt(value, 10);
-        return isNaN(n) ? null : n;
-      };
-      var isAdState = function (i) {
-        var state = i === null ? null : states[i];
-        var t = state && number(state.track);
-        return t !== null && t !== undefined && isAdTrack(tracks[t]);
-      };
-      var changed = 0;
-      for (var i = 0; i < states.length; i++) {
-        var state = states[i];
-        if (!state || typeof state !== "object" || isAdState(i)) continue;
-        var ways = state.transitions;
-        if (!ways || !ways.advance || !ways.skip_next) continue;
-        var advance = number(ways.advance.state_index);
-        var skip = number(ways.skip_next.state_index);
-        if (advance === null || skip === null || !isAdState(advance) || isAdState(skip)) continue;
-        ways.advance = ways.skip_next;
-        changed++;
+      if (!Array.isArray(tracks) || !Array.isArray(states)) return false;
+      var isAdAt = function (i) { return isAdStateIn(states, tracks, i); };
+      var ref = root.updated_state_ref || root.state_ref;
+      var current = ref && typeof ref === "object" ? stateNumber(ref.state_index) : null;
+      if (current !== null && current >= 0 && current < states.length) {
+        if (isAdAt(current)) return true;
+        var ways = states[current] && states[current].transitions;
+        var advance = ways && ways.advance ? stateNumber(ways.advance.state_index) : null;
+        return advance !== null && isAdAt(advance);
       }
-      if (!changed) return text;
-      log("advertisement item left out of the player's queue (" + changed + ")");
-      return JSON.stringify(root);
+      for (var i = 0; i < states.length; i++) {
+        if (isAdAt(i)) continue;
+        var w = states[i] && states[i].transitions;
+        var adv = w && w.advance ? stateNumber(w.advance.state_index) : null;
+        if (adv !== null && isAdAt(adv)) return true;
+      }
+      return states.length > 0 && isAdAt(0);
     } catch (e) {
-      return text;
+      return true;
     }
   };
 
@@ -374,9 +644,12 @@
   var replyWithoutAds = function (result) {
     return result.then(function (response) {
       if (!shortAds || !response || !response.ok) return response;
+      var original = "";
       return response.clone().text().then(function (text) {
-        var changed = withoutAds(text);
-        if (changed === text) return response;
+        original = text;
+        return withoutAds(text);
+      }).then(function (changed) {
+        if (changed === original) return response;
         var headers = new Headers();
         response.headers.forEach(function (value, name) {
           var key = name.toLowerCase();
@@ -387,21 +660,23 @@
     });
   };
   var queueAd = null;
+  var reportQueueAd = function (ad) {
+    if (ad === queueAd) return;
+    queueAd = ad;
+    post({ t: "queue", ad: ad });
+  };
   var watchQueue = function (result) {
     result.then(function (response) {
       if (!response || !response.ok) return;
       return response.clone().text().then(function (text) {
         if (typeof text !== "string" || text.indexOf('"state_machine"') < 0) return;
-        var ad = AD_HINT.test(text);
-        if (ad === queueAd) return;
-        queueAd = ad;
-        post({ t: "queue", ad: ad });
+        reportQueueAd(hasScheduledAd(text));
       });
     }).catch(function () {});
   };
 
+  var ownFetch = window.fetch;
   try {
-    var ownFetch = window.fetch;
     window.fetch = function (input, init) {
       try {
         var url = typeof input === "string" ? input : (input && input.url) || "";
@@ -413,14 +688,19 @@
           registration = registering !== "";
           if (changed !== init.body) init = Object.assign({}, init, { body: changed });
         }
+        noteReporting(url, (init && init.headers) || (input && input.headers), init && init.body);
       } catch (e) { /* sent as the page asked */ }
       var result = ownFetch.call(this, input, init);
       if (/\/track-playback\//.test(String(url))) result = replyWithoutAds(result);
-      if (/\/track-playback\/v1\/devices\/[^/?]+\/state/.test(String(url))) watchQueue(result);
+      if (/\/track-playback\/v1\/devices\/[^/?]+\/state(\?|$)/.test(String(url))) watchQueue(result);
       if (registration) {
         var id = registering;
         result.then(function (response) {
-          if (response && response.ok) reportDevice(id, DEVICE_NAME);
+          if (!response || !response.ok) return null;
+          reportDevice(id, DEVICE_NAME);
+          return response.clone().json().then(function (reply) {
+            if (reply.initial_seq_num) reporting.seq = Number(reply.initial_seq_num);
+          });
         }).catch(function () {});
       }
       return result;
@@ -430,21 +710,106 @@
   // ---- Spotify Connect commands ---------------------------------------------------------
 
   // Player commands reach the page over its dealer WebSocket: Spotify Connect commands and the
-  // track-playback states Spotify sends after each change of the page's playback. They are
-  // forwarded unchanged; the page still answers and runs them itself.
+  // track-playback states Spotify sends for a start and after each change made on another device.
+  // Reads such a message; null for any other. put writes the command back into its text.
+  var trackCommand = function (text) {
+    var root = JSON.parse(text);
+    if (!root || String(root.uri || "").indexOf("hm://track-playback/v1/command") !== 0) return null;
+    var first = Array.isArray(root.payloads) ? root.payloads[0] : null;
+    if (first && typeof first === "object") {
+      return { command: first, put: function () { return JSON.stringify(root); } };
+    }
+    if (typeof first !== "string") return null;
+    var raw = atob(first);
+    if (!raw || raw.charCodeAt(0) === 0x1f) return null;
+    // The payload is UTF-8, which atob gives as one character per byte.
+    var command = JSON.parse(decodeURIComponent(escape(raw)));
+    return {
+      command: command,
+      put: function () {
+        root.payloads[0] = btoa(unescape(encodeURIComponent(JSON.stringify(command))));
+        return JSON.stringify(root);
+      }
+    };
+  };
+
+  // Notes whether the state the player is placed on, or the one after it, is an advertisement item.
+  // An item starts at AD_RATE from its first play.
+  var notePlace = function (command) {
+    var machine = command.state_machine;
+    if (command.type !== "replace_state" || !machine || !Array.isArray(machine.tracks) || !Array.isArray(machine.states)) return;
+    var current = command.state_ref ? stateNumber(command.state_ref.state_index) : null;
+    var onAd = isAdStateIn(machine.states, machine.tracks, current);
+    var ways = current !== null && machine.states[current] && machine.states[current].transitions;
+    setAdNow(onAd);
+    reportQueueAd(onAd || isAdStateIn(machine.states, machine.tracks, ways ? targetOf(ways.advance) : null));
+  };
+
+  // The text of a pushed track-playback state as the page gets it, or a promise of it.
+  var pushedState = function (text) {
+    try {
+      var read = trackCommand(text);
+      if (!read) return text;
+      var finish = function (changed) {
+        notePlace(read.command);
+        return changed ? read.put() : text;
+      };
+      var changed = changeCommand(read.command);
+      return changed && typeof changed.then === "function"
+        ? changed.then(finish).catch(function () { return text; }) : finish(changed);
+    } catch (e) {
+      return text;
+    }
+  };
+
+  // Reads the dealer's messages before the player does. A state whose song has to be asked for first is
+  // kept until the answer is there, and the messages after it wait as well, so their order stays.
+  var watchDealer = function (socket) {
+    var waiting = null;
+    var given = false;
+    var isState = function (text) { return text.indexOf("hm://track-playback/v1/command") >= 0; };
+    var tell = function (text) {
+      if (isState(text) || text.indexOf("hm://connect-state/v1/player/command") >= 0) post({ t: "command", text: text });
+    };
+    var give = function (text) {
+      tell(text);
+      given = true;
+      try { socket.dispatchEvent(new MessageEvent("message", { data: text })); } finally { given = false; }
+    };
+    var goOn = function () {
+      while (waiting.length) {
+        var text = waiting.shift();
+        var next = isState(text) ? pushedState(text) : text;
+        if (typeof next !== "string") { next.then(give).then(goOn, goOn); return; }
+        give(next);
+      }
+      waiting = null;
+    };
+    socket.addEventListener("message", function (event) {
+      var text = event && event.data;
+      if (given || typeof text !== "string") return;
+      if (waiting) {
+        event.stopImmediatePropagation();
+        waiting.push(text);
+        return;
+      }
+      var next = isState(text) ? pushedState(text) : text;
+      if (typeof next !== "string") {
+        event.stopImmediatePropagation();
+        waiting = [];
+        next.then(give).then(goOn, goOn);
+        return;
+      }
+      if (next !== text) Object.defineProperty(event, "data", { configurable: true, value: next });
+      tell(next);
+    }, true);
+  };
+
   try {
     var OwnSocket = window.WebSocket;
     var Watched = function (url, protocols) {
       var socket = protocols === undefined ? new OwnSocket(url) : new OwnSocket(url, protocols);
-      if (/dealer/.test(String(url))) {
-        socket.addEventListener("message", function (event) {
-          var text = event.data;
-          if (typeof text === "string" && (text.indexOf("hm://connect-state/v1/player/command") >= 0 ||
-              text.indexOf("hm://track-playback/v1/command") >= 0)) {
-            post({ t: "command", text: text });
-          }
-        });
-      }
+      if (/dealer/.test(String(url))) watchDealer(socket);
       return socket;
     };
     Watched.prototype = OwnSocket.prototype;
@@ -490,8 +855,10 @@
   };
 
   var isAd = function (item) {
-    return !!item && (item.type === "ad" || /^spotify:ad:/.test(item.uri || "") || item.provider === "ad" ||
-      !!(item.metadata && (item.metadata.is_advertisement === "true" || item.metadata.is_advertisement === true)));
+    return !!item && (item.type === "ad" || AD_URI.test(item.uri || "") || item.provider === "ad" ||
+      !!item.advertiser ||
+      !!(item.metadata && (item.metadata.is_advertisement === "true" || item.metadata.is_advertisement === true ||
+        (typeof item.metadata.ad_id === "string" && item.metadata.ad_id.trim() !== ""))));
   };
 
   var localActive = null;
@@ -609,7 +976,15 @@
     }
     try {
       var events = services.player.getEvents && services.player.getEvents();
-      if (events && typeof events.addListener === "function") events.addListener("update", function () { refresh(false); });
+      if (events && typeof events.addListener === "function") {
+        events.addListener("update", function () {
+          try {
+            var nowState = services.player.getState();
+            if (nowState) setAdNow(isAd(nowState.item || null));
+          } catch (e) {}
+          refresh(false);
+        });
+      }
     } catch (e) { /* polled below */ }
     post({ t: "ready" });
     refresh(true);

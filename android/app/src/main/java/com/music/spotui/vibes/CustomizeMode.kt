@@ -33,7 +33,7 @@ import com.music.spotui.ui.nowplaying.NowPlayingPane
 /** The parts of the app the Customize editor can change, each with the name its panel shows. */
 internal enum class Part(val title: String) {
     DESIGNS("Designs"),
-    COLOURS("Colours"),
+    COLOURS("Colors"),
     FONT("Font"),
     SHAPES("Shapes"),
     DECOR("Effects"),
@@ -49,6 +49,7 @@ internal enum class Part(val title: String) {
     BACKDROP("Background"),
     COVER("Cover"),
     TITLE("Song title"),
+    LYRICS("Lyrics"),
     LIKE("Like button"),
     SEEK("Seek bar"),
     BUTTONS("Buttons"),
@@ -66,7 +67,7 @@ internal enum class EditorPage(val title: String, val route: String, val parts: 
     ),
     PLAYING(
         "Now Playing", Routes.Player.route,
-        listOf(Part.COVER, Part.BACKDROP, Part.TITLE, Part.SEEK, Part.BUTTONS, Part.LIKE),
+        listOf(Part.COVER, Part.BACKDROP, Part.TITLE, Part.LYRICS, Part.SEEK, Part.BUTTONS, Part.LIKE),
     );
 
     /** The parts with a place on this page: its own ones and the effects along its top. */

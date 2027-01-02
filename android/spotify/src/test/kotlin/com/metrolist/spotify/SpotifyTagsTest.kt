@@ -45,7 +45,30 @@ class SpotifyTagsTest {
                 bytes(2, m { string(1, "spotify:track:$id"); bytes(2, byteArrayOf(0x08, 0x06)) })
             }
         }
-        assertArrayEquals(expected, SpotifyTags.tagRequest(listOf(first, second)))
+        assertArrayEquals(expected, ExtendedMetadata.body(listOf("spotify:track:$first", "spotify:track:$second"), ExtendedMetadata.TRACK_DESCRIPTOR))
+    }
+
+    @Test
+    fun chapterNamesAreReadByAddress() {
+        fun chapter(id: String, name: String?) = m {
+            bytes(1, m { varint(1, if (name == null) 404 else 200) })
+            string(2, "spotify:podcast-chapter:$id")
+            if (name != null) {
+                bytes(3, m {
+                    string(1, "type.googleapis.com/spotify.identitytrait.IdentityTrait")
+                    bytes(2, m { string(1, "Chapter"); string(2, name); string(3, "About it") })
+                })
+            }
+        }
+        val answer = m {
+            bytes(2, m {
+                varint(2, ExtendedMetadata.IDENTITY)
+                bytes(3, chapter(first, "Décryptage du programme 2027"))
+                bytes(3, chapter(second, null))
+            })
+        }
+        assertEquals(mapOf("spotify:podcast-chapter:$first" to "Décryptage du programme 2027"), PodcastCatalog.namesIn(answer))
+        assertEquals(emptyMap<String, String>(), PodcastCatalog.namesIn(ByteArray(0)))
     }
 
     @Test

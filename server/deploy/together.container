@@ -1,0 +1,64 @@
+# Spotishit - an open music player framework.
+# Copyright (C) 2026 Spotishit contributors. Portions are derived from the
+# upstream projects listed in NOTICE.md, whose authors retain their copyright.
+#
+# This file is part of Spotishit and is distributed under the terms of the
+# GNU Affero General Public License version 3. See LICENSE and NOTICE.md in
+# the project root. Spotishit is not affiliated with, endorsed by, or
+# sponsored by any music streaming service.
+
+# The container as a service of an ordinary user, for Podman's quadlet.
+# Copy to ~/.config/containers/systemd/together.container
+[Unit]
+Description=Listen together
+Requires=together.socket
+After=together.socket
+# Somebody who makes it fail again and again must not be able to end it for good.
+StartLimitIntervalSec=0
+
+[Container]
+ContainerName=together
+Image=localhost/together
+Pull=never
+
+# Nothing to reach and nothing to gain: no network, no writable file, no rights, no further program.
+# The connections of together.socket still belong to the network of the computer. The program
+# itself gives up opening others from them as soon as it runs (src/confine.rs).
+Network=none
+ReadOnly=true
+ReadOnlyTmpfs=false
+DropCapability=all
+NoNewPrivileges=true
+PidsLimit=64
+# The largest load that strangers can make needs about 250 MB with the database, which lies in
+# memory, and the buffers of the connections, and 320 MB for shared sound (SOUND_MEMORY_MB, 0
+# switches that off). The same number twice means: nothing is swapped to a disk. Quadlet knows a key
+# of its own for the first only since Podman 5.6.
+PodmanArgs=--memory=1g --memory-swap=1g --cpus=1
+Ulimit=nofile=4096:4096
+# No picture of the memory on a disk after a fault. The program asks for the same.
+Ulimit=core=0:0
+# Not this user and not root inside: a number that only belongs to this container. The user of the
+# computer does not exist inside at all.
+User=65532:65532
+UserNS=nomap
+
+# The rooms, so that they outlast a restart of the program. %t is memory, not a disk, and is empty
+# after a restart of the computer. U gives the folder to the user inside, Z is for SELinux.
+Volume=%t/together:/data:rw,U,Z,noexec,nosuid,nodev
+Environment=DATABASE_FILE=/data/rooms.db
+# Only apps that name the version of the protocol, so that a later version can ask for more.
+Environment=MIN_PROTOCOL=1
+Environment=RUST_LOG=info
+LogDriver=journald
+# The server saves, says goodbye and saves again. It usually needs less than two seconds.
+StopTimeout=20
+
+[Service]
+ExecStartPre=/usr/bin/mkdir -p -m 700 %t/together
+Restart=always
+# After 1, 2, 4 … 60 seconds.
+RestartSec=1
+RestartSteps=6
+RestartMaxDelaySec=60
+Slice=together.slice

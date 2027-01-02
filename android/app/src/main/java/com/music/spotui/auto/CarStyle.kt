@@ -25,15 +25,13 @@ import com.music.spotui.stream.ThemeStore
  * The colours and icons of the templated car screens.
  *
  * The colours come from the listener's own Spotishit palette (Customize > colours): the accent
- * for buttons, the playing row, the player controls and tabs, and the highlight for the current
- * lyric line. A host that does not take custom colours falls back to the car colours of the
- * SpotishitCarAppTheme style (Midnight Iris).
+ * for buttons, the playing row, the player controls and tabs. A host that does not take custom
+ * colours falls back to the car colours of the SpotishitCarAppTheme style (Midnight Iris).
  */
 object CarStyle {
 
     /** Palette slots, as in ThemeStore.LABELS. */
     private const val SLOT_ACCENT = 6
-    private const val SLOT_HIGHLIGHT = 8
     private const val SLOT_SURFACE = 1
 
     /** The listener's palette, or the default palette when the saved one cannot be read. */
@@ -43,9 +41,6 @@ object CarStyle {
 
     /** The accent: buttons, the playing row, the player controls and the selected tab. */
     fun accent(context: Context): CarColor = custom(palette(context)[SLOT_ACCENT])
-
-    /** The highlight: the line being sung on the lyrics screen. */
-    fun highlight(context: Context): CarColor = custom(palette(context)[SLOT_HIGHLIGHT])
 
     /** A dark surface in the palette's tone, for the selected tab background. */
     fun surface(context: Context): CarColor = custom(palette(context)[SLOT_SURFACE])

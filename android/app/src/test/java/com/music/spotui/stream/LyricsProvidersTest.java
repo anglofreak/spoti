@@ -39,6 +39,15 @@ public final class LyricsProvidersTest {
     }
 
     @Test
+    public void aTagWithTheFirstNameOnlyIsTheSameArtist() {
+        assertTrue(LyricsProviders.sameArtist("Noam Kaniel", "Noam"));
+        assertTrue(LyricsProviders.sameArtist("Debra Reynolds, Noam Kaniel", "Noam"));
+        assertTrue(LyricsProviders.sameArtist("Noam", "Noam Kaniel, Franck Keller"));
+        for (String other : new String[] {"Noami", "The Noam", "Kaniel"}) assertEquals(other, false, LyricsProviders.sameArtist(other, "Noam"));
+        assertEquals(false, LyricsProviders.sameArtist("The Beatles", "The"));
+    }
+
+    @Test
     public void lrcRedPreservesLineAndWordTimingAndCredits() throws Exception {
         LyricsProviders.Http previous = LyricsProviders.http;
         try {
@@ -66,5 +75,13 @@ public final class LyricsProvidersTest {
         } finally {
             LyricsProviders.http = previous;
         }
+    }
+
+    /** The track metadata names the field only for explicit tracks. */
+    @Test
+    public void theMetadataOfATrackSaysWhetherItIsExplicit() throws Exception {
+        assertEquals("true", LyricsProviders.identityFrom(new JSONObject("{\"name\":\"HUMBLE.\",\"explicit\":true}"))[2]);
+        assertEquals("false", LyricsProviders.identityFrom(new JSONObject("{\"name\":\"HUMBLE.\",\"duration\":177000}"))[2]);
+        assertNull("an answer without a track", LyricsProviders.identityFrom(new JSONObject("{}"))[2]);
     }
 }

@@ -88,7 +88,8 @@ class LyricsSwitchTest {
     private fun shown(track: String): String? {
         val answers = mutableListOf<JSONObject?>()
         SpicyData.request(app, track, "Song", "Artist", "Album", 200_000L) { data, _, _ -> answers += data }
-        val end = System.currentTimeMillis() + 10_000
+        // The two workers live as long as the process and may still look for a song of another test class.
+        val end = System.currentTimeMillis() + 40_000
         while (answers.isEmpty()) {
             shadowOf(Looper.getMainLooper()).idle()
             check(System.currentTimeMillis() < end) { "timed out" }

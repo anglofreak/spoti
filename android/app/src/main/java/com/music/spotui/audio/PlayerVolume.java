@@ -38,7 +38,9 @@ public final class PlayerVolume {
             return;
         }
         try {
-            player.setVolume(held(player) ? 0f : Math.max(0f, Math.min(1f, volume)));
+            float level = held(player) ? 0f : Math.max(0f, Math.min(1f, volume));
+            if (PauseFade.settle(player, level)) return;
+            player.setVolume(level);
         } catch (RuntimeException released) {
             Log.w(TAG, "volume apply failed: " + released);
         }

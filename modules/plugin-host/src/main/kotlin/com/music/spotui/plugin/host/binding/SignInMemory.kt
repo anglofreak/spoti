@@ -41,16 +41,20 @@ class SignInMemory(private val file: File?) {
     /**
      * Updates the record from the statuses currently known. Extensions missing from [statuses]
      * keep their record, because the host also drops a status only to read it again.
+     *
+     * Returns the extensions that were signed out until now and are signed in.
      */
-    fun update(statuses: Map<String, PluginStatus>) {
-        synchronized(lock) {
-            load()
-            var changed = false
-            for ((id, status) in statuses) {
-                if (states.put(id, status.authenticated) != status.authenticated) changed = true
-            }
-            if (changed) save()
+    fun update(statuses: Map<String, PluginStatus>): List<String> = synchronized(lock) {
+        load()
+        var changed = false
+        val signedIn = ArrayList<String>()
+        for ((id, status) in statuses) {
+            val before = states.put(id, status.authenticated)
+            if (before != status.authenticated) changed = true
+            if (before == false && status.authenticated) signedIn += id
         }
+        if (changed) save()
+        signedIn
     }
 
     private fun load() {

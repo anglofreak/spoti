@@ -85,7 +85,10 @@ public final class PlayerContextLink {
      * recommended tracks, as in Spotify.
      */
     public static String title(String album, int songId) {
+        String jam = com.music.spotui.room.RoomUi.INSTANCE.guestOf();
+        if (jam != null) return jam;
         CurrentSongState state = SongPlayer.INSTANCE.currentState();
+        if (state != null && !state.getSources().isEmpty()) return state.getSources().get(0).getTitle();
         String radio = state == null ? null : state.getRadio();
         if (radio != null && !radio.isEmpty()) return Lang.format("{} Radio", radio);
         if (com.music.spotui.dj.DjHook.playing()) return "DJ";
@@ -224,6 +227,7 @@ public final class PlayerContextLink {
             case "artist": return route.startsWith(Routes.Artist.INSTANCE.getRoute() + "/") && id.equals(values.getString("artistId"));
             case "local": return route.startsWith(Routes.LocalMusic.INSTANCE.getRoute() + "/") && id.equals(values.getString("key"));
             case "folder": return route.startsWith(Routes.Folder.INSTANCE.getRoute() + "/") && id.equals(values.getString("folderId"));
+            case "smart": return route.startsWith(Routes.Smart.INSTANCE.getRoute() + "/") && id.equals(values.getString("id"));
             case "servers": return route.startsWith(Routes.Servers.INSTANCE.getRoute() + "?") && id.equals(page.getSavedStateHandle().get("place"));
             default: return route.equals(target[0]) || route.startsWith(target[0] + "?");
         }
@@ -244,8 +248,37 @@ public final class PlayerContextLink {
         } else if (target != null && !"search".equals(target[0])) {
             openAfter(close, nav, target, listRoute(target));
         } else if (!openNamed(nav, close, song, title(album))) {
+            com.music.spotui.ui.screens.ShowInList.done();
             QueueSheetState.INSTANCE.open();
         }
+    }
+
+    /** Pages of the phone that list their songs, by the first part of their route. */
+    private static final java.util.Set<String> SONG_PAGES = new java.util.HashSet<>(java.util.Arrays.asList(
+            Routes.Album.INSTANCE.getRoute(), Routes.LocalMusic.INSTANCE.getRoute(), Routes.Smart.INSTANCE.getRoute(),
+            Routes.Downloads.INSTANCE.getRoute(), Routes.Cached.INSTANCE.getRoute(), Routes.DriveSongs.INSTANCE.getRoute()));
+
+    /**
+     * Whether the page that [open] leads to for the playing [song] has a row of it: a playlist, an
+     * album, Liked Songs or a list of the phone, and a song that was not added after or between them.
+     */
+    public static boolean listsPlaying(String album, SongsModel song) {
+        CurrentSongState state = SongPlayer.INSTANCE.currentState();
+        if (song == null || !hasList(state) || !state.getSources().isEmpty()) return false;
+        if (state.isRecommended(song.getId()) || PlaybackQueue.playsAdded(state)) return false;
+        String[] target = parse(uri(state.getStartedFrom()));
+        if (target != null && !"search".equals(target[0])) return !"artist".equals(target[0]);
+        PhoneList list = phoneList();
+        if (com.music.spotui.play.TasteMix.isMix(list)) return false;
+        if (list != null) return SONG_PAGES.contains(phonePage(list.getRoute())[0]);
+        String title = title(album);
+        return albumNamed(song, title) != null || phoneAlbum(song, title) != null;
+    }
+
+    /** As [open], and the page then brings the row of the playing [song] on screen. */
+    public static void showInList(NavController nav, Function0<Unit> close, String album, SongsModel song) {
+        com.music.spotui.ui.screens.ShowInList.ask();
+        open(nav, close, album, song);
     }
 
     /** Whether the queue was started from a list, which a song radio and the DJ are not. */
@@ -268,6 +301,8 @@ public final class PlayerContextLink {
      */
     private static boolean openNamed(NavController nav, Function0<Unit> close, SongsModel song, String title) {
         PhoneList list = phoneList();
+        // A mix has no page; the queue shows it.
+        if (com.music.spotui.play.TasteMix.isMix(list)) return false;
         if (list != null) {
             openAfter(close, nav, phonePage(list.getRoute()), list.getRoute());
             return true;
@@ -286,6 +321,7 @@ public final class PlayerContextLink {
     static void openAfter(Function0<Unit> close, NavController nav, String[] target, String route) {
         close.invoke();
         if (!isShown(nav, target)) nav.navigate(route);
+        com.music.spotui.ui.screens.ShowInList.opened();
     }
 
     /**
@@ -302,7 +338,10 @@ public final class PlayerContextLink {
             SpotifyAlbum album = CatalogReads.album(id);
             if (album == null || album.getName().isEmpty()) {
                 Log.w(TAG, "playing-from album lookup failed");
-                FrameworkTasks.MAIN.post(QueueSheetState.INSTANCE::open);
+                FrameworkTasks.MAIN.post(() -> {
+                    com.music.spotui.ui.screens.ShowInList.done();
+                    QueueSheetState.INSTANCE.open();
+                });
                 return;
             }
             String route = RoutesKt.albumRoute(album.getName(), PlaybackArtistsData.names(album.getArtists()), "", id);

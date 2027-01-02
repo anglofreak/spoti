@@ -114,6 +114,8 @@ internal class PlayerPull(private val scope: CoroutineScope, from: Int = 0) {
     var minVelocity = 0f
     var height = 0
         private set
+    var width = 0
+        private set
 
     /** Leaves the page; returns false when there is no page to go back to. */
     var close: () -> Boolean = { false }
@@ -141,6 +143,7 @@ internal class PlayerPull(private val scope: CoroutineScope, from: Int = 0) {
     /** The page has been laid out in [size]. */
     fun sized(size: IntSize) {
         height = size.height
+        width = size.width
         val picture = below.picture ?: return
         // The page below was drawn for another size, so a rising page is in its place at once.
         if (rising && (picture.width != size.width || picture.height != size.height)) {
@@ -344,16 +347,16 @@ internal fun Modifier.pulledBy(pull: PlayerPull): Modifier = this
         }
     }
 
-/** Bars at the lower end of the window, drawn only where Now Playing as a page does not cover them. */
+/** Bars at the lower end or at the start of the window, drawn only where Now Playing as a page does not cover them. */
 internal fun Modifier.beneathPlayer(): Modifier = drawWithContent {
     val pull = PlayerPull.page
     val top = if (pull == null) size.height else pull.offset - (pull.height - size.height)
     if (top >= size.height) {
         drawContent()
     } else if (pull != null && pull.offset > 0f) {
-        val whole = Size(size.width, pull.height.toFloat())
+        val whole = Size(maxOf(size.width, pull.width.toFloat()), pull.height.toFloat())
         val page = Path().apply { addOutline(PulledPage.createOutline(whole, layoutDirection, this@drawWithContent)) }
-        page.translate(Offset(0f, top))
+        page.translate(Offset(if (layoutDirection == LayoutDirection.Rtl) size.width - whole.width else 0f, top))
         clipPath(page, ClipOp.Difference) { this@drawWithContent.drawContent() }
     }
 }

@@ -40,6 +40,10 @@ internal object Replacements {
         return same.sortedByDescending { scores.getValue(it.id) } + others
     }
 
+    /** The first of [ranked], if it is the same recording as [gone]. */
+    fun best(gone: SongsModel, answers: List<List<AddCandidate>>): AddCandidate? =
+        ranked(gone, answers).firstOrNull()?.takeIf { score(target(gone), it) != null }
+
     private fun score(target: YouTubeTrackMatch.Target, song: AddCandidate): Double? = YouTubeTrackMatch.score(
         target,
         YouTubeTrackMatch.Candidate(

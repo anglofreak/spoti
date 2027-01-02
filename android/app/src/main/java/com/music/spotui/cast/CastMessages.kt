@@ -161,11 +161,13 @@ object CastMessages {
         if (json.optString("type") != "MEDIA_STATUS") return null
         val list = json.optJSONArray("status") ?: return null
         val entry = list.optJSONObject(0) ?: return null
-        val media = entry.optJSONObject("media")
+        // While a receiver loads a song it can still report the song before as ended, and names the new one here.
+        val next = entry.optJSONObject("extendedStatus")?.takeIf { it.optString("playerState") == CastMediaStatus.LOADING }
+        val media = next?.optJSONObject("media") ?: entry.optJSONObject("media")
         return CastMediaStatus(
-            mediaSessionId = entry.optInt("mediaSessionId", -1),
-            playerState = entry.optString("playerState", CastMediaStatus.IDLE),
-            idleReason = entry.optString("idleReason"),
+            mediaSessionId = next?.optInt("mediaSessionId", -1)?.takeIf { it >= 0 } ?: entry.optInt("mediaSessionId", -1),
+            playerState = if (next != null) CastMediaStatus.LOADING else entry.optString("playerState", CastMediaStatus.IDLE),
+            idleReason = if (next != null) "" else entry.optString("idleReason"),
             currentTimeMs = seconds(entry.optDouble("currentTime", 0.0)),
             durationMs = seconds(media?.optDouble("duration", 0.0) ?: 0.0),
             contentId = media?.optString("contentId").orEmpty(),

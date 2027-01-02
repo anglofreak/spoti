@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -85,6 +86,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -101,7 +103,9 @@ import com.music.spotui.stream.Lang
 import com.music.spotui.stream.LookUi
 import com.music.spotui.ui.components.AppModalBottomSheet
 import com.music.spotui.ui.components.BeatReactiveTrackTitle
+import com.music.spotui.ui.components.CardText
 import com.music.spotui.ui.components.ResilientArtworkImage
+import com.music.spotui.ui.components.tallestText
 import com.music.spotui.ui.navigation.audiobookRoute
 import com.music.spotui.ui.navigation.bottomChromeInset
 import com.music.spotui.ui.theme.AppBackground
@@ -111,6 +115,7 @@ import com.music.spotui.ui.theme.ZiroTextSecondary
 import com.music.spotui.ui.viewmodel.AudiobookViewModel
 import com.music.spotui.ui.viewmodel.AudiobookViewModel.Recording
 import com.music.spotui.ui.window.acrossPage
+import com.music.spotui.ui.window.backgroundToEdge
 import com.music.spotui.ui.window.pagePadding
 
 /** The colour of the free label and of finished chapters. */
@@ -193,7 +198,7 @@ fun AudiobookScreen(navController: NavController, book: BookRef) {
         contentPadding = pagePadding(bottom = bottomChromeInset() + 24.dp),
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(0f to backdrop.copy(alpha = 0.8f), 0.5f to AppBackground)),
+            .backgroundToEdge(Brush.verticalGradient(0f to backdrop.copy(alpha = 0.8f), 0.5f to AppBackground)),
     ) {
         item(key = "top") {
             Spacer(Modifier.statusBarsPadding().height(TopBarHeight))
@@ -348,10 +353,16 @@ fun AudiobookScreen(navController: NavController, book: BookRef) {
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 26.dp, bottom = 10.dp),
                 )
+                val textHeight = tallestText(suggestions, 134.dp) { book ->
+                    listOfNotNull(
+                        CardText(Lang.name(book.title), 13f, weight = FontWeight.SemiBold),
+                        book.author.takeIf { it.isNotBlank() }?.let { CardText(Lang.name(it), 11f, atMost = 1) },
+                    )
+                }
                 LazyRow(modifier = Modifier.acrossPage(), contentPadding = pagePadding(side = 14.dp)) {
                     items(suggestions.size) { i ->
                         val s = suggestions[i]
-                        BookCard(s) { navController.navigate(audiobookRoute(s.id, s.title, s.author, s.cover)) }
+                        BookCard(s, textHeight) { navController.navigate(audiobookRoute(s.id, s.title, s.author, s.cover)) }
                     }
                 }
             }
@@ -698,7 +709,7 @@ private fun open(context: Context, url: String) {
 
 /** A book cover with its title and author, for the free rows. */
 @Composable
-internal fun BookCard(book: BookRef, onClick: () -> Unit) {
+internal fun BookCard(book: BookRef, textHeight: Dp, onClick: () -> Unit) {
     Column(
         Modifier
             .width(146.dp)
@@ -715,9 +726,11 @@ internal fun BookCard(book: BookRef, onClick: () -> Unit) {
             FreeTag(Modifier.align(Alignment.BottomStart).padding(6.dp))
         }
         Spacer(Modifier.height(6.dp))
-        Text(Lang.name(book.title), color = ZiroTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (book.author.isNotBlank()) {
-            Text(Lang.name(book.author), color = ZiroTextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.heightIn(min = textHeight)) {
+            Text(Lang.name(book.title), color = ZiroTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (book.author.isNotBlank()) {
+                Text(Lang.name(book.author), color = ZiroTextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }

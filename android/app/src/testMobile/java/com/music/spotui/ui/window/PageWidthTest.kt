@@ -77,9 +77,13 @@ class PageWidthTest {
         }
     }
 
+    /** The height of a picture across a page of a low window that is [height] dp high. */
+    private fun shownHeight(height: Int): Float = height * 0.56f
+
     @Test
     fun phonesKeepTheirPages() {
         for ((width, height) in listOf(360 to 800, 411 to 914, 914 to 411)) {
+            val low = width > height
             val shown = WindowHost(width, height) {
                 assertSame(Modifier, Modifier.insidePage())
                 assertSame(Modifier, Modifier.acrossPage())
@@ -89,9 +93,10 @@ class PageWidthTest {
                 assertEquals(2, columnsOnPage(2, atMost = 4))
                 assertEquals(3, columnsOnPage(3))
                 assertEquals(150.dp, homeCard().width)
-                Box(Modifier.pictureAcross(2f).named("picture"))
+                Box { Box(Modifier.pictureAcross(2f).named("picture")) }
             }
-            assertEquals(width / 2f, shown["picture"].height, 1f)
+            // On its side a phone shows a strip, so that something of the page is seen below it.
+            assertEquals(if (low) shownHeight(height) else width / 2f, shown["picture"].height, 1f)
         }
     }
 

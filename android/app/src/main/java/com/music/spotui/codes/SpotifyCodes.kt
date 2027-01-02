@@ -48,7 +48,7 @@ object SpotifyCodes {
     private const val TAG = "SpotifyCodes"
 
     /** Item kinds that have codes and that Spotishit can open. */
-    private val OPENABLE = setOf("track", "album", "artist", "playlist", "show")
+    private val OPENABLE = setOf("track", "album", "artist", "playlist", "show", "episode")
 
     /**
      * The address of the code picture for [uri] (a `spotify:` URI), [size] pixels wide, on a

@@ -161,7 +161,7 @@ internal fun SongSourcesSheet(song: SongsModel, context: Context, onDownloaded: 
 private fun detailOf(state: SongSources.State): String = when (state) {
     SongSources.State.Checking -> Lang.t("Checking…")
     is SongSources.State.Found -> "${state.format} · ${seconds(state.ms)}"
-    is SongSources.State.Missing -> Lang.t(state.reason)
+    is SongSources.State.Missing -> state.reason
     is SongSources.State.NotChecked -> Lang.t(state.note)
 }
 

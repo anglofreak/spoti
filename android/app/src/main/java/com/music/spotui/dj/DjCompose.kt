@@ -109,6 +109,7 @@ import com.music.spotui.ui.components.rememberStepClock
 import com.music.spotui.ui.components.shrinkingFrom
 import com.music.spotui.ui.components.sway
 import com.music.spotui.ui.components.switchRow
+import com.music.spotui.ui.navigation.PageInOwnWindow
 import com.music.spotui.ui.onboarding.BrandFaint
 import com.music.spotui.ui.onboarding.BrandMuted
 import com.music.spotui.ui.onboarding.BrandOutline
@@ -141,7 +142,7 @@ internal object DjScreens {
             CoversWindowsBelow()
             // These dialogs are outside the app's theme, so the interface font is named here.
             ProvideTextStyle(LocalTextStyle.current.copy(fontFamily = AppSans, letterSpacing = tightened((-0.2).sp))) {
-                content { runCatching { dialog.dismiss() } }
+                PageInOwnWindow { content { runCatching { dialog.dismiss() } } }
             }
         }
         dialog.setContentView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -513,7 +514,7 @@ private fun SupertonicPart(
                 // The model's licence (OpenRAIL-M) asks that its use restrictions reach users and
                 // that generated speech is identified as machine generated.
                 SmallNote(
-                    Lang.t("Voice model: Supertonic 3 by Supertone Inc., under the OpenRAIL-M licence, which does not allow some uses (for example impersonating people). DJ speech is machine generated."),
+                    Lang.t("Voice model: Supertonic 3 by Supertone Inc., under the OpenRAIL-M license, which does not allow some uses (for example impersonating people). DJ speech is machine generated."),
                 )
             }
         }

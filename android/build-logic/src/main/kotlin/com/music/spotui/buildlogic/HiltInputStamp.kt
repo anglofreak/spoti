@@ -19,7 +19,8 @@ import java.io.File
 import java.security.MessageDigest
 
 /**
- * Lets a KSP task skip runs in which no Hilt declaration can have changed.
+ * Lets a KSP task, or the task that collects Hilt's generated classes, skip runs in which no Hilt
+ * declaration can have changed.
  *
  * The app's only symbol processor is Hilt. KSP analyses the whole app module on every source
  * change, which costs about eight seconds even when the change touches no injected class. Hilt
@@ -68,11 +69,12 @@ class HiltInputStamp(
     private fun current(): String {
         val digest = MessageDigest.getInstance("SHA-256")
         val relevant = sources.files
-            .filter { it.isFile && (it.name.endsWith(".kt") || it.name.endsWith(".java")) }
-            .mapNotNull { file ->
-                val text = file.readText()
-                if (MARKERS.any { text.contains(it) }) file.invariantSeparatorsPath to text else null
-            }
+            .filter { it.name.endsWith(".kt") || it.name.endsWith(".java") }
+            .parallelStream()
+            .filter { it.isFile }
+            .map { it.invariantSeparatorsPath to it.readText() }
+            .filter { (_, text) -> MARKERS.any { text.contains(it) } }
+            .toList()
             .sortedBy { it.first }
         for ((path, text) in relevant) {
             digest.update(path.toByteArray())

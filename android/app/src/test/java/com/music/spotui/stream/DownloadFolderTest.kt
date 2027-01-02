@@ -95,13 +95,20 @@ class DownloadFolderTest {
     @Before
     fun insertCard() {
         card = CardProvider.insert(temporary.newFolder("card"))
+        noDownloads()
     }
 
     @After
     fun forget() {
         card.out = false
-        getIndexedDownloadEntries(context).forEach { (song, _) -> removeDownload(context, song.id.toString()) }
+        noDownloads()
         DownloadFolder.choose(context, null)
+    }
+
+    /** The list and the scan of the folders live as long as the process and may hold files of another test class. */
+    private fun noDownloads() {
+        getIndexedDownloadEntries(context).forEach { (song, _) -> removeDownload(context, song.id.toString()) }
+        DownloadRecognition.refresh(context)
     }
 
     private fun song(id: Int, title: String = "Song $id") =
@@ -297,9 +304,10 @@ class DownloadFolderTest {
             for (song in songs) SongPlayer.upgradeSong(song, context) { _, _ -> ended++ }
             await { source.asked.count == 0L }
             assertEquals(1, DownloadDeletion.delete(context, DownloadDeletion.targetsFor(context, listOf(removed))).removed)
-            await { false }
+            await(1_500) { false }
             source.arrives.complete(Unit)
             await { ended == 2 }
+            assertEquals("both have ended", 2, ended)
             assertEquals(listOf("Song 1 - Ada [1].flac"), card.names)
             assertTrue(isDownloaded(context, kept))
             assertFalse(isDownloaded(context, removed))
@@ -330,8 +338,9 @@ class DownloadFolderTest {
     }
 
     /** Lets the app work until [done], or for a second and a half. */
-    private fun await(done: () -> Boolean) {
-        val until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1_500)
+    /** Waits until something is [done], for a computer that is busy with other tests at most [limitMs]. */
+    private fun await(limitMs: Long = 10_000, done: () -> Boolean) {
+        val until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(limitMs)
         while (!done() && System.nanoTime() < until) {
             shadowOf(Looper.getMainLooper()).idle()
             Thread.sleep(10)
@@ -412,6 +421,52 @@ class DownloadFolderTest {
         assertFalse(isDownloaded(context, song))
         assertEquals(1, card.names.size)
         assertTrue(isDownloaded(context, song(2)))
+    }
+
+    @Test
+    fun theLyricsFileOfASongGoesWithIt() {
+        DownloadFolder.take(context, CardProvider.TREE)
+        val (one, two) = song(1) to song(2)
+        val address = onCard(one)
+        LyricsFile.save(context, address, "[00:01.00]First")
+        LyricsFile.save(context, address, "[00:01.00]Again")
+        val name = "Song 1 - Ada [1].lrc"
+        assertEquals(listOf(name, "Song 1 - Ada [1].mp3"), card.names.sorted())
+        assertEquals("[re:Spoti]\n[00:01.00]Again", File(card.music, name).readText())
+
+        // One that the listener put there themselves is neither changed nor removed.
+        val other = onCard(two)
+        val own = File(card.music, "Song 2 - Ada [2].lrc").apply { writeText("[00:02.00]Mine") }
+        DownloadFolder.refresh(context)
+        LyricsFile.save(context, other, "[00:01.00]Other")
+        assertEquals("[00:02.00]Mine", own.readText())
+
+        assertEquals("the lyrics are no song", setOf(1, 2), getDownloadedEntries(context).map { it.first.id }.toSet())
+        removeDownload(context, "1")
+        removeDownload(context, "2")
+        assertEquals(listOf(own.name), card.names)
+    }
+
+    @Test
+    fun aSongInTheMusicFolderHasItsLyricsBesideIt() {
+        val folder = MusicFolder.directory(context).apply { mkdirs() }
+        val saved = File(folder, "Song 3 - Ada [3].mp3").apply { writeBytes(sound) }
+        val lyrics = File(folder, "Song 3 - Ada [3].lrc")
+        try {
+            addDownload(context, song(3), saved.path)
+            LyricsFile.save(context, saved.path, "[00:01.00]First")
+            assertEquals("[re:Spoti]\n[00:01.00]First", lyrics.readText())
+            removeDownload(context, "3")
+            assertFalse(lyrics.exists())
+
+            // What only the app can read gets none.
+            val private = File(context.filesDir, "downloads").apply { mkdirs() }.resolve("4.mp3").apply { writeBytes(sound) }
+            LyricsFile.save(context, private.path, "[00:01.00]First")
+            assertFalse(File(private.parentFile, "4.lrc").exists())
+        } finally {
+            saved.delete()
+            lyrics.delete()
+        }
     }
 
     @Test

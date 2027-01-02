@@ -59,7 +59,7 @@ object SongSources {
         /** The source returned a stream; [format] describes it and [ms] is the time the answer took. */
         data class Found(val format: String, val ms: Long) : State()
 
-        /** The source had no stream; [reason] is its own message or the host's. */
+        /** The source had no stream, for [reason], which is in the app's language already. */
         data class Missing(val reason: String) : State()
 
         /** The source was not asked, for the reason in [note]. */
@@ -175,7 +175,7 @@ object SongSources {
                     claimBuiltIn = { _, _ -> null },
                 )
             }
-        } ?: return State.Missing("No answer within ${CHECK_TIMEOUT_MS / 1000} s")
+        } ?: return State.Missing(Lang.format("No answer within {} s", CHECK_TIMEOUT_MS / 1000))
         val elapsed = System.currentTimeMillis() - started
         val answer = result.getOrElse { error ->
             return State.Missing(tidy(error.message ?: error.javaClass.simpleName))
@@ -186,7 +186,7 @@ object SongSources {
                 runCatching { stream?.streamFd?.close() }
                 runCatching { stream?.introPrefixFd?.close() }
                 if (answer.value.providerId != row.providerId) {
-                    State.Missing("Answered by ${DownloadSources.nameOf(answer.value.providerId)} instead")
+                    State.Missing(Lang.format("Answered by {} instead", DownloadSources.nameOf(answer.value.providerId)))
                 } else {
                     State.Found(formatOf(row.providerId, stream?.audio), elapsed)
                 }
@@ -196,18 +196,7 @@ object SongSources {
     }
 
     /** Why [providerId] had nothing, as [error] tells it, in a few words. */
-    internal fun reason(error: PluginHostError, providerId: String): String = tidy(reasonOf(error, providerId))
-
-    /** The most specific message in [error] for [providerId]. */
-    private fun reasonOf(error: PluginHostError, providerId: String): String {
-        val specific = when (error) {
-            is PluginHostError.PinnedUnavailable -> error.causeError?.let { reasonOf(it, providerId) } ?: error.userMessage
-            is PluginHostError.AllProvidersFailed ->
-                error.attempts.firstOrNull { it.providerId == providerId }?.error?.let { reasonOf(it, providerId) }
-            else -> error.userMessage
-        }
-        return specific?.takeIf { it.isNotBlank() } ?: error.message ?: error.javaClass.simpleName
-    }
+    internal fun reason(error: PluginHostError, providerId: String): String = SourceError.of(error, providerId).line
 
     /** Pins [song] to the source of [kind] for playback, as This song › Play this song from does. */
     fun pin(context: Context, song: SongsModel, kind: String) {
@@ -241,6 +230,16 @@ object SongSources {
         if (providerId == null) keepDownload(context, song, null)
         start { ok ->
             if (ok && providerId != null) keepDownload(context, song, providerId)
+            done(ok)
+        }
+    }
+
+    /** Downloads the recording [match], which the listener picked among the results of a search, as the file of [song]. */
+    internal fun downloadMatch(context: Context, song: SongsModel, match: SongsModel, done: (Boolean) -> Unit) {
+        if (!PluginRoutes.downloadRouted(song.url)) return done(false)
+        PluginRoutes.beginMatch(song.url, match)
+        SongPlayer.downloadSong(song, context.applicationContext) { ok ->
+            PluginRoutes.endRedownload(song.url)
             done(ok)
         }
     }

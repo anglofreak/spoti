@@ -51,6 +51,6 @@ internal object SlowSources {
         if (savedPlaybackPath(context, song, song.url) != null) return false
         val dispatcher = PluginRoutes.host()?.dispatcher ?: return false
         val track = PluginRoutes.descriptor(song, tier, pinned = false)
-        return DriveSongs.losslessSources(context, song, tier).any { !dispatcher.isKnownUnavailable(it, track) }
+        return DriveSongs.losslessSources(context, song, tier).any { !dispatcher.hasNoCopyFor(it, track) }
     }
 }

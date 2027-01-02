@@ -16,9 +16,10 @@ import android.graphics.ColorFilter;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
-import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.view.View;
+import androidx.core.graphics.PathParser;
+import com.music.spotui.ui.components.MenuGlyphs;
 
 final class SearchIcons extends Drawable {
     static final int BACK = 0;
@@ -29,6 +30,7 @@ final class SearchIcons extends Drawable {
     static final int CLEAR = 5;
     static final int ALBUM = 6;
     static final int ARTIST = 7;
+    static final int MICROPHONE = 8;
 
     private final int kind;
     private final int color;
@@ -36,7 +38,6 @@ final class SearchIcons extends Drawable {
     private final int size;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
-    private final RectF oval = new RectF();
 
     SearchIcons(int kind, int color) {
         this(kind, color, 0, 0xFF000000);
@@ -144,16 +145,27 @@ final class SearchIcons extends Drawable {
                 canvas.drawCircle(cx, cy, s * 0.08f, paint);
                 break;
             }
-            case ARTIST: {
-                stroke(line);
-                canvas.drawCircle(cx, cy - s * 0.12f, s * 0.15f, paint);
-                oval.set(cx - s * 0.3f, cy + s * 0.08f, cx + s * 0.3f, cy + s * 0.62f);
-                canvas.drawArc(oval, 180f, 180f, false, paint);
+            case ARTIST:
+                drawGlyph(canvas, cx, cy, s, MenuGlyphs.ARTIST_PERSON, MenuGlyphs.ARTIST_NOTE);
                 break;
-            }
+            case MICROPHONE:
+                drawGlyph(canvas, cx, cy, s, MenuGlyphs.MICROPHONE_HEAD, MenuGlyphs.MICROPHONE_STAND);
+                break;
             default:
                 break;
         }
+    }
+
+    /** Draws the lines [parts] of a mark of {@link MenuGlyphs}, [s] pixels large around ([cx], [cy]). */
+    private void drawGlyph(Canvas canvas, float cx, float cy, float s, String... parts) {
+        stroke(2f);
+        canvas.save();
+        canvas.translate(cx - s / 2f, cy - s / 2f);
+        canvas.scale(s / 24f, s / 24f);
+        for (String part : parts) {
+            canvas.drawPath(PathParser.createPathFromPathData(part), paint);
+        }
+        canvas.restore();
     }
 
     public void setAlpha(int alpha) {

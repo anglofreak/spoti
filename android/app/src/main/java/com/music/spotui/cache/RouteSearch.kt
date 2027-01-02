@@ -61,7 +61,7 @@ internal class RouteSearch(
     private val firstExternalId by lazy(LazyThreadSafetyMode.NONE) {
         rows.firstOrNull { row ->
             row.providerId != ProviderDefaults.DIRECT_ID && !row.isOrpheon && row.providerId !in excluded &&
-                !(pinnedId == null && host?.dispatcher?.isKnownUnavailable(row.providerId, track) == true) &&
+                !(pinnedId == null && host?.dispatcher?.hasNoCopyFor(row.providerId, track) == true) &&
                 host?.dispatcher?.servesNothing(row.providerId, tier) != true
         }?.providerId
     }
@@ -132,7 +132,7 @@ internal class RouteSearch(
         // A source that the app added itself runs in this process, so nothing has to be started for it.
         val extension = host.catalog.findById(providerId)
         if (extension == null && !PluginRoutes.isAddedSource(providerId)) return Step.Next
-        if (pinnedId == null && host.dispatcher.isKnownUnavailable(providerId, track)) return Step.Next
+        if (pinnedId == null && host.dispatcher.hasNoCopyFor(providerId, track)) return Step.Next
         restReason(host, providerId)?.let { return next(it) }
         val streams = PrefetchRoute.streamsOf(providerId, extension)
         if (isSpeculative && StreamKeeping.failedLately(streams, song.spotifyTrackId)) return next(FAILED)

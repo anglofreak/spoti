@@ -91,6 +91,7 @@ internal class BundleListing(
                 bundle?.manifest?.lossless ?: plugin.declaresLossless ?: entry?.lossless,
             ),
             browserCheck = AutomaticChecks.applies(plugin),
+            browserCheckPassed = AutomaticChecks.applies(plugin) && host.reportsSignedIn(plugin.pluginId) == true,
             setup = setup,
             setupNeeded = setupNeeded,
             // Only a browser check that was not accepted needs the listener; an extension whose

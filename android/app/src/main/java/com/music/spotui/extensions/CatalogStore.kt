@@ -13,6 +13,8 @@ package com.music.spotui.extensions
 import android.content.Context
 import android.util.Log
 import com.music.spotui.BuildConfig
+import com.music.spotui.orpheon.OrpheonPackage
+import com.music.spotui.orpheon.OrpheonRuntime
 import com.music.spotui.plugin.host.PluginHost
 import com.music.spotui.plugin.host.bundle.CatalogEntry
 import com.music.spotui.plugin.host.bundle.CatalogIndex
@@ -179,6 +181,16 @@ internal class CatalogStore(
         if (catalog?.isBundleRevoked("bundled:${copy.sha256}", copy.sha256) == true) return null
         val entry = catalog?.extensions?.firstOrNull { it.id == id && it.isAvailable }
         return copy.takeIf { entry == null || isNewerVersion(copy.version, entry.version) }
+    }
+
+    /** The entry with a newer version of [pkg], which was installed from the catalog, or null. */
+    fun newerEntry(pkg: OrpheonPackage): CatalogEntry? {
+        val catalog = current ?: return null
+        val entry = catalog.extensions.firstOrNull { it.id == OrpheonRuntime.PROVIDER_PREFIX + pkg.manifest.id } ?: return null
+        return entry.takeIf {
+            it.isAvailable && isNewerVersion(it.version, pkg.manifest.version) &&
+                OrpheonRuntime.installedFromCatalog(pkg) && catalog.isEntryValid(it, officialKeys(catalog))
+        }
     }
 
     /** Whether the catalog in use revokes the installed bundle [id]. */

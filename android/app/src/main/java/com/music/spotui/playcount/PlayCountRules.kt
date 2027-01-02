@@ -78,6 +78,12 @@ object PlayCountRules {
     /** [skipReason] when Android's Data Saver holds background data on a metered network. */
     const val REASON_DATA_SAVER = "Data Saver is on"
 
+    /**
+     * Spotify no longer accepts the saved login. The listener did not choose that, and the plays go
+     * out once they have logged in again.
+     */
+    const val REASON_SIGNED_OUT = "signed out by Spotify"
+
     /** The start of [skipReason] when Spotishit plays at a speed the page does not follow. */
     const val REASON_SPEED_PREFIX = "playback speed "
 
@@ -90,11 +96,11 @@ object PlayCountRules {
 
     /**
      * Whether a song left uncounted for [reason] may be sent later by Spotify Catchup: the
-     * connection or the playback speed kept the page from playing it, not a choice of the
+     * connection, the playback speed or an ended login kept the page from playing it, not a choice of the
      * listener (the setting, the battery mode, the account) or a source Spotify counts itself.
      */
     fun catchable(reason: String): Boolean =
-        reason == REASON_OFFLINE || reason == REASON_DATA_SAVER || reason.startsWith(REASON_SPEED_PREFIX)
+        reason == REASON_OFFLINE || reason == REASON_DATA_SAVER || reason == REASON_SIGNED_OUT || reason.startsWith(REASON_SPEED_PREFIX)
 
     /**
      * The same track started again from the beginning (repeat one, or a replay at its end). It stood

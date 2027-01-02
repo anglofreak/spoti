@@ -32,6 +32,7 @@ import com.music.spotui.plugin.host.PluginHost
 import com.music.spotui.plugin.host.dispatch.DispatcherEvent
 import com.music.spotui.plugin.host.media.HostIntroCache
 import com.music.spotui.plugin.host.registry.ProviderDefaults
+import com.music.spotui.desk.ComputerDirectProvider
 import com.music.spotui.stream.DirectProvider
 import com.music.spotui.stream.PlaybackAccounts
 import com.music.spotui.stream.PlaybackDownloadAuth
@@ -272,7 +273,7 @@ object SpotishitPlugins {
         val lowEnd = BackgroundBudget.lowEndDevice(application)
         created = PluginHost(
             context = application,
-            builtInProviders = listOf(DirectProvider()),
+            builtInProviders = listOf(DirectProvider(), ComputerDirectProvider(application)),
             dangerousHostProvider = { dangerousHost },
             timeoutConfig = HostTimeoutConfig(
                 bindConnectTimeoutMs = if (lowEnd) 12_000L else 8_000L,
@@ -427,7 +428,7 @@ object SpotishitPlugins {
                 }
             }
         }
-        ProviderBridge.install(PluginProviderBridge(created))
+        ProviderBridge.install(PluginProviderBridge(created).apply { wakeObservers() })
     }
 
     /**

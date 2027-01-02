@@ -33,11 +33,13 @@ import androidx.navigation.NavController;
 import androidx.navigation.NavDestination;
 import com.music.spotui.data.entity.SongsModel;
 import com.music.spotui.data.preferences.RecentItem;
+import com.music.spotui.library.FollowedArtists;
 import com.music.spotui.ui.components.SongMenu;
 import com.music.spotui.ui.extensions.OrpheonSearchFooter;
 import com.music.spotui.ui.nowplaying.NowPlayingPane;
 import com.music.spotui.ui.window.PageListView;
 import com.music.spotui.update.NetworkNotice;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -53,6 +55,7 @@ final class SearchPage {
     private final SearchHistory history;
     private final SearchActions actions;
     private final SearchRequests requests = new SearchRequests(this);
+    private final SearchLyrics lyrics;
     private final FrameLayout root;
     private final SearchHeader header;
     private final ListView list;
@@ -114,6 +117,7 @@ final class SearchPage {
         SearchStyle style = new SearchStyle(activity);
         history = new SearchHistory(host.context());
         actions = new SearchActions(this, history);
+        lyrics = new SearchLyrics(activity, this::render);
         header = new SearchHeader(activity, this, style);
         adapter = new SearchRowAdapter(activity, this, style);
         list = createList(style);
@@ -298,6 +302,7 @@ final class SearchPage {
     /** Takes the search away again and ends everything that belongs to it. */
     void close() {
         open = false;
+        lyrics.end();
         quietly(OrpheonSearchFooter::release);
         quietly(backPressed::remove);
         if (followed != null) {
@@ -490,10 +495,14 @@ final class SearchPage {
             return;
         }
         readPlayingSong();
+        if (mode != SearchMode.RESULTS) {
+            lyrics.end();
+        }
         // The filter can change with the rows, so what they are for is known only after them.
         List<SearchRow> rows = rows();
         String key = keyOfRows();
         adapter.show(rows);
+        askWhoIsFollowed(rows);
         // What extensions find stands under the results of a search, never under suggestions.
         OrpheonSearchFooter.setQuery(mode == SearchMode.RESULTS ? submitted : "");
         if (!key.equals(shownKey)) {
@@ -509,6 +518,19 @@ final class SearchPage {
             waitingPlace = null;
         }
         showProgress();
+    }
+
+    /** One question for all the artists of [rows]; an answer of the last minutes is used again. */
+    private void askWhoIsFollowed(List<SearchRow> rows) {
+        List<String> artists = new ArrayList<>();
+        for (SearchRow row : rows) {
+            if (!row.followId.isEmpty()) {
+                artists.add(row.followId);
+            }
+        }
+        if (!artists.isEmpty()) {
+            FollowedArtists.look(activity, artists);
+        }
     }
 
     private String keyOfRows() {
@@ -534,8 +556,15 @@ final class SearchPage {
                 SearchApi.Page results = SearchApi.cachedFull(SearchApi.norm(submitted));
                 boolean offline = isOffline();
                 showFilters(offline ? null : results);
+                // The lyrics follow behind the results of every kind, so they wait for these.
+                boolean withLyrics = results != null && filter == SearchFilter.TOP;
                 yield SearchRows.results(
-                        submitted, results, filter, offline, requests.resultsFailed());
+                        submitted,
+                        results,
+                        filter,
+                        offline,
+                        requests.resultsFailed(),
+                        withLyrics ? lyrics.of(submitted, offline) : List.of());
             }
         };
     }
@@ -580,6 +609,11 @@ final class SearchPage {
 
     void showProgress() {
         header.showProgress(requests.isLoading(mode, text, submitted));
+    }
+
+    /** Puts the cursor behind what the field holds. */
+    void typeAgain() {
+        showKeyboard();
     }
 
     private void showKeyboard() {

@@ -11,6 +11,7 @@
 
 package com.music.spotui.playcount
 
+import com.music.spotui.abloop.AbLoops
 import com.music.spotui.connect.ConnectCommand
 import com.music.spotui.connect.ConnectCommandType
 import com.music.spotui.connect.ConnectPauseReason
@@ -102,6 +103,9 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
     /** Since when the page has been loading the song it is on (elapsed time), or 0. */
     private var pageLoadingSince = 0L
 
+    /** When the page last failed to load (elapsed time), or 0. The next song does not load it again at once. */
+    private var loadFailedAt = 0L
+
     /** Since when the page has no longer been the active device (elapsed time), or 0. */
     private var idleSince = 0L
 
@@ -132,6 +136,12 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
 
     /** When a paused advertisement item on the page was last resumed (elapsed time), or 0. */
     private var adResumedAt = 0L
+
+    /** Until when Spotify's own state right after an advertisement item is not followed on Spotishit. */
+    private var adRecoverUntil = 0L
+
+    private fun adHolding(now: Long): Boolean =
+        PlayCountRules.waitForAd(lastPage?.ad == true || (adSince > 0L && now - adSince < PlayCountRules.LAND_MS), adSince, now)
 
     /** True while the page holds the account's playback for Spotishit's song. Read by Connect on its own thread. */
     @Volatile
@@ -186,6 +196,7 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
         val open = page?.takeIf { it.loaded } ?: return
         open.destroy()
         onPageGone("the account changed", signedOut = false)
+        loadFailedAt = 0L
     }
 
     /** Spotishit's player ticked while counting is off. The page was released and closed before (see [switchOff]). */
@@ -213,7 +224,8 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
             (w0 == null || w0.trackId != trackId ||
                 (!landed && startingSince > 0L && tickAt - startingSince < PlayCountRules.START_ALLOWANCE_MS) ||
                 (landed && tickAt - lastStartAt < PlayCountRules.RESUME_ALLOWANCE_MS))
-        val restarted = trackId != null && lastLocalTrack == trackId &&
+        // A part of a song that is repeated belongs to one play of it.
+        val restarted = trackId != null && lastLocalTrack == trackId && !AbLoops.holdsSong() &&
             PlayCountRules.restarted(
                 lastLocalPositionMs, lastLocalEndMs, snapshot.positionMs, playedSinceSample(tickAt),
                 nextRow = snapshot.queueIndex == lastLocalRow + 1,
@@ -242,7 +254,8 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
         // A paused song (for example the one restored at start-up) does not load the page; it is
         // loaded once the song plays. While Spotify Catchup sends a play on the page, a paused
         // song leaves the page alone.
-        if (!playing && (page?.loaded != true || lent)) {
+        val resting = page?.loaded != true && loadFailedAt > 0L && host.elapsed() - loadFailedAt < LOAD_AGAIN_MS
+        if (resting || (!playing && (page?.loaded != true || lent))) {
             rememberLocal(id, snapshot)
             return
         }
@@ -275,7 +288,7 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
             } else if (playing) {
                 startsAgain = restarted
                 queueStart(maxOf(PlayCountRules.START_DELAY_MS, if (restarted) untilPageLoops() else 0L))
-            } else if (shown?.paused == false) {
+            } else if (shown?.paused == false && !shown.ad) {
                 control("pause")
             }
             return
@@ -288,10 +301,10 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
             }
             return
         }
-        // The page became ready (or got its device id) after the song started: it starts now.
-        if (playing && w.playing && !landed && starts == 0 && !startQueued) queueStart(0L)
-
         val now = host.elapsed()
+        // The page became ready (or got its device id) after the song started: it starts now.
+        if (playing && w.playing && !landed && starts == 0 && !startQueued && !adHolding(now)) queueStart(0L)
+
         if (!playing && w.playing && focusTakenByPage(snapshot, now)) {
             // The page asked for audio focus as it started, which paused Spotishit. The page is
             // muted to prevent that; if it happens anyway Spotishit resumes once for the track.
@@ -303,7 +316,7 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
         if (playing != w.playing) {
             w.playing = playing
             if (playing) {
-                if (landed && mayControl()) {
+                if (landed && lastPage?.ad != true && mayControl()) {
                     lastStartAt = now
                     echo(PlayCountRules.ECHO_MS)
                     log("resumed on Spotify at ${snapshot.positionMs} ms")
@@ -316,11 +329,11 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
                 }
             } else {
                 cancelStart()
-                if (landed && mayControl()) {
+                if (landed && lastPage?.ad != true && mayControl()) {
                     echo(PlayCountRules.ECHO_MS)
                     log("paused on Spotify")
                     control("pause")
-                } else if (landed) {
+                } else if (landed && lastPage?.ad != true) {
                     // Another device took playback over. A later play starts the song on the page again.
                     log("playback moved to another device; the page is left as it is")
                     landed = false
@@ -415,21 +428,29 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
             else -> pageLoadingSince
         }
         if (state.active != false) idleSince = 0L else if (idleSince == 0L) idleSince = now
-        if (state.ad && before?.ad != true) {
-            adSince = now
-            log("advertisement item on the page")
-        } else if (!state.ad && before?.ad == true) {
-            log("advertisement item over after ${(now - adSince) / 1000} s")
+        // Spotify's state names the advertisement item a moment before the page shows it. A report of
+        // the earlier song in between does not mean that the item is over.
+        val endedAd = !state.ad && (before?.ad == true || (adSince > 0L &&
+            (now - adSince >= AD_SHOWN_MS || (state.uri == w?.uri && state.uri != before?.uri))))
+        if (state.ad) {
+            if (adSince == 0L) adSince = now
+            if (before?.ad != true) log("advertisement item on the page")
+            ownStarts.holdForAd(now)
+            landed = false
+        } else if (endedAd) {
+            if (before?.ad == true) log("advertisement item over after ${(now - adSince) / 1000} s")
             adSince = 0L
+            ownStarts.holdForAd(now)
+            adRecoverUntil = now + AD_RECOVER_MS
         }
         if (w == null || (!w.playing && state.uri != w.uri)) {
             // Spotishit plays nothing, yet the page plays: another app may just have sent playback to
             // the page's device, and that command is being run on Spotishit's player. If Spotishit
             // has not taken the song over shortly, the page is paused so it never plays on its own.
             // A song that nobody asked for came from a start that was overtaken by a pause.
-            if (!state.paused && !state.ad && state.active == true) {
+            if (!state.paused && !state.ad && (state.active == true || (endedAd && state.active != false))) {
                 host.removeCallbacks(strayCheck)
-                host.postDelayed(strayCheck, if (w == null || now < graceUntil) STRAY_MS else 0L)
+                host.postDelayed(strayCheck, if (!endedAd && (w == null || now < graceUntil)) STRAY_MS else 0L)
             }
             if (w == null) return
         }
@@ -438,9 +459,7 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
             // item that was paused (for example together with the song before it) would hold
             // every later start, so the songs would play in Spotishit only and be left to Spotify
             // Catchup. While Spotishit plays, such an item is resumed; the page plays it muted.
-            if (state.paused && w.playing && now >= echoUntil &&
-                PlayCountRules.resumeAd(now, adResumedAt)
-            ) {
+            if (state.paused && w.playing && PlayCountRules.resumeAd(now, adResumedAt)) {
                 adResumedAt = now
                 log("advertisement item paused on the page: resumed so the song can follow")
                 control("resume")
@@ -453,13 +472,17 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
         if (state.uri == w.uri && !state.paused && here && !isPlayBefore(state)) {
             // A song the page came to without a start needs none any more.
             if (starts == 0) starts = 1
+            if (failedTrackId == w.trackId) failedTrackId = null
             cancelStart()
             if (!landed) {
                 landed = true
                 startsAgain = false
                 startingSince = 0L
+                adRecoverUntil = 0L
+                if (endedAd) echo(PlayCountRules.ECHO_MS)
                 host.removeCallbacks(landCheck)
                 log("${w.uri} plays on Spotify")
+                borrower.onSongPlayed()
             }
             landedUri = w.uri
             endedUri = null
@@ -482,6 +505,17 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
             host.removeCallbacks(stoppedCheck)
             host.removeCallbacks(endCheck)
             host.postDelayed(endCheck, 0L)
+            return
+        }
+        if (endedAd && w.playing) {
+            if (leaveCounted()) return
+            val waitForTransition = starts > 0 && state.uri == null
+            failedTrackId = null
+            landed = false
+            starts = 0
+            if (startingSince == 0L) startingSince = now
+            if (!state.paused && state.uri != null && state.uri != w.uri) control("pause")
+            queueStart(if (waitForTransition) PlayCountRules.START_DELAY_MS else 0L)
             return
         }
         if (endedUri == w.uri && state.uri == w.uri) return
@@ -814,13 +848,23 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
      * is followed when it disagrees with Spotishit, however soon after a start or a seek it comes.
      */
     private fun followState(received: TrackPlaybackCommand, now: Long) {
+        if (received.ad) {
+            if (adSince == 0L) adSince = now
+            ownStarts.holdForAd(now)
+            log("track-playback state ${received.uri} paused=${received.paused} ad=true ${received.trace}")
+            return
+        }
         val shownBefore = lastPage
-        val nearEnd = shownBefore != null && shownBefore.durationMs > 0L &&
+        val nearEnd = shownBefore != null && !shownBefore.ad && shownBefore.durationMs > 0L &&
             shownBefore.positionAt(host.clock(), pageRate) >= shownBefore.durationMs - 5_000L
+        // The item Spotify announced never showed on the page.
+        if (adSince > 0L && lastPage?.ad != true && now - adSince >= AD_SHOWN_MS) adSince = 0L
         val state = TrackPlaybackCommand.withMove(received, lastTrackState, nearEnd)
         lastTrackState = state
-        askedUri = state.uri.takeIf { !state.paused }
-        askedAt = now
+        if (adSince == 0L && (now >= adRecoverUntil || state.uri == want?.uri)) {
+            askedUri = state.uri.takeIf { !state.paused }
+            askedAt = now
+        }
         log("track-playback state ${state.uri} paused=${state.paused} seek=${state.seekToMs} move=${state.move} ${state.trace}")
         if (now < commandUntil) return
         val w = want
@@ -845,6 +889,15 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
                 return
             }
             OwnStarts.Match.NONE -> Unit
+        }
+        if (adSince > 0L || (now < adRecoverUntil && !landed)) {
+            // While an advertisement item runs or has just ended, Spotify's own transition back to
+            // a track (often the song from before the break, or from position 0) is not a command
+            // from another app.
+            if (!state.transportOnly) {
+                log("state after an advertisement item (${state.uri}): not followed")
+                return
+            }
         }
         val snapshot = host.currentSnapshot() ?: return
         // Without a mirrored song only a request to play is followed (another app sent playback
@@ -920,6 +973,8 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
 
     override fun onPageGone(reason: String, signedOut: Boolean) {
         log("page closed: $reason")
+        // A page that never got as far as its device did not load.
+        loadFailedAt = if (deviceId == null) host.elapsed() else 0L
         if (lent) {
             lent = false
             page = null
@@ -1080,6 +1135,16 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
             return
         }
         if (leaveCounted()) return
+        val now = host.elapsed()
+        if (adHolding(now)) {
+            // An advertisement item is already on the page. Sending a start during it schedules
+            // another advertisement item and uses up a try; the song is started once it ends.
+            ownStarts.holdForAd(now)
+            setHolds(true)
+            host.removeCallbacks(landCheck)
+            host.postDelayed(landCheck, PlayCountRules.LAND_MS)
+            return
+        }
         val shown = lastPage
         if (shown != null && PlayCountRules.stopsBeforeStart(shown.uri, w.uri, landedUri, shown.ad, shown.paused, first = starts == 0)) {
             log("the page plays ${shown.uri}: paused before the start")
@@ -1148,9 +1213,10 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
         val w = want ?: return
         if (landed || !w.playing) return
         val now = host.elapsed()
-        if (PlayCountRules.waitForAd(lastPage?.ad == true, adSince, now)) {
+        if (adHolding(now)) {
             // The player put an advertisement item before the track. Starting the track again
             // would only schedule the item again, so the start waits for the item to end.
+            ownStarts.holdForAd(now)
             host.removeCallbacks(landCheck)
             host.postDelayed(landCheck, PlayCountRules.LAND_MS)
             return
@@ -1174,7 +1240,7 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
         val w = want
         if (w != null) {
             log("stopped: $reason")
-            if (pausePage && (landed || starts > 0)) {
+            if (pausePage && (landed || starts > 0) && lastPage?.ad != true) {
                 echo(PlayCountRules.ECHO_MS)
                 control("pause")
             }
@@ -1259,6 +1325,7 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
         pageLoadingSince = 0L
         idleSince = 0L
         adSince = 0L
+        adRecoverUntil = 0L
         loopedAt = 0L
         refusedAt = 0L
     }
@@ -1319,6 +1386,15 @@ internal class SongMirror(private val host: MirrorHost, private val borrower: Pa
 
         /** A focus loss this soon after a start of the page may have come from the page. */
         const val FOCUS_WINDOW_MS = 5_000L
+
+        /** The page shows an advertisement item that Spotify's state named within this time. */
+        const val AD_SHOWN_MS = 2_000L
+
+        /** How long after an advertisement item ends Spotify's own transition state is not followed. */
+        const val AD_RECOVER_MS = 5_000L
+
+        /** A page that did not load is asked for again at the earliest after this long. */
+        const val LOAD_AGAIN_MS = 10_000L
 
         /** How long the page may play without a mirrored song before it is paused. */
         const val STRAY_MS = 4_000L

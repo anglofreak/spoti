@@ -1264,7 +1264,7 @@ class RegistryAndDispatcherTest {
                             displayName = "NoteBurner",
                             versionName = "1.0.0",
                             versionCode = 1L,
-                            author = "Spoti Contributors",
+                            author = "Spotishit Contributors",
                             description = "Test fixture",
                             apiVersion = PluginContract.API_VERSION,
                             minHostApiVersion = PluginContract.MIN_SUPPORTED_HOST_API_VERSION,

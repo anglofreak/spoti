@@ -14,6 +14,7 @@ package com.music.spotui.di
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
+import com.music.spotui.connect.RemoteFollow
 import com.music.spotui.data.preferences.RestoredPlaybackSession
 import com.music.spotui.data.preferences.hasStoredPlaybackSession
 import com.music.spotui.data.preferences.loadLastPlaybackSession
@@ -69,13 +70,26 @@ internal object SessionStartup {
         val started = SystemClock.elapsedRealtime()
         val restored = runCatching { load(context) }
             .onFailure { Log.w(TAG, "Stored session not read", it) }
-            .getOrNull() ?: return
-        apply(state, restored)
+            .getOrNull()
+        if (restored != null) apply(state, restored)
+        com.music.spotui.room.RoomSession.recoverOwnQueueIfNeeded(context, state)
+        if (restored == null) return
         Log.i(
             TAG,
             "Stored session restored in ${SystemClock.elapsedRealtime() - started} ms, " +
                 "${state.queue.value.size} queue entries",
         )
+    }
+
+    /**
+     * Stops the music and forgets the last song and its list, because the person who chose them has
+     * left this TV. What another device of the account plays goes on there. Main thread.
+     */
+    fun forget(context: Context) {
+        RemoteFollow.release()
+        SongPlayer.stopAndForget()
+        CurrentSongState.shared?.forget(context)
+        Log.i(TAG, "The last song was forgotten")
     }
 
     /** What a Play may do when nothing is queued; see [playWithEmptyQueue]. */

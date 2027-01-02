@@ -19,13 +19,16 @@ import android.view.View;
 import androidx.navigation.NavController;
 import com.music.spotui.data.entity.SongsModel;
 import com.music.spotui.data.preferences.LikedSongPrefKt;
+import com.music.spotui.playlistedit.Added;
 import com.music.spotui.data.preferences.RecentItem;
 import com.music.spotui.data.preferences.RecentItemsPrefKt;
 import com.music.spotui.di.SongPlayer;
 import com.music.spotui.podcast.EpisodePages;
 import com.music.spotui.ui.components.SaveSheet;
+import com.music.spotui.ui.components.SongTapAsk;
 import com.music.spotui.ui.navigation.RoutesKt;
 import com.music.spotui.ui.viewmodel.SearchViewModel;
+import kotlin.Unit;
 
 /** What the rows of an opened search do: play, save and open pages. */
 final class SearchActions {
@@ -54,9 +57,7 @@ final class SearchActions {
             case SearchApi.QUERY -> page.submit(hit.title);
             case SearchApi.TRACK -> {
                 SongsModel song = SearchSongs.of(hit);
-                history.add(SearchSongs.recent(song));
-                page.hideKeyboard();
-                play(song);
+                playTapped(song, SearchSongs.recent(song));
             }
             case SearchApi.EPISODE -> {
                 SongsModel episode = SearchSongs.of(hit);
@@ -64,8 +65,7 @@ final class SearchActions {
                 goTo(EpisodePages.route(episode));
             }
             case SearchApi.ARTIST -> {
-                String key = hit.id.isEmpty() ? hit.title : hit.id;
-                history.add(SearchSongs.recent("artist", key, hit.title, "", hit.image));
+                history.add(SearchSongs.recentArtist(hit));
                 goTo(RoutesKt.artistRoute(hit.title, hit.id));
             }
             case SearchApi.ALBUM -> {
@@ -104,6 +104,10 @@ final class SearchActions {
     private void openRecent(RecentItem recent) {
         String name = recent.getName();
         String key = recent.getKey();
+        if ("song".equals(recent.getType()) && !SearchSongs.isEpisode(recent)) {
+            playTapped(SearchSongs.of(recent), recent);
+            return;
+        }
         history.add(recent);
         switch (recent.getType()) {
             case "artist" -> goTo(RoutesKt.artistRoute(name, RecentItemsPrefKt.getCatalogId(recent)));
@@ -113,16 +117,7 @@ final class SearchActions {
                             RoutesKt.albumRoute(
                                     name, recent.getSinger(), "", RecentItemsPrefKt.getCatalogId(recent)));
             case "playlist" -> goTo(RoutesKt.playlistRoute(key, name));
-            case "song" -> {
-                SongsModel song = SearchSongs.of(recent);
-                if (SearchSongs.isEpisode(recent)) {
-                    goTo(EpisodePages.route(song));
-                    return;
-                }
-                page.hideKeyboard();
-                play(song);
-                page.recentsChanged();
-            }
+            case "song" -> goTo(EpisodePages.route(SearchSongs.of(recent)));
             default -> {
                 // An entry of a newer version of the app, of which nothing is known.
             }
@@ -153,10 +148,21 @@ final class SearchActions {
         play(song);
     }
 
+    /** Plays [song], or asks first when the listener wants that, and keeps it in the history as [recent]. */
+    private void playTapped(SongsModel song, RecentItem recent) {
+        SongTapAsk.INSTANCE.handle(song, () -> {
+            history.add(recent);
+            page.hideKeyboard();
+            play(song);
+            page.recentsChanged();
+            return Unit.INSTANCE;
+        });
+    }
+
     private void play(SongsModel song) {
         SearchViewModel viewModel = page.host().viewModel();
         viewModel.startRadioFromSong(song);
-        SongPlayer.playChosen(song.getUrl(), page.host().context());
+        SongPlayer.playPicked(song.getUrl(), page.host().context());
         viewModel.updateSongState(
                 song.getCoverUri(),
                 song.getTitle(),
@@ -168,9 +174,28 @@ final class SearchActions {
         page.nowPlays(song.getId());
     }
 
-    boolean isLiked(int songId) {
-        return songId != 0
-                && LikedSongPrefKt.isSongLiked(page.host().context(), String.valueOf(songId));
+    /** Adds the song or episode of [row] to the queue, as a swipe does in the other lists of songs. */
+    void addToQueue(SearchRow row) {
+        SongsModel song = row.song();
+        if (song != null) {
+            page.host().viewModel().addToQueue(song);
+        }
+    }
+
+    /** Whether the song of [row] is in Liked Songs or in a playlist of the listener. */
+    boolean isAdded(SearchRow row) {
+        if (row.songId == 0) {
+            return false;
+        }
+        if (LikedSongPrefKt.isSongLiked(page.host().context(), String.valueOf(row.songId))) {
+            return true;
+        }
+        SongsModel song = row.song();
+        if (song == null) {
+            return false;
+        }
+        Added.ask(song.getSpotifyTrackId());
+        return Added.known(song.getSpotifyTrackId());
     }
 
     /** A tap on a row's save button: likes the song and shows where it is saved. */

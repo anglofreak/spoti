@@ -21,7 +21,11 @@ import com.music.spotui.data.entity.AlbumsModel
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.di.PlaybackTransitionGuard
 import com.music.spotui.di.SongPlayer
+import com.music.spotui.hide.HiddenSongs
+import com.music.spotui.hide.HideActions
+import com.music.spotui.play.RadioSeed
 import com.music.spotui.preview.PlaylistPreviews
+import com.music.spotui.downloads.DownloadedAlbums
 import com.music.spotui.stream.DownloadPanel
 import com.music.spotui.stream.Lang
 import com.music.spotui.stream.NativePrefetch
@@ -44,6 +48,9 @@ internal class AlbumActions(
     private var savedIds: Set<Int>? = null
     private var skipUnavailable = false
 
+    /** The songs hidden in this album are found without its id, which can still be on its way. */
+    private val hideIn: String get() = HiddenSongs.ANY_ALBUM
+
     fun shows(album: ShownAlbum, library: AlbumInLibrary, savedIds: Set<Int>?, skipUnavailable: Boolean) {
         this.album = album
         this.library = library
@@ -60,42 +67,59 @@ internal class AlbumActions(
             model.setPlaying(false)
         } else if (current) {
             model.setPlaying(true)
-        } else if (songs.isNotEmpty()) {
+        } else if (songs.isNotEmpty() && HiddenSongs.anyPlays(hideIn, songs)) {
+            val hidden = HiddenSongs.hiddenIn(hideIn)
             model.updateQueue(songs)
-            val first = PlaybackTransitionGuard.startIndex(songs, skipUnavailable).coerceAtLeast(0)
+            val first = PlaybackTransitionGuard.startIndex(songs, skipUnavailable, hidden = hidden).takeIf { it >= 0 }
+                ?: songs.indexOfFirst { it.spotifyTrackId !in hidden }
             start(songs[first], first)
         }
     }
 
     /** Plays row [index] of the rows [shown], or the next one that can play. */
     fun playRow(shown: List<SongsModel>, index: Int) {
-        val target = PlaybackTransitionGuard.tapIndex(shown, index, skipUnavailable) ?: return
-        model.updateQueue(shown)
-        start(shown[target], target)
+        val target = PlaybackTransitionGuard.tapIndex(shown, index, skipUnavailable, HiddenSongs.hiddenIn(hideIn)) ?: return
+        val picked = shown[target]
+        com.music.spotui.ui.components.SongTapAsk.handle(picked) {
+            model.updateQueue(shown)
+            start(picked, target, picked = true)
+        }
     }
 
-    private fun start(song: SongsModel, index: Int) {
+    private fun start(song: SongsModel, index: Int, picked: Boolean = false) {
         model.updateSongState(song.coverUri, song.title, song.singer, true, song.id, index, album.name)
-        SongPlayer.playChosen(song.url, context)
+        if (picked) SongPlayer.playPicked(song.url, context) else SongPlayer.playChosen(song.url, context)
         NativePrefetch.row(song)
     }
 
     fun queue(song: SongsModel) = player.addToQueue(song)
 
-    fun queueAll(songs: List<SongsModel>) = player.addAllToQueue(songs)
+    /** Adds the songs the listener checked, hidden ones too. */
+    fun queueChosen(songs: List<SongsModel>) = player.addAllToQueue(songs)
 
-    fun download() = DownloadPanel.show(context, album.songs, savedIds, title = album.name)
+    /** Adds the whole album without the songs hidden in it. */
+    fun queueAll(songs: List<SongsModel>) {
+        if (HiddenSongs.anyPlays(hideIn, songs)) player.addAllToQueue(HiddenSongs.without(hideIn, songs))
+    }
+
+    /** Shows [song] in the album again. */
+    fun showAgain(song: SongsModel) = HideActions.show(context, hideIn, song)
+
+    fun download() {
+        DownloadedAlbums.note(context, album.id, album.songs)
+        DownloadPanel.show(context, album.songs, savedIds, title = album.name)
+    }
 
     fun toggleSaved() = library.toggle(context, album)
 
     fun share() {
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, "https://open.spotify.com/album/${album.id}")
-            putExtra(Intent.EXTRA_SUBJECT, album.name)
-        }
-        runCatching { context.startActivity(Intent.createChooser(send, Lang.t("Share"))) }
-            .onFailure { AppNotice.error(Lang.t("No app can share this link")) }
+        com.music.spotui.share.ShareSheet.openItem(
+            kind = com.music.spotui.share.ShareTarget.KIND_ALBUM,
+            title = album.name,
+            subtitle = album.artistLine,
+            coverUrl = album.cover,
+            link = "https://open.spotify.com/album/${album.id}",
+        )
     }
 
     /** Opens the previews of the songs; the album's own feed of them is only for its own order, [ordered]. */
@@ -107,6 +131,8 @@ internal class AlbumActions(
             source = PlaylistPreviews.Source(SpotifyWatchFeed.ALBUM, album.id, ordered = ordered).takeIf { album.id.isNotBlank() },
         ),
     )
+
+    fun openRadio() = player.goToRadio(RadioSeed.album(album.id, album.name)) { navController.navigate(it) }
 
     fun openArtist(artist: AlbumArtist) = navController.navigate(artistRoute(artist.name, artist.id))
 

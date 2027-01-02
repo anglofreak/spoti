@@ -14,9 +14,13 @@ package com.music.spotui.stream;
 import android.content.Context;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
+import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import androidx.core.view.ViewCompat;
+import com.music.spotui.abloop.AbLoopMarkers;
+import com.music.spotui.abloop.AbLoops;
 import com.music.spotui.ui.components.Haptics;
 import java.util.Locale;
 
@@ -27,8 +31,8 @@ import java.util.Locale;
 final class SongCard extends GlassCard {
     private static final String TAG = "spotishit_song_card";
 
-    /** The slider has two steps for each decibel from -12 to 12. */
-    private static final int VOLUME_STEPS = 48;
+    /** The slider begins with silence and then has two steps for each decibel from -12 to 12. */
+    private static final int VOLUME_STEPS = 49;
 
     private static final float LOWEST_DB = -12f;
 
@@ -39,6 +43,8 @@ final class SongCard extends GlassCard {
     private final SeekBar volumeBar;
     private final LinearLayout trims;
     private final TextView trimHint;
+    private final TextView loopCaption;
+    private final LinearLayout loops;
     private final LinearLayout sources;
     private final LinearLayout blocks;
 
@@ -67,6 +73,8 @@ final class SongCard extends GlassCard {
         trims = addRow(8);
         trimHint = PlaybackSettingsUi.text(context, trimHint(false), 12, 0, CardStyle.DIM);
         addView(trimHint, CardStyle.below(context, 8));
+        loopCaption = addCaption("Repeat a part", 16);
+        loops = addRow(8);
         addCaption("Play this song from", 16);
         sources = addRow(8);
         addCaption("Never play", 16);
@@ -102,6 +110,7 @@ final class SongCard extends GlassCard {
         setAlpha(track == null ? 0.6f : 1f);
         syncVolume();
         syncTrims();
+        syncLoop();
         syncSources();
         syncBlocks();
     }
@@ -109,8 +118,11 @@ final class SongCard extends GlassCard {
     /** What is kept for the song [now], in the form that {@link #shown} compares. */
     private String savedState(PlayingSong now) {
         if (now.track == null) return "";
+        AbLoopMarkers loop = AbLoops.markers();
         return String.join(
                 "|",
+                String.valueOf(loop),
+                String.valueOf(loop != null || AbLoops.possible()),
                 Tune.prefs(context).getString("trim:" + now.track, ""),
                 Tune.pin(context, now.track),
                 String.valueOf(Tune.blockedTrack(context, now.track)),
@@ -139,7 +151,7 @@ final class SongCard extends GlassCard {
 
     private void syncVolume() {
         syncing = true;
-        volumeBar.setProgress(Math.round((savedGain() - LOWEST_DB) * 2));
+        volumeBar.setProgress(stepOf(savedGain()));
         volumeBar.setEnabled(track != null);
         syncing = false;
         showVolume();
@@ -147,16 +159,23 @@ final class SongCard extends GlassCard {
 
     private void setVolume(int position) {
         if (syncing || track == null) return;
-        if (position == VOLUME_STEPS / 2)
+        if (position == stepOf(0))
             Haptics.play(volumeBar, HapticFeedbackConstants.CLOCK_TICK);
-        Tune.setGain(context, track, position / 2f + LOWEST_DB);
+        Tune.setGain(context, track, position == 0 ? Tune.MUTED : (position - 1) / 2f + LOWEST_DB);
         showVolume();
+    }
+
+    private static int stepOf(float gain) {
+        return gain <= Tune.MUTED ? 0 : Math.round((gain - LOWEST_DB) * 2) + 1;
     }
 
     private void showVolume() {
         gain = savedGain();
-        String text = gain == 0 ? "Normal" : String.format(Locale.ROOT, "%+.1f dB", gain);
+        String text =
+                gain == 0 ? "Normal"
+                        : gain <= Tune.MUTED ? "Muted" : String.format(Locale.ROOT, "%+.1f dB", gain);
         Lang.setText(volume, text);
+        ViewCompat.setStateDescription(volumeBar, Lang.t(text));
     }
 
     // ---- Start and end ----
@@ -207,6 +226,38 @@ final class SongCard extends GlassCard {
         } else {
             SettingsRows.toast(context, "Play to the end point first");
         }
+        refresh();
+    }
+
+    // ---- A repeated part ----
+
+    /** The part that is repeated until the song changes. It is not offered where the app cannot move in the song. */
+    private void syncLoop() {
+        AbLoopMarkers loop = track == null ? null : AbLoops.markers();
+        boolean offered = track != null && (loop != null || AbLoops.possible());
+        loopCaption.setVisibility(offered ? VISIBLE : GONE);
+        ((View) loops.getParent()).setVisibility(offered ? VISIBLE : GONE);
+        loops.removeAllViews();
+        if (!offered) return;
+        String from = loop == null ? "From here" : Lang.format("From {}", Tune.clock(loop.getStartMs()));
+        Long end = loop == null ? null : loop.getEndMs();
+        String to = end == null ? "To here" : Lang.format("To {}", Tune.clock(end));
+        addTo(loops, chip(SoundIcons.CUT, from, loop != null, this::changeLoopStart));
+        addTo(loops, chip(SoundIcons.RESET, to, end != null, this::changeLoopEnd));
+    }
+
+    /** Ends the repetition, or lets the repeated part begin where the song plays now. */
+    private void changeLoopStart() {
+        if (AbLoops.markers() != null) AbLoops.clear();
+        else AbLoops.markA();
+        refresh();
+    }
+
+    /** Lets the song go on again, or lets the repeated part end where the song plays now. */
+    private void changeLoopEnd() {
+        AbLoopMarkers loop = AbLoops.markers();
+        if (loop != null && loop.isLooping()) AbLoops.clearB();
+        else if (!AbLoops.markB()) SettingsRows.toast(context, "Play to the end point first");
         refresh();
     }
 

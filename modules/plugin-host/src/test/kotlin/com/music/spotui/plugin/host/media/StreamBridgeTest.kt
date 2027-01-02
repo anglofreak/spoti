@@ -573,7 +573,7 @@ class StreamBridgeTest {
 
     @Test
     fun urlStreamInjectsHeadersIntoHttpDataSourceFactory() {
-        val bridged = PluginStreamBridge(defaultUserAgent = "Spoti/1.0").bridge(
+        val bridged = PluginStreamBridge(defaultUserAgent = "Spotishit/1.0").bridge(
             pluginId = "org.example.url",
             streamResult = StreamResult(
                 status = PluginContract.StreamStatus.OK,

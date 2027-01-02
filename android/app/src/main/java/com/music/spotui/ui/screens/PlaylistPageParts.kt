@@ -53,6 +53,7 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.unit.IntOffset
+import com.music.spotui.ui.window.backgroundToEdge
 import kotlin.math.roundToInt
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -98,6 +99,7 @@ import com.music.spotui.playlistedit.onAccent
 import com.music.spotui.stream.Lang
 import com.music.spotui.ui.components.AppModalBottomSheet
 import com.music.spotui.ui.components.ListDownloadButton
+import com.music.spotui.ui.components.MenuGlyphs
 import com.music.spotui.ui.drive.DriveList
 import com.music.spotui.ui.components.PreviewCard
 import com.music.spotui.ui.components.SpotifyShuffleModeMenu
@@ -318,6 +320,7 @@ internal fun PlaylistControlRow(
     onPreview: () -> Unit = {},
     showShare: Boolean = true,
     showDownload: Boolean = true,
+    showAlbumShuffle: Boolean = true,
     drive: DriveList? = null,
     leading: (@Composable () -> Unit)? = null,
 ) {
@@ -333,13 +336,15 @@ internal fun PlaylistControlRow(
         }
         leading?.invoke()
         if (showDownload) ListControl(songs, downloaded, downloadDescription, onDownload)
-        if (drive != null) ListControl(songs, drive.held, "Download to Drive", drive.onClick, inDrive = true)
+        if (drive != null) {
+            ListControl(songs, drive.held, "Download to Drive", drive.onClick, inDrive = true)
+        }
         if (showShare) {
             Spacer(Modifier.width(4.dp))
             PressableIcon(PlaylistGlyphs.Share, Lang.t("Share"), size = 27.dp, onClick = onShare)
         }
         Spacer(Modifier.weight(1f))
-        SpotifyShuffleModeMenu(mode = shuffleMode, onModeChange = onShuffleModeChange, size = 26.dp)
+        SpotifyShuffleModeMenu(mode = shuffleMode, onModeChange = onShuffleModeChange, size = 26.dp, showAlbumShuffle = showAlbumShuffle)
         Spacer(Modifier.width(16.dp))
         PlaylistPlayCircle(
             playing = playing,
@@ -469,7 +474,7 @@ internal fun PinnedToolChips(
         Modifier
             .fillMaxWidth()
             .offset { IntOffset(0, collapse.barBottom.roundToInt()) }
-            .background(pageBackground())
+            .backgroundToEdge(pageBackground())
             .scrollable(collapse.listState, Orientation.Vertical, reverseDirection = true)
             .padding(vertical = TOOLS_GAP),
     ) {
@@ -558,16 +563,17 @@ internal fun PlaylistSelectionBar(
         ) {
             FloatingClose(onClose)
             FloatingPill(Lang.t("Add to playlist"), onClick = onAddToPlaylist)
-            FloatingPill(Lang.t("Add to queue"), onClick = onAddToQueue)
+            FloatingPill(Lang.t("Add to Queue"), onClick = onAddToQueue)
             if (canRemove) FloatingPill(Lang.t("Remove"), onClick = onRemove)
         }
     }
 }
 
 /**
- * The genres and moods Liked Songs can be filtered by, floating above the mini player: a round
- * close control, then a pill for each of [filters]. Tapping a pill chooses it, tapping the [chosen]
- * one again lists all songs; closing keeps the choice. The bar opens with the chosen genre first.
+ * What Liked Songs can be filtered by, floating above the mini player: a round close control, then a
+ * pill for each of the listener's [ownTags] and for the genres and moods [filters]. Tapping a pill
+ * chooses it, tapping the chosen one ([ownTag] or [chosen]) again lists all songs; closing keeps the
+ * choice. The bar opens with the chosen one first.
  */
 @Composable
 internal fun GenreFilterBar(
@@ -577,6 +583,9 @@ internal fun GenreFilterBar(
     onChoose: (Filter?) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    ownTags: List<String> = emptyList(),
+    ownTag: String? = null,
+    onChooseOwn: (String?) -> Unit = {},
 ) {
     AnimatedVisibility(
         visible = visible,
@@ -584,14 +593,23 @@ internal fun GenreFilterBar(
         exit = fadeOut(tween(110)) + slideOutHorizontally(tween(150)) { it / 3 },
         modifier = modifier,
     ) {
+        // The first entry is the close control.
+        val opensAt = when {
+            ownTag != null -> ownTags.indexOf(ownTag) + 1
+            chosen != null -> ownTags.size + filters.indexOf(chosen) + 1
+            else -> 0
+        }
         LazyRow(
             modifier = Modifier.insidePage(),
-            // The first entry is the close control.
-            state = rememberLazyListState(initialFirstVisibleItemIndex = filters.indexOf(chosen) + 1),
+            state = rememberLazyListState(initialFirstVisibleItemIndex = opensAt),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
         ) {
             item { FloatingClose(onClose) }
+            items(ownTags) { tag ->
+                val picked = tag == ownTag
+                FloatingPill(Lang.name(tag), picked, icon = MenuGlyphs.Tag) { onChooseOwn(tag.takeUnless { picked }) }
+            }
             items(filters) { filter ->
                 val picked = filter == chosen
                 FloatingPill(filter.title, picked) { onChoose(filter.takeUnless { picked }) }
@@ -621,9 +639,10 @@ private fun FloatingClose(onClose: () -> Unit) {
 
 /** One entry of a bar floating above the mini player; the current choice is [picked] and shown in a light colour. */
 @Composable
-private fun FloatingPill(label: String, picked: Boolean = false, onClick: () -> Unit) {
+private fun FloatingPill(label: String, picked: Boolean = false, icon: ImageVector? = null, onClick: () -> Unit) {
     val fill by animateColorAsState(if (picked) PickedFill else ZiroRed, tween(120), label = "pill fill")
-    Box(
+    val ink = if (picked) Color.Black else onAccent()
+    Row(
         Modifier
             .heightIn(min = 32.dp)
             .clip(RoundedCornerShape(50))
@@ -634,9 +653,13 @@ private fun FloatingPill(label: String, picked: Boolean = false, onClick: () -> 
             }
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp),
-        contentAlignment = Alignment.Center,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, color = if (picked) Color.Black else onAccent(), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        if (icon != null) {
+            Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(4.dp))
+        }
+        Text(label, color = ink, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 

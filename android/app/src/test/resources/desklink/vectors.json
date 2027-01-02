@@ -1,0 +1,43 @@
+{
+  "phonePrivate": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgSztSx9VMCNvN3FFMsc9oUPmEzN4GhRO7ClGz72BIev6hRANCAAREi_z6JFiTORs9wr3JnDp5qb-IQlZsbspkRBozALBwDdzLI_qaRpAuhlA0uSczJibJCDQ5i5pK-WOVjppgMTvE",
+  "phonePublic": "BESL_PokWJM5Gz3CvcmcOnmpv4hCVmxuymREGjMAsHAN3Msj-ppGkC6GUDS5JzMmJskINDmLmkr5Y5WOmmAxO8Q",
+  "phoneNonce": "ql36v3m_1vWgNloondYDS0ycLBGx5FiPjzeyo9gC9w4",
+  "computerPublic": "BPWm99sITPjWqBVJpPW9sX3E63iNaOyCMnvvOR2bASej_XeLgL09fzIBWscQtct1ccS1vJL2GGFFgSBEmil4z9g",
+  "computerNonce": "YznLvO2BqO5L9vb6NcETT2bUDa5uKLtj6kAGmE2-KQ8",
+  "commitment": "8R0H1zGl52gmCkKuKRPWRXw1H5wyLOv9UVt7cmwAdxI",
+  "code": "119647",
+  "pairKey": "ma32OlIAZhCjvZeMxxj8_N96hdEM2dpA16x6JhVnnUc",
+  "accepted": "8gq466OR7ZBleZadzWsVptdZNUuP1nxGZ3HHg12HgBI",
+  "secret": "FI4A0SwWodOaz7Jv7uB8YA",
+  "scanProof": "N3e_EKehjsHFWob6ckT_eewYLeY9h55ONLQ3uJHcuBc",
+  "offerProof": "71ZeV2YuWzJstMkYzt5oPwWF3KXhsn6VNXLfKop4VUc",
+  "connection": {
+    "computerNonce": "aRzBOkLHhAiRoEcya9kIApyvzQApn_GrJ5t5nJ7qIKM",
+    "phoneNonce": "BzTah_1Hn7t8W3R2ssQA_mpveO2yWpyWzVxEEijCSdg",
+    "phoneProof": "BePB66fsLVveEruv6qkB_u36qCzqjkJ7uGId5YprVIE",
+    "computerProof": "6Kknm-DhhlHsXomOmFKmrxj1a4SYqODpi3OAsNGXmHk",
+    "long": "{\"q\":\"index\",\"id\":3,\"padding\":\"Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit Spotishit \"}",
+    "fromComputer": {
+      "plain": [
+        "AHsicSI6InRpbWUiLCJpZCI6MX0",
+        "Ae3GsQmAMBRF0VXk1ens_hpOIHzR18QEUwji7q5hcU91HnWFXHO7VeRUzEVtzXTdFVraOXwdHhNjjDHGGGPsr9P7AQ",
+        "AgAAAAcAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYn"
+      ],
+      "sealed": [
+        "n8QdbK96ezNxSa9lir2GrmpDpt5YEK0NnX4witHuG2YOQ8_w",
+        "1V4wtDvr8nXTwuEOTD7Bxol4nZhxT52PAKRD14A0l0sa3HOzMdPdWHCT6j6JR6EnT7FgeBtXP7N0y8EMKhonyGtJPkPvzU_QBMgUfrXjTC8wYIE",
+        "VNbcs4o97HKIYztkHoTCQfVbIGpnALLBj8i4nyuLQ13D7FnTy_cSz5pp_1KvfIQW_InW6AXq55V0WBZ2sA"
+      ]
+    },
+    "fromPhone": {
+      "plain": [
+        "AHsiaWQiOjEsInIiOnsibm93IjoxMi41fX0",
+        "AHsiZXYiOiJpbmRleCJ9"
+      ],
+      "sealed": [
+        "BU_zlBIm-ByDAufLYPwiWKRouirMHyMZkpJdv3UDHMqC8-dwR65ZIuaK",
+        "1z-yYIWdxsEDDBfjGzfRsS89jd2aV5dWZvLKcfTsPA"
+      ]
+    }
+  }
+}

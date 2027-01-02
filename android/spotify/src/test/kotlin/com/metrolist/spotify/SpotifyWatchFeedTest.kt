@@ -138,6 +138,96 @@ class SpotifyWatchFeedTest {
     }
 
     @Test
+    fun readsTheMomentsOfAPodcast() {
+        val episode = "5ZCTWnMeSzhaknaG4dafdb"
+        fun heard(endMs: Long) = any("ReadAlongContent", m {
+            bytes(1, m { string(1, "https://spclient.wg.spotify.com/text") })
+            bytes(2, m {
+                bytes(1, m {
+                    string(1, "https://p.scdn.co/mp3-preview/cccc.mp3")
+                    varint(3, 2_750_000)
+                    varint(4, endMs)
+                })
+                string(3, "spotify:episode:$episode")
+            })
+        })
+        val watched = any("VideoContent", m {
+            string(1, "spotify:episode:$episode")
+            bytes(2, m {
+                string(1, "7549d9295ac74b6d9046ec3444ac80fd")
+                varint(3, 522_951)
+                varint(4, 582_951)
+            })
+            bytes(3, m { string(1, "https://i.scdn.co/image/still") })
+        })
+        fun answer(content: ByteArray) = m {
+            bytes(2, any("WatchFeedTwoColumnsLayout", m {
+                bytes(2, content)
+                bytes(4, any("CreatorRowComponent", m {
+                    string(1, "spotify:show:show1")
+                    bytes(2, picture("show"))
+                    string(3, "The Show")
+                    string(4, "4.9M followers")
+                }))
+                bytes(4, any("HashtagRowComponent", m { bytes(1, tag("t1", "#Motherhood")) }))
+                bytes(6, any("BoxedEntityRowComponentV2", m {
+                    string(1, "The Episode")
+                    string(2, "30 Dec 2026 • 57 min")
+                    bytes(3, m { string(1, "https://i.scdn.co/image/episode") })
+                }))
+                string(8, "spotify:episode:$episode")
+            }))
+        }
+        val page = SpotifyWatchFeed.parse(answer(heard(2_813_260)))
+        assertTrue(page.items.isEmpty())
+        assertEquals(
+            SpotifyWatchFeed.Moment(
+                episode, "The Episode", "30 Dec 2026 • 57 min", "https://i.scdn.co/image/episode", "", "https://p.scdn.co/mp3-preview/cccc.mp3",
+                2_750_000, 2_813_260, SpotifyWatchFeed.Artist("show1", "The Show", "https://i.scdn.co/image/show", "4.9M followers"),
+                listOf(SpotifyWatchFeed.Tag("t1", "#Motherhood")),
+            ),
+            page.moments.single(),
+        )
+        val video = SpotifyWatchFeed.parse(answer(watched)).moments.single()
+        assertEquals(listOf("https://i.scdn.co/image/still", "", "https://i.scdn.co/image/episode"), listOf(video.still, video.clip, video.cover))
+        assertEquals(listOf(522_951L, 582_951L), listOf(video.startMs, video.endMs))
+        // A short video of the podcast leads to an episode, which only the row at the bottom names.
+        val short = SpotifyWatchFeed.parse(m {
+            bytes(2, any("WatchFeedTwoColumnsLayout", m {
+                bytes(2, any("VideoContent", m { string(1, "spotify:expression:x"); bytes(2, m { string(1, "b698") }) }))
+                bytes(4, any("CreatorRowComponent", m { string(1, "spotify:show:show1"); bytes(2, picture("show")); string(3, "The Show") }))
+                bytes(4, any("ExpandableDescriptionRowComponent", m { string(1, "About this") }))
+                bytes(6, any("BoxedEntityRowComponentV2", m {
+                    string(1, "The Episode")
+                    bytes(6, m { bytes(1, m { string(1, "spotify:episode:$episode") }) })
+                }))
+            }))
+        }).moments.single()
+        assertEquals(listOf(episode, "b698", "About this", "https://i.scdn.co/image/show"), listOf(short.episodeId, short.video, short.about, short.cover))
+        // Without an end there is no moment to show.
+        assertTrue(SpotifyWatchFeed.parse(answer(heard(0))).moments.isEmpty())
+    }
+
+    /** A recorded answer of an artist's feed, cut down to three songs and without the identifiers of its session. */
+    @Test
+    fun readsTheFeedOfAnArtist() {
+        val answer = javaClass.getResourceAsStream("/watch-feed-artist.bin")!!.use { it.readBytes() }
+        val page = SpotifyWatchFeed.parse(answer)
+
+        assertEquals(listOf("Overcompensate", "The Line - from the series Arcane League of Legends", "One Way"), page.items.map { it.title })
+        val artist = "3YQKmKGau1PzlVlkL1iodx"
+        assertTrue(page.items.all { song -> song.artists.any { it.id == artist && it.name == "Twenty One Pilots" } })
+        assertEquals("27.1M followers", page.items[0].artists.single().followers)
+        assertEquals(listOf("Arcane", "Twenty One Pilots"), page.items[1].artists.map { it.name })
+        assertEquals(listOf("#modern rock", "#rock", "#pop rock"), page.items[0].tags.map { it.title })
+        assertTrue(page.items.all { it.clip.startsWith("https://p.scdn.co/mp3-preview/") && it.cover.isNotEmpty() })
+        assertEquals(listOf(true, true, false), page.items.map { it.canvas.endsWith(".mp4") })
+        // The next answer begins at the eleventh song. An artist's feed names no neighbouring tags.
+        assertArrayEquals(byteArrayOf(8, 10, 24, 10), page.next)
+        assertTrue(page.tags.isEmpty())
+    }
+
+    @Test
     fun leavesOutSongsWithoutAClipAndSurvivesABrokenAnswer() {
         val noClip = any("CanvasContent", m { string(1, "spotify:track:$first") })
         val answer = m { bytes(2, song(first, noClip, m { string(1, "spotify:artist:x") })) }

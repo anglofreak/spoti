@@ -146,4 +146,12 @@ internal object SnapshotEdits {
 
     /** Like [libraryChanged], for the followed artists. */
     fun followedArtistsChanged() = HomeCache.shared.followedArtists.invalidate()
+
+    /** Takes an artist that is no longer followed out of the stored list as well. Works on the disk. */
+    fun forgetFollowedArtist(app: Context, scope: HomeCache.Scope, artistId: String) = HomeCache.underListLock {
+        val catalog = HomeCache.persistent(app)
+        val stored = catalog.followedArtists(scope.key).orEmpty()
+        val left = stored.filterNot { it.id == artistId }
+        if (left.size != stored.size && HomeCache.isCurrent(app, scope.key, scope.generation)) catalog.saveFollowedArtists(scope.key, left)
+    }
 }

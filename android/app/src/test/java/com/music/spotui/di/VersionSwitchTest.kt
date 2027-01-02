@@ -63,6 +63,8 @@ class VersionSwitchTest {
         state.updateSongState("", "Song 1", "Artist", true, 1, 0, "Album")
         SongPlayer.bindState(state)
         SongPlayer.currentRequest = song(1).url
+        // The player lives as long as the process: a song that another test class has paused is not switched.
+        field("userPausedRequestToken").setLong(null, -1L)
     }
 
     @After

@@ -123,20 +123,30 @@ internal object TrackCatalog {
     }
 
     suspend fun radio(trackId: String, limit: Int): List<SpotifyTrack> {
-        val playlistId = radioPlaylistId(trackId)
+        val playlistId = radioPlaylistId("spotify:track:$trackId")
         val tracks = PlaylistCatalog.tracks(playlistId, limit = limit, offset = 0)
             .items.mapNotNull { it.track }.filter { it.id.isNotEmpty() }
         log("D", "trackRadio($trackId) OK — station $playlistId, ${tracks.size} tracks")
         return tracks
     }
 
-    suspend fun radioPlaylistId(trackId: String): String {
-        val path = "inspiredby-mix/v2/seed_to_playlist/spotify:track:$trackId?response-format=json"
-        val station = readObject(spclientJson(path, accountToken(), "track-radio", trackId))
-            .objects("mediaItems").firstOrNull()?.str("uri")
-            ?: throw SpotifyException(500, "No station playlist for $trackId")
-        return station.substringAfterLast(":")
+    suspend fun radioPlaylistId(seed: String): String {
+        val token = resolveToken(allowPublicToken = true) ?: throw SpotifyException(401, "Not authenticated")
+        val path = "inspiredby-mix/v2/seed_to_playlist/$seed?response-format=json"
+        val (kind, id) = seed.split(":").takeLast(2)
+        return readRadioPlaylist(readObject(spclientJson(path, token, "$kind-radio", id)))
+            ?: throw SpotifyException(500, "No station playlist for $seed")
     }
+
+    /**
+     * The id of the playlist that an answer of the station service names. For a playlist as the seed
+     * the service names a station (`spotify:station:playlist:…`), which is not the address of a
+     * playlist and would lead to the seed itself.
+     */
+    internal fun readRadioPlaylist(answer: JsonObject): String? =
+        answer.objects("mediaItems").firstOrNull()?.str("uri")
+            ?.takeIf { it.startsWith("spotify:playlist:") }
+            ?.substringAfterLast(":")?.ifBlank { null }
 
     suspend fun recommended(trackId: String): List<SpotifyTrack> {
         val variables = buildJsonObject { put("uri", "spotify:track:$trackId") }

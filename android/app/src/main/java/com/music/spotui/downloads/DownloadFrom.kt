@@ -20,10 +20,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -32,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.music.spotui.R
 import com.music.spotui.drive.DriveDownloads
 import com.music.spotui.extensions.ExtensionIcons
 import com.music.spotui.stream.DownloadBatch
@@ -51,27 +56,46 @@ import com.music.spotui.ui.theme.ZiroTextSecondary
  * The menu of [item]: its removal when it is saved, and the sources that it can be downloaded from. A
  * tap on one gets the song from there at once, and "Automatic" stands for the usual order. The check
  * marks the source of the saved file ([saved]), and each row tells why its source had no file of the
- * song the last time it was asked.
+ * song the last time it was asked. For a song that failed the listener can look through what the
+ * sources find and pick the recording ([MatchRows]).
  */
 @Composable
 internal fun DownloadFromSheet(batch: DownloadBatch, item: DownloadBatch.Item, saved: DownloadSources.Source?, onDismiss: () -> Unit) {
     val song = item.song
+    var matching by remember(item) { mutableStateOf(false) }
     OptionsMenuSheet(
         onDismiss = onDismiss,
         header = {
             val file = saved?.takeIf { item.saved }
+            // The length tells the right recording from the others.
+            val beside = if (matching) song.durationMs.takeIf { it > 0 }?.let { lengthOf(it) } else file?.label?.let(Lang::t)
             MenuSheetHeader(
                 cover = song.coverUri,
                 title = song.title,
-                subtitle = listOfNotNull(Lang.name(song.singer), file?.label?.let(Lang::t)).filter { it.isNotBlank() }.joinToString(" · "),
+                subtitle = listOfNotNull(Lang.name(song.singer), beside).filter { it.isNotBlank() }.joinToString(" · "),
             )
         },
-    ) { DownloadFromRows(batch, item, saved, onDismiss) }
+    ) {
+        if (matching) {
+            MatchRows(song, batch.place::takes) { match ->
+                batch.from(item, null, match)
+                onDismiss()
+            }
+        } else {
+            DownloadFromRows(batch, item, saved, onChooseMatch = { matching = true }, onDone = onDismiss)
+        }
+    }
 }
 
-/** The rows of the sheet. [onDone] is called after one was chosen. */
+/** The rows of the sheet. [onDone] is called after one was chosen, [onChooseMatch] to look for a recording by hand. */
 @Composable
-internal fun DownloadFromRows(batch: DownloadBatch, item: DownloadBatch.Item, saved: DownloadSources.Source?, onDone: () -> Unit) {
+internal fun DownloadFromRows(
+    batch: DownloadBatch,
+    item: DownloadBatch.Item,
+    saved: DownloadSources.Source?,
+    onChooseMatch: () -> Unit = {},
+    onDone: () -> Unit,
+) {
     val rests = remember { batch.place.rests }?.collectAsState()?.value
     val choices = remember(item, rests) { batch.place.choices(batch.app, item.song) }
     val refusals = batch.place.board.refusals(item.url)
@@ -103,6 +127,13 @@ internal fun DownloadFromRows(batch: DownloadBatch, item: DownloadBatch.Item, sa
             detail = null,
             current = false,
         ) { from(null) }
+        if (item.status == DownloadBatch.Status.FAILED) ChoiceRow(
+            icon = { Icon(painterResource(R.drawable.spotishit_tab_search), contentDescription = null, Modifier.size(32.dp).padding(3.dp), ZiroTextSecondary) },
+            name = Lang.t("Choose a match"),
+            detail = null,
+            current = false,
+            onClick = onChooseMatch,
+        )
         for (choice in choices) ChoiceRow(
             icon = {
                 val context = LocalContext.current

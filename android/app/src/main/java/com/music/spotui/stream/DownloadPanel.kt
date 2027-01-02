@@ -116,6 +116,20 @@ object DownloadPanel {
         showDownloadSheet(batch)
     }
 
+    /**
+     * Saves [tracks] to [place] without showing the sheet, because the listener asked for them on a linked
+     * computer. The sheet of the same list shows this batch when it is opened here.
+     */
+    internal fun begin(place: DownloadPlace, context: Context, tracks: List<SongsModel>): DownloadBatch {
+        batches.lastOrNull { it.place == place && it.active && it.matches(tracks) }?.let { return it }
+        batches.removeAll { !it.started || it.finished }
+        return DownloadBatch(context.applicationContext, place, tracks).also {
+            batches += it
+            it.startsItself = true
+            it.scan()
+        }
+    }
+
     /** The running list with which the song [url] is on its way to the place of [board], or null. */
     internal fun runningList(board: DownloadBoard, url: String): DownloadBatch? =
         batches.lastOrNull { it.place.board === board && it.active && url in it.urls }
@@ -160,8 +174,8 @@ internal class DownloadBatch(val app: Context, val place: DownloadPlace, tracks:
     /** Where a song of the batch is. SKIPPED songs were saved before the batch started, and REMOVED ones were taken out since. */
     enum class Status { QUEUED, RUNNING, DONE, SKIPPED, FAILED, CANCELLED, REMOVED }
 
-    /** The source that the listener wants a song from; null stands for the usual order. */
-    class Choice(val providerId: String?)
+    /** The source that the listener wants a song from, null for the usual order, or the recording that they picked for it. */
+    class Choice(val providerId: String?, val match: SongsModel? = null)
 
     /**
      * One song of the batch. [upgrading] marks a saved song that is queued or running for another
@@ -208,6 +222,9 @@ internal class DownloadBatch(val app: Context, val place: DownloadPlace, tracks:
         private set
     /** Whether the list was still being read when the sheet was opened, so that [follow] adds the rest. */
     var growing = false
+
+    /** Whether the download begins as soon as it is known which songs are saved already. */
+    var startsItself = false
 
     var scanned by mutableStateOf(false)
     var scanFailed by mutableStateOf(false)
@@ -314,6 +331,10 @@ internal class DownloadBatch(val app: Context, val place: DownloadPlace, tracks:
         scanned = true
         publish()
         checkQuality()
+        if (startsItself) {
+            startsItself = false
+            start()
+        }
     }
 
     /**
@@ -501,6 +522,26 @@ internal class DownloadBatch(val app: Context, val place: DownloadPlace, tracks:
         publish()
     }
 
+    /** Stops the one song of [item], which is then left for Resume. The others go on. */
+    fun stop(item: Item) {
+        when {
+            item.status == Status.RUNNING -> {
+                item.stopped = true
+                item.next = null
+                // It ends through [finish].
+                place.cancel(listOf(item.url))
+                return
+            }
+            item.waitingRetry -> retrying = (retrying - 1).coerceAtLeast(0)
+            item.status != Status.QUEUED || item.upgrading -> return
+        }
+        item.retryToken++
+        item.status = Status.CANCELLED
+        item.error = null
+        place.board.unqueued(listOf(item.url))
+        publish()
+    }
+
     /** Lets a kept list download on its own again after the listener restarted its download. */
     private fun resumeKept() {
         val kind = keepKind ?: return
@@ -532,7 +573,7 @@ internal class DownloadBatch(val app: Context, val place: DownloadPlace, tracks:
     /** Tries one failed song again. One that the listener picked from a list that was not started comes alone. */
     fun retry(item: Item) {
         if (item.status != Status.FAILED) return
-        if (!started) return from(item, item.picked?.providerId)
+        if (!started) return from(item, item.picked?.providerId, item.picked?.match)
         if (item.waitingRetry) retrying = (retrying - 1).coerceAtLeast(0)
         item.retryToken++
         item.status = Status.QUEUED
@@ -550,11 +591,12 @@ internal class DownloadBatch(val app: Context, val place: DownloadPlace, tracks:
     /**
      * Gets the song of [item] from the source [providerId], or in the usual order when it is null, at
      * once and whatever became of it before. A song that is on its way changes to that source, and one
-     * that is saved keeps its file until the new one is there.
+     * that is saved keeps its file until the new one is there. With [match] it gets that recording, which
+     * the listener picked.
      */
-    fun from(item: Item, providerId: String?) {
+    fun from(item: Item, providerId: String?, match: SongsModel? = null) {
         if (removing || item.removing) return
-        item.picked = Choice(providerId)
+        item.picked = Choice(providerId, match)
         if (item.status == Status.RUNNING) {
             item.next = item.picked
             place.cancel(listOf(item.url))
@@ -568,9 +610,10 @@ internal class DownloadBatch(val app: Context, val place: DownloadPlace, tracks:
         item.note = null
         item.stopped = false
         // A song that the listener wants from a certain source is not replaced by itself afterwards.
-        if (providerId != null) upgradeTried = upgradeTried + item.url
+        if (providerId != null || match != null) upgradeTried = upgradeTried + item.url
         flying++
-        place.saveFrom(app, item.song, providerId) { saved -> main.post { finishFrom(item, saved) } }
+        val done = { saved: Boolean -> main.post { finishFrom(item, saved) }; Unit }
+        if (match != null) place.saveMatch(app, item.song, match, done) else place.saveFrom(app, item.song, providerId, done)
         publish()
     }
 
@@ -607,7 +650,7 @@ internal class DownloadBatch(val app: Context, val place: DownloadPlace, tracks:
     private fun changeSource(item: Item): Boolean {
         val choice = item.next ?: return false
         item.next = null
-        from(item, choice.providerId)
+        from(item, choice.providerId, choice.match)
         return true
     }
 

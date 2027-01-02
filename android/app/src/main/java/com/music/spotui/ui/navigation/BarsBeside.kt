@@ -27,8 +27,12 @@ import com.music.spotui.stream.LookUi
 import com.music.spotui.ui.window.PaneGap
 import com.music.spotui.ui.window.WindowLayout
 
-/** The place of the mini player, and of the Catchup bar in its stead: the gaps around it and its height, in dp. */
-data class MiniFrame(val side: Float, val bottom: Float, val height: Float) {
+/**
+ * The place of the mini player, and of the Catchup bar in its stead: the gaps around it and its height, in dp.
+ * A [tall] one stands in the [SidePanel] and has its buttons under the song. What it shows keeps [start] clear,
+ * where a cutout or a system bar covers its beginning.
+ */
+data class MiniFrame(val side: Float, val bottom: Float, val height: Float, val tall: Boolean = false, val start: Float = 0f) {
     companion object {
         /** The place above the tab bar, as the look chosen in Customize gives it. */
         @Composable

@@ -61,6 +61,7 @@ public final class DjHook {
 
     public static void song(CurrentSongState state, int id) {
         try {
+            if (com.music.spotui.room.RoomGate.suppressesQueueFilters()) return;
             DjEngine engine = DjEngine.peek();
             if (engine == null || !engine.active) return;
             if (ownList) {

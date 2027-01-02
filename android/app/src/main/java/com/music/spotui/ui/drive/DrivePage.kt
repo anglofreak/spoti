@@ -78,6 +78,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.music.spotui.MainActivity
+import com.music.spotui.device.PlayOnOpen
 import com.music.spotui.drive.BackupPart
 import com.music.spotui.drive.DriveBackup
 import com.music.spotui.drive.DriveStore
@@ -90,6 +91,8 @@ import com.music.spotui.ui.onboarding.onboardingSideBySide
 import com.music.spotui.ui.onboarding.pressScale
 import com.music.spotui.ui.onboarding.riseIn
 import com.music.spotui.ui.window.ThisDevice
+import com.music.spotui.ui.window.backgroundToEdge
+import com.music.spotui.ui.window.toWindowEdge
 import com.music.spotui.vibes.Vibes
 import kotlinx.coroutines.delay
 
@@ -123,11 +126,11 @@ internal fun DrivePage(onDone: () -> Unit, onLater: () -> Unit) {
 
     var picture by remember { mutableStateOf(Rect.Zero) }
     val unit = with(LocalDensity.current) { 1.dp.toPx() }
-    Box(Modifier.fillMaxSize().background(BrandNight)) {
+    Box(Modifier.fillMaxSize().backgroundToEdge(BrandNight)) {
         if (!picture.isEmpty) {
             // The picture gives way when the words need more room.
             val room by animateRectAsState(picture, tween(if (still) 0 else 420), label = "drive-picture")
-            DriveScene(remember(room, unit) { stageIn(room, unit) }, still, step is LinkStep.Done, Modifier.fillMaxSize())
+            DriveScene(remember(room, unit) { stageIn(room, unit) }, still, step is LinkStep.Done, Modifier.toWindowEdge().fillMaxSize())
         }
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val room = Modifier.onGloballyPositioned { picture = it.boundsInRoot() }
@@ -164,7 +167,7 @@ internal fun stageIn(area: Rect, dp: Float): DriveStage {
 internal suspend fun startAgain(context: Context) {
     // Changed settings are written to storage in the background.
     delay(SETTLE_MS)
-    context.startActivity(Intent.makeRestartActivityTask(ComponentName(context, MainActivity::class.java)))
+    context.startActivity(PlayOnOpen.startsAgain(Intent.makeRestartActivityTask(ComponentName(context, MainActivity::class.java))))
     Runtime.getRuntime().exit(0)
 }
 

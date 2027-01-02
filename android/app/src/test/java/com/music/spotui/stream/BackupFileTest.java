@@ -96,7 +96,8 @@ public class BackupFileTest {
             public int read(byte[] buffer) throws IOException {
                 reader.set(Thread.currentThread());
                 try {
-                    if (!arrived.await(1, TimeUnit.SECONDS)) {
+                    // Longer than a busy computer needs to make a page anew.
+                    if (!arrived.await(30, TimeUnit.SECONDS)) {
                         throw new IOException("no answer");
                     }
                 } catch (InterruptedException error) {

@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.downloads.DownloadBoard
 import com.music.spotui.drive.DriveDownloads
+import com.music.spotui.drive.DriveSizeEstimate
 import com.music.spotui.stream.Lang
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -45,8 +46,12 @@ internal fun rememberDriveRow(song: SongsModel?): DriveRow? {
     ) { if (held) DriveDownloads.takeOut(context, song) else DriveDownloads.download(context, song) }
 }
 
-/** What a list offers for Google Drive: whether Drive holds all of its songs, and the sheet that sends them. */
-internal class DriveList(val held: Boolean, val onClick: () -> Unit)
+/** What a list offers for Google Drive: whether Drive holds all of its songs, an upload size estimate, and the sheet that sends them. */
+internal class DriveList(
+    val held: Boolean,
+    val estimate: DriveSizeEstimate.Result? = null,
+    val onClick: () -> Unit,
+)
 
 /**
  * The [DriveList] of the list [name] with [songs], or null when nothing of it can go to Drive. A
@@ -60,8 +65,12 @@ internal fun rememberDriveList(
 ): DriveList? {
     val context = LocalContext.current
     if (songs.none { DriveDownloads.takes(context, it) }) return null
-    val held by produceState(false, songs, whole, DriveDownloads.revision.value) {
-        value = whole && withContext(Dispatchers.IO) { DriveDownloads.holdsAll(context, songs) }
+    val state by produceState(Pair(false, null as DriveSizeEstimate.Result?), songs, whole, DriveDownloads.revision.value) {
+        value = withContext(Dispatchers.IO) {
+            val held = whole && DriveDownloads.holdsAll(context, songs)
+            val estimate = if (held) null else DriveSizeEstimate.estimate(context, songs)
+            Pair(held, estimate)
+        }
     }
-    return DriveList(held) { DriveDownloads.show(context, songs, kind, id, name, cover, whole) }
+    return DriveList(state.first, state.second) { DriveDownloads.show(context, songs, kind, id, name, cover, whole) }
 }

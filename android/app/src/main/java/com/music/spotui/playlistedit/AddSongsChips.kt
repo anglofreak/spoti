@@ -234,12 +234,12 @@ private fun OpeningRow(
 }
 
 @Composable
-private fun NameChip(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun NameChip(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier.height(chipHeight()).chip(selected, onClick).padding(horizontal = ChipEnds),
     ) {
-        Text(label, color = inkOn(selected), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(label, color = inkOn(selected), fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 

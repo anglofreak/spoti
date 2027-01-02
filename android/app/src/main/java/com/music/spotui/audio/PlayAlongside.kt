@@ -20,8 +20,9 @@ import com.music.spotui.MyApplication
  *
  * Android coordinates apps that play sound through audio focus: an app that holds focus is told to
  * pause or lower its volume when another app starts playing. With this setting on, Spotishit's
- * players do not request audio focus, so they keep playing at full volume next to other apps, and
- * other apps are not asked to pause for Spotishit. Pausing when headphones are unplugged is a
+ * players do not request audio focus, so they keep playing next to other apps, and other apps are not
+ * asked to pause for Spotishit. How loud the music is while another app is heard is chosen below the
+ * switch ([level]; [OtherSound] notices the other app). Pausing when headphones are unplugged is a
  * separate Android signal and is not affected.
  *
  * Every place that hands focus handling to a player asks [focus] instead of passing `true`
@@ -31,12 +32,22 @@ import com.music.spotui.MyApplication
 object PlayAlongside {
     /** Key in the `settings_prefs` store, shared with the Settings > Playback switch and backups. */
     const val KEY = "play_alongside_other_audio"
+
+    /** Key of the volume while other apps play. It begins with [KEY], so a backup that holds that one holds both. */
+    const val LEVEL_KEY = "play_alongside_other_audio_level"
+
+    /** The [level] at which the music stays as loud as it is. */
+    const val NORMAL = 100
     private const val PREFS = "settings_prefs"
 
     @Volatile
     private var cached: Boolean? = null
+
+    @Volatile
+    private var cachedLevel: Int? = null
     private val listeners = java.util.concurrent.CopyOnWriteArrayList<Runnable>()
     private var prefListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+    private var watched: SharedPreferences? = null
 
     /** True when Spotishit should play without requesting audio focus. */
     @JvmStatic
@@ -73,6 +84,35 @@ object PlayAlongside {
         update(on)
     }
 
+    /** How loud the music is while another app plays, in percent of a volume slider: 0 is silent, [NORMAL] unchanged. */
+    @JvmStatic
+    fun level(context: Context): Int {
+        cachedLevel?.let { return it }
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        watch(prefs)
+        return read(prefs).also { cachedLevel = it }
+    }
+
+    /** Saves the [level]; music that plays beside another app follows at once. */
+    @JvmStatic
+    fun setLevel(context: Context, percent: Int) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        watch(prefs)
+        prefs.edit().putInt(LEVEL_KEY, percent.coerceIn(0, NORMAL)).apply()
+        updateLevel(prefs)
+    }
+
+    // A backup is a file that can hold any number, or something else than one.
+    private fun read(prefs: SharedPreferences): Int =
+        runCatching { prefs.getInt(LEVEL_KEY, NORMAL) }.getOrDefault(NORMAL).coerceIn(0, NORMAL)
+
+    private fun updateLevel(prefs: SharedPreferences) {
+        val percent = read(prefs)
+        if (cachedLevel == percent) return
+        cachedLevel = percent
+        for (listener in listeners) runCatching { listener.run() }
+    }
+
     /** Registers [listener] to run (on the calling thread of the change) after the setting changes. */
     @JvmStatic
     fun addListener(listener: Runnable) {
@@ -89,9 +129,11 @@ object PlayAlongside {
     // the players in step with it.
     @Synchronized
     private fun watch(prefs: SharedPreferences) {
-        if (prefListener != null) return
+        if (watched === prefs) return
+        watched = prefs
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { shared, key ->
             if (key == KEY || key == null) update(shared.getBoolean(KEY, false))
+            if (key == LEVEL_KEY || key == null) updateLevel(shared)
         }
         prefListener = listener
         prefs.registerOnSharedPreferenceChangeListener(listener)

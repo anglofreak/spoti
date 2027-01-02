@@ -227,10 +227,10 @@ internal object WidgetStudio {
         }
 
         fun colourRow(): View {
-            val row = controlRow("Colour")
+            val row = controlRow("Color")
             for (color in WidgetConfig.ACCENTS) {
                 val dot = Dot(context, color)
-                dot.contentDescription = Lang.t(if (color == 0) "Colour from the cover" else "Accent colour")
+                dot.contentDescription = Lang.t(if (color == 0) "Color from the cover" else "Accent color")
                 dot.setOnClickListener {
                     it.haptic(HapticFeedbackConstants.KEYBOARD_TAP)
                     commit(style.copy(accent = color, look = WidgetConfig.LOOK_CUSTOM))

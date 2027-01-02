@@ -53,7 +53,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,6 +76,9 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import com.music.spotui.stream.Controls
 import com.music.spotui.stream.LookGlass
+import com.music.spotui.play.SearchOverlay
+import com.music.spotui.playcount.CatchupBar
+import com.music.spotui.playcount.SpotifyCatchup
 import com.music.spotui.stream.LookUi
 import com.music.spotui.stream.PlayerMotion
 import com.music.spotui.ui.AppWindow
@@ -96,7 +98,7 @@ import com.music.spotui.vibes.customizePart
 import com.music.spotui.vibes.tabBounce
 
 /** One shared source for every tab: it records no interactions, so it holds no state of its own. */
-private val NoRipple = NoRippleInteractionSource()
+internal val NoRipple = NoRippleInteractionSource()
 
 /** Width of the side rail, including its divider. */
 private val RailWidth: Dp = 88.dp
@@ -106,7 +108,7 @@ private val RailWidth: Dp = 88.dp
  * without Liked Songs while Spotify is switched off.
  */
 @Composable
-private fun rememberTabs(): List<Routes> {
+internal fun rememberTabs(): List<Routes> {
     val context = androidx.compose.ui.platform.LocalContext.current
     val overlayState by com.music.spotui.extensions.ExtensionOverlays.state.collectAsState()
     val spotifyOn = com.music.spotui.modes.AppModes.spotifyEnabled(context)
@@ -124,7 +126,8 @@ private fun rememberTabs(): List<Routes> {
  * The bar is shown while [bottomBarState] is true and Now Playing does not cover it. The tab list is passed
  * through [Controls.tabs] and then [LookUi.tabs] before it is laid out. The
  * mini player appears while [bottomBarPlayerState] is true and Now Playing is not open as a pane.
- * With [showTabs] false (the side rail layout) only the mini player is shown.
+ * With [showTabs] false (the side rail layout) only the mini player is shown. [lastTab] is shared by
+ * everything that shows the tabs (see [currentTab]).
  */
 @Composable
 fun MainBottomNavigation(
@@ -132,13 +135,14 @@ fun MainBottomNavigation(
     bottomBarState: MutableState<Boolean>,
     bottomBarPlayerState: MutableState<Boolean>,
     showTabs: Boolean = true,
+    lastTab: MutableState<String?> = rememberLastTab(),
 ) {
     val tabs = rememberTabs()
     AppWindow.nav(navController)
     val navStack by navController.currentBackStackEntryAsState()
     val route = navStack?.destination?.route
     val onPlayer = route == Routes.Player.route
-    val currentTab = currentTab(route, tabs)
+    val currentTab = currentTab(route, tabs, lastTab)
     // Now Playing covers the bars. While it moves they are seen where it is not.
     val barVisible = bottomBarState.value && (!onPlayer || PlayerPull.pulled)
     val layout = windowLayout()
@@ -156,7 +160,7 @@ fun MainBottomNavigation(
     DisposableEffect(chrome) {
         onDispose {
             chrome.report(0.dp)
-            LookUi.chromeVisible(false)
+            LookUi.chromeGone()
         }
     }
 
@@ -189,38 +193,12 @@ fun MainBottomNavigation(
                 )
                 .navigationBarsPadding(),
         ) {
-            // While Spotify Catchup sends a play, its bar takes the mini player's place. Catchup
-            // runs only while Spotishit plays nothing, so no song controls are hidden that matter.
-            val catchup by com.music.spotui.playcount.SpotifyCatchup.state.collectAsState()
-            val onCatchupPage = route == Routes.Catchup.route
-            val catchupShown = catchup.active && !onCatchupPage
-            val miniShown = bottomBarPlayerState.value && !catchupShown && !NowPlayingPane.shown
-            val songBar: @Composable (MiniFrame) -> Unit = { frame ->
-                AnimatedVisibility(
-                    visible = catchupShown,
-                    enter = PlayerMotion.enterMini(null, { it: Int -> it }, 1, null),
-                    exit = PlayerMotion.exitMini(null, { it: Int -> it }, 1, null),
-                ) {
-                    com.music.spotui.playcount.CatchupBar(
-                        snapshot = catchup,
-                        frame = frame,
-                        onOpen = {
-                            navController.navigate(Routes.Catchup.route) { launchSingleTop = true }
-                        },
-                    )
-                }
-                AnimatedVisibility(
-                    visible = miniShown,
-                    enter = PlayerMotion.enterMini(null, { it: Int -> it }, 1, null),
-                    exit = PlayerMotion.exitMini(null, { it: Int -> it }, 1, null),
-                ) {
-                    Box(Modifier.customizePart(Part.MINI)) { MiniPlayer(navController, frame) }
-                }
-            }
+            val song = songBarState(route, bottomBarPlayerState.value)
+            val songBar: @Composable (MiniFrame) -> Unit = { frame -> SongBar(navController, song, frame) }
             if (layout.wide) {
                 BarsBeside(
                     layout,
-                    songBar = songBar.takeIf { catchupShown || miniShown },
+                    songBar = songBar.takeIf { song.shown },
                     tabBar = { modifier -> TabBar(navController, tabs, currentTab, modifier) },
                 )
             } else {
@@ -248,6 +226,48 @@ fun MainBottomNavigation(
     }
 }
 
+/** What stands in the place of the mini player: itself, the Catchup bar with [catchup], or nothing. */
+internal class SongBarState(val catchup: SpotifyCatchup.Snapshot, val catchupShown: Boolean, val miniShown: Boolean) {
+    val shown: Boolean get() = catchupShown || miniShown
+}
+
+/**
+ * The [SongBarState] on the page [route], where [miniPlayer] tells whether the page has a mini player.
+ * While Spotify Catchup sends a play, its bar takes the mini player's place. Catchup runs only while
+ * Spotishit plays nothing, so no song controls are hidden that matter.
+ */
+@Composable
+internal fun songBarState(route: String?, miniPlayer: Boolean): SongBarState {
+    val catchup by SpotifyCatchup.state.collectAsState()
+    val catchupShown = catchup.active && route != Routes.Catchup.route
+    return SongBarState(catchup, catchupShown, miniPlayer && !catchupShown && !NowPlayingPane.shown)
+}
+
+/** The mini player or the Catchup bar in [frame], as [state] says. */
+@Composable
+internal fun SongBar(navController: NavHostController, state: SongBarState, frame: MiniFrame) {
+    AnimatedVisibility(
+        visible = state.catchupShown,
+        enter = PlayerMotion.enterMini(null, { it: Int -> it }, 1, null),
+        exit = PlayerMotion.exitMini(null, { it: Int -> it }, 1, null),
+    ) {
+        CatchupBar(
+            snapshot = state.catchup,
+            frame = frame,
+            onOpen = {
+                navController.navigate(Routes.Catchup.route) { launchSingleTop = true }
+            },
+        )
+    }
+    AnimatedVisibility(
+        visible = state.miniShown,
+        enter = PlayerMotion.enterMini(null, { it: Int -> it }, 1, null),
+        exit = PlayerMotion.exitMini(null, { it: Int -> it }, 1, null),
+    ) {
+        Box(Modifier.customizePart(Part.MINI)) { MiniPlayer(navController, frame) }
+    }
+}
+
 /** The tab bar in the chosen look; [modifier] gives it its size. */
 @Composable
 private fun TabBar(navController: NavHostController, tabs: List<Routes>, current: String?, modifier: Modifier) {
@@ -261,19 +281,23 @@ private fun TabBar(navController: NavHostController, tabs: List<Routes>, current
 }
 
 /**
- * The tabs as a vertical rail on the left edge, used in short landscape windows
- * ([com.music.spotui.ui.window.WindowLayout.lowLandscape]).
+ * The tabs as a vertical rail on the left edge, used in short landscape windows that are too narrow
+ * for the [SidePanel].
  * It follows [bottomBarState] like the bottom bar, so it is hidden on the same screens (Now
  * Playing, onboarding, sign-in and other full-screen pages). Each tab is a large target with its
  * icon above its label; the column scrolls when the window is too short for every tab.
  */
 @Composable
-fun MainNavigationRail(navController: NavHostController, bottomBarState: MutableState<Boolean>) {
+fun MainNavigationRail(
+    navController: NavHostController,
+    bottomBarState: MutableState<Boolean>,
+    lastTab: MutableState<String?> = rememberLastTab(),
+) {
     val tabs = rememberTabs()
     AppWindow.nav(navController)
     val navStack by navController.currentBackStackEntryAsState()
     val route = navStack?.destination?.route
-    val current = currentTab(route, tabs)
+    val current = currentTab(route, tabs, lastTab)
     AnimatedVisibility(
         visible = bottomBarState.value && route != Routes.Player.route,
         enter = fadeIn(tween(220)) + expandHorizontally(tween(260), expandFrom = Alignment.Start),
@@ -293,7 +317,7 @@ fun MainNavigationRail(navController: NavHostController, bottomBarState: Mutable
                 tabs.forEachIndexed { index, tab ->
                     if (index > 0) Spacer(Modifier.height(6.dp))
                     RailItem(tab, selected = current == tab.route) {
-                        navigateToRootTab(navController, tab.route)
+                        chooseTab(navController, tab.route)
                     }
                 }
             }
@@ -349,16 +373,19 @@ private fun RailItem(tab: Routes, selected: Boolean, onClick: () -> Unit) {
 
 /**
  * The tab shown as chosen while [route] is open: the tab itself, or on a page inside a tab, such
- * as a playlist, the tab it was opened from. It is remembered while the bars are hidden when this
- * is called outside of what hides them.
+ * as a playlist, the tab it was opened from. [last] keeps that tab while the bars are hidden, and when
+ * the tabs move to the side of the window or back because the phone is turned.
  */
 @Composable
-private fun currentTab(route: String?, tabs: List<Routes>): String? {
-    var last by rememberSaveable { mutableStateOf<String?>(null) }
-    val current = if (tabs.any { it.route == route }) route else last
-    SideEffect { last = current }
+internal fun currentTab(route: String?, tabs: List<Routes>, last: MutableState<String?>): String? {
+    val current = if (tabs.any { it.route == route }) route else last.value
+    SideEffect { last.value = current }
     return current
 }
+
+/** Where [currentTab] keeps the last open tab. */
+@Composable
+internal fun rememberLastTab(): MutableState<String?> = rememberSaveable { mutableStateOf(null) }
 
 /** One bottom navigation item per tab, with the [current] one selected. */
 @Composable
@@ -378,7 +405,7 @@ internal fun RowScope.NavigationItems(navController: NavHostController, tabs: Li
         )
         NavigationBarItem(
             selected = selected,
-            onClick = { navigateToRootTab(navController, routes.route) },
+            onClick = { chooseTab(navController, routes.route) },
             icon = {
                 Icon(
                     painter = painterResource(if (selected) routes.openIcon else routes.icon),
@@ -429,6 +456,20 @@ private fun tabLabel(routes: Routes, selected: Boolean): @Composable () -> Unit 
             maxLines = 1,
         )
     }
+}
+
+/** Opens the tab [route]. The Search tab, chosen while its page is open, puts the cursor into the search field. */
+internal fun chooseTab(navController: NavController, route: String) {
+    if (navController.currentDestination?.route == route) {
+        if (route == Routes.Search.route) SearchOverlay.typeAgain()
+        if (route == Routes.Home.route) HomeTab.again?.invoke()
+    }
+    navigateToRootTab(navController, route)
+}
+
+/** What a tap on Home does while Home is open; its feed sets it. */
+internal object HomeTab {
+    var again: (() -> Unit)? = null
 }
 
 /**

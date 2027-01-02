@@ -70,6 +70,7 @@ import com.music.spotui.library.LibraryFolder
 import com.music.spotui.playlistedit.PlaylistPicker
 import com.music.spotui.stream.Lang
 import com.music.spotui.ui.components.FolderTile
+import com.music.spotui.ui.components.MenuGlyphs
 import com.music.spotui.ui.components.ResilientArtworkImage
 import com.music.spotui.ui.components.SaveMark
 import com.music.spotui.ui.theme.AppSans
@@ -89,6 +90,7 @@ internal val SaveHandleHeight = 24.dp
 internal val SaveTopBarHeight = 40.dp
 internal val SaveHeadHeight = 65.dp
 internal val SaveRowHeight = 64.dp
+internal val EpisodesRowHeight = 88.dp
 internal val SaveFindHeight = 73.dp
 
 /** Stands for the open folder while the playlists of others are listed. */
@@ -234,6 +236,24 @@ internal fun LikedRow(checked: Boolean, modifier: Modifier = Modifier, onToggle:
     )
 }
 
+/** "Your Episodes", where an episode is saved by default, with the number of [episodes] in it when that is known. */
+@Composable
+internal fun EpisodesRow(episodes: Int?, checked: Boolean, modifier: Modifier = Modifier, onToggle: () -> Unit) {
+    PickerRow(
+        title = Lang.t("Your Episodes"),
+        subtitle = when (episodes) {
+            null, 0 -> Lang.t("Saved & downloaded episodes")
+            1 -> Lang.t("1 episode")
+            else -> Lang.format("{} episodes", episodes)
+        },
+        checked = checked,
+        modifier = modifier,
+        above = Lang.t("Default"),
+        onClick = onToggle,
+        tile = { Icon(MenuGlyphs.EpisodesTile, contentDescription = null, tint = Color.Unspecified, modifier = Modifier.size(48.dp)) },
+    )
+}
+
 /** A row that opens to the playlists inside it. */
 @Composable
 internal fun FolderRow(name: String, subtitle: String, modifier: Modifier, onOpen: () -> Unit) {
@@ -275,7 +295,7 @@ internal fun ChoiceRow(choice: PlaylistPicker.Choice, checked: Boolean, modifier
     )
 }
 
-/** One row of the sheet, [SaveRowHeight] tall, or more with large text. [checked] gives it a check or plus; null gives it none. */
+/** One row of the sheet, [SaveRowHeight] tall, or more with large text or a word [above] its title. [checked] gives it a check or plus; null gives it none. */
 @Composable
 internal fun PickerRow(
     title: String,
@@ -284,13 +304,14 @@ internal fun PickerRow(
     modifier: Modifier = Modifier,
     checked: Boolean? = null,
     trailing: (@Composable () -> Unit)? = null,
+    above: String? = null,
     tile: @Composable () -> Unit,
 ) {
     val state = checked?.let { Lang.t(if (it) "Added" else "Not added") }
     Row(
         modifier
             .fillMaxWidth()
-            .heightIn(min = SaveRowHeight)
+            .heightIn(min = if (above != null) EpisodesRowHeight else SaveRowHeight)
             .clickable(role = if (checked != null) Role.Checkbox else Role.Button, onClick = onClick)
             .then(if (state != null) Modifier.semantics { stateDescription = state } else Modifier)
             .padding(start = 12.dp, end = 16.dp),
@@ -298,6 +319,7 @@ internal fun PickerRow(
     ) {
         tile()
         Column(Modifier.weight(1f).padding(start = 12.dp, end = 12.dp)) {
+            if (above != null) Text(above, color = ZiroTextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(Lang.name(title), color = ZiroTextPrimary, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (subtitle != null) {
                 Text(subtitle, color = ZiroTextSecondary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

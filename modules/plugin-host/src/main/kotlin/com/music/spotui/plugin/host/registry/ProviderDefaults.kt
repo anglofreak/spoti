@@ -25,6 +25,9 @@ object ProviderDefaults {
     /** Stable identifier of the built-in Direct provider. */
     const val DIRECT_ID: String = "direct"
 
+    /** Provider identifier of the linked computer that answers Direct requests when allowed on the phone. */
+    const val COMPUTER_ID: String = "computer"
+
     /** Package identifier of the Monochrome plugin. */
     const val MONOCHROME_ID: String = "com.music.spotui.plugin.monochrome"
 
@@ -55,16 +58,20 @@ object ProviderDefaults {
     /** Package identifier of the NetEase Cloud Music plugin, which plays and saves FLAC or MP3 320 kbps. */
     const val NCM_ID: String = "com.music.spotui.plugin.ncm"
 
+    /** Package identifier of the Stash plugin, which plays FLAC when Lossless is asked for. */
+    const val STASH_ID: String = "com.music.spotui.plugin.stash"
+
     /** Provider identifier of the Lossless FLAC Orpheon package from the extension catalog. */
     const val LOSSLESS_FLAC_ID: String = "orpheon.audio.lossless.flac"
 
     /**
      * The lossless sources first-start setup installs, in the order they lead the lossless tiers
-     * for playback and downloads. Ak1ra is first, then Cyan, Lossless FLAC, ARCOD, Monochrome and
-     * SpotiFLAC. Sources that are not installed are skipped.
+     * for playback and downloads. Ak1ra is first, then Stash, Cyan, Lossless FLAC, ARCOD,
+     * Monochrome and SpotiFLAC. Sources that are not installed are skipped.
      */
     val LOSSLESS_SEED: List<String> = listOf(
         AK1RA_ID,
+        STASH_ID,
         CYAN_ID,
         LOSSLESS_FLAC_ID,
         ARCOD_ID,
@@ -85,6 +92,7 @@ object ProviderDefaults {
         CYAN_ID,
         AK1RA_ID,
         NCM_ID,
+        STASH_ID,
         LOSSLESS_FLAC_ID,
         "orpheon.community.spotiflacbridge",
         // Qobuz (Orpheon) answers with FLAC files only.
@@ -118,8 +126,8 @@ object ProviderDefaults {
     }
 
     private fun streamSeed(qualityTier: String?): List<String> = when (tierClass(qualityTier)) {
-        TierClass.LOSSLESS -> LOSSLESS_SEED + listOf(NOTEBURNER_ID, DIRECT_ID, YOUTUBE_ID)
-        TierClass.STANDARD -> listOf(DIRECT_ID, NOTEBURNER_ID, JIOSAAVN_ID, YOUTUBE_ID)
+        TierClass.LOSSLESS -> LOSSLESS_SEED + listOf(NOTEBURNER_ID, DIRECT_ID, COMPUTER_ID, YOUTUBE_ID)
+        TierClass.STANDARD -> listOf(DIRECT_ID, COMPUTER_ID, NOTEBURNER_ID, JIOSAAVN_ID, YOUTUBE_ID)
     }
 
     private fun downloadSeed(qualityTier: String?): List<String> = when (tierClass(qualityTier)) {

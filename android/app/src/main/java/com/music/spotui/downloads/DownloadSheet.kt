@@ -72,6 +72,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.music.spotui.drive.DriveDownloads
+import com.music.spotui.drive.DriveSizeEstimate
 import com.music.spotui.play.SearchOverlay
 import com.music.spotui.playlistedit.onAccent
 import com.music.spotui.stream.DownloadBatch
@@ -177,6 +178,17 @@ private const val SHEET_SHARE = 0.9f
 /** The cover and the name of the list, what is done with it, and the two controls for all its songs. */
 @Composable
 private fun SheetHeader(batch: DownloadBatch, totals: DownloadTotals, onClose: () -> Unit) {
+    val driveEstimate by produceState<DriveSizeEstimate.Result?>(
+        null, batch, batch.items, batch.scanned, totals.notSaved, batch.place.revision.value,
+    ) {
+        value = if (batch.place == DriveDownloads && !batch.active && batch.scanned && totals.notSaved > 0) {
+            withContext(Dispatchers.IO) {
+                DriveSizeEstimate.estimate(batch.app, batch.items.map { it.song })
+            }
+        } else {
+            null
+        }
+    }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         MenuSheetHandle(below = 14.dp)
         Row(
@@ -194,6 +206,10 @@ private fun SheetHeader(batch: DownloadBatch, totals: DownloadTotals, onClose: (
                     color = ZiroTextPrimary, weight = FontWeight.Bold, maxLines = 2,
                 )
                 StatusLine(batch, totals, Modifier.padding(top = 3.dp))
+                val sizeNote = DriveSizeEstimate.fullLabel(driveEstimate)
+                if (sizeNote != null) {
+                    DownloadText(sizeNote, 13.sp, Modifier.padding(top = 2.dp), ZiroTextSecondary, maxLines = 1)
+                }
             }
             if (batch.removing || (!batch.active && batch.scanned && totals.saved > 0)) RemoveButton(batch)
             MainButton(batch, MainAction.of(batch, totals), onClose)

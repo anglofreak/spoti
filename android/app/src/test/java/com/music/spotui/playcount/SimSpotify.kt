@@ -86,6 +86,12 @@ internal class SimSpotify(
     /** How many of the next songs the page gets no licence for: it plays about a second of them and goes on. */
     var refusals = 0
 
+    /** Length of each advertisement item on the page, and whether its end sends a `replace_state` for the song after it. */
+    var adMs = AD_MS
+    var tellAfterAd = false
+    var keepSongAfterAd = false
+    private var afterAdSeekMs: Long? = null
+
     /** Until when the page has the song's sound although the connection is lost. */
     private var soundUntil = Long.MAX_VALUE
 
@@ -100,7 +106,7 @@ internal class SimSpotify(
 
     /** Whether the page's own song is stuck, which only a new start ends. */
     val stuck: Boolean get() = hung
-    private val length: Long get() = uri?.let { lengths[it] ?: AD_MS } ?: 0L
+    private val length: Long get() = uri?.let { lengths[it] ?: adMs } ?: 0L
 
     fun position(): Long = (positionMs + if (sounding) ((time.now - positionAt) * speed()).toLong() else 0L).coerceAtMost(length)
 
@@ -133,13 +139,18 @@ internal class SimSpotify(
         override fun destroy() = close()
     }
 
+    /** How often the page was loaded. */
+    var loads = 0
+        private set
+
     /** Loads the page. Without a connection it fails after a moment. */
     fun load() {
         if (isLoaded) return
         isLoaded = true
+        loads++
         val mine = ++generation
         if (!online) {
-            time.after(3_000L) { if (mine == generation) gone("the page did not load") }
+            time.after(50L) { if (mine == generation) gone("the page did not load") }
             return
         }
         time.after(if (random.chance(weather.slow)) random.between(5_000, 25_000) else random.between(1_800, 4_500)) {
@@ -314,6 +325,8 @@ internal class SimSpotify(
 
     /** The page's song is over and nobody asked for the next one. */
     private fun goOn() {
+        val wasAd = onAd
+        val before = stateRef()
         // Half of the time Spotify answers the page's own report with a new queue.
         if (random.nextBoolean()) machine++
         if (repeat == 2 && !onAd) return play(at, 0L, false, 50L)
@@ -323,7 +336,10 @@ internal class SimSpotify(
         }
         val adNext = !onAd && !leaveOutAds && random.chance(weather.ads)
         if (adNext) rows = rows.take(at + 1) + Row("$AD${random.nextInt(9999)}", "ad") + rows.drop(at + 1)
-        play(at + 1, 0L, false, if (random.chance(0.7)) 40L else loadTime())
+        val resumeAt = if (wasAd && tellAfterAd) afterAdSeekMs ?: 0L else 0L
+        afterAdSeekMs = null
+        if (wasAd && tellAfterAd) tell(before, resumeAt.takeIf { it > 1_500L }, at + 1, false)
+        play(at + 1, resumeAt, false, if (random.chance(0.7)) 40L else loadTime())
     }
 
     // ---- requests to the server -------------------------------------------------------------
@@ -355,9 +371,11 @@ internal class SimSpotify(
         var row = if (shuffle) 0 else index
         if (random.chance(weather.ads)) {
             rows = rows.take(row) + Row("$AD${random.nextInt(9999)}", "ad") + rows.drop(row)
+            afterAdSeekMs = position.takeIf { it > 1_500L }
             // After an advertisement item the page sometimes comes back on another song.
-            if (random.chance(0.1) && rows.size > row + 2) rows = rows.take(row + 1) + rows.drop(row + 2)
+            if (!keepSongAfterAd && random.chance(0.1) && rows.size > row + 2) rows = rows.take(row + 1) + rows.drop(row + 2)
         } else {
+            afterAdSeekMs = null
             row = row.coerceAtMost(rows.lastIndex)
         }
         tell(before, position.takeIf { it > 1_500L }, row, isPaused)
@@ -417,6 +435,12 @@ internal class SimSpotify(
 
     /** The fates of the next starts, in place of chance. */
     val fates = ArrayDeque<Fate>()
+
+    /** Whether the account is refused each song that is asked for without a list (HTTP 403). */
+    var refusesAlone = false
+
+    /** The songs that Spotify does not have for this account (HTTP 403). */
+    val missing = HashSet<String>()
     private var requestsUntil = 0L
 
     /** Spotishit asks for a start. Requests go out one after the other, as from the mirror's worker. */
@@ -427,6 +451,8 @@ internal class SimSpotify(
             requestsUntil = time.now + begins + after
             time.after(begins + after) { done(result()) }
         }
+        if (uri in missing) return ends(150L) { ConnectResult.failure("HTTP 403") }
+        if (refusesAlone && list == null) return ends(150L) { ConnectResult.failure("HTTP 403") }
         fates.removeFirstOrNull()?.let { fate ->
             fate.reachesMs?.let { time.after(begins + it) { arrived(target, uri, position, list, options) } }
             return ends(fate.repliesMs) { fate.reply }

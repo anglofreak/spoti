@@ -75,6 +75,7 @@ import com.music.spotui.ui.theme.GridBackground
 import com.music.spotui.ui.theme.ZiroTextPrimary
 import com.music.spotui.ui.theme.ZiroTextSecondary
 import com.music.spotui.ui.window.insidePage
+import com.music.spotui.ui.window.shortcutColumns
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -416,7 +417,7 @@ internal fun formatArtistMetric(plays: Int, ms: Long): String {
 // ---------------------------------------------------------------------------------------------
 
 /**
- * The Wrapped page under the Home filter chip: a 2-column shortcut grid (Your Wrapped story,
+ * The Wrapped page under the Home filter chip: a shortcut grid (Your Wrapped story,
  * Your Replay hub, and the year's summary playlists), the framed "Your <year> Wrapped" hero card
  * with a one-shot luminous border sweep, the "Made for you" square feature row, top artists in
  * editorial portrait cards, and the year's catalog playlists and top albums.
@@ -579,7 +580,7 @@ private fun SectionHeading(title: String) {
     )
 }
 
-/** Two-column grid of compact 48 dp shortcut tiles, matching the Home and Wrapped proportions. */
+/** Grid of compact 48 dp shortcut tiles with as many columns as that of Home. */
 @Composable
 private fun ShortcutGrid(
     tiles: List<WrappedShortcut>,
@@ -594,26 +595,15 @@ private fun ShortcutGrid(
         modifier = modifier.padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        val rows = (tiles.size + 1) / 2
-        for (row in 0 until rows) {
-            val first = tiles[row * 2]
-            val second = tiles.getOrNull(row * 2 + 1)
+        val columns = shortcutColumns()
+        for (row in tiles.chunked(columns)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                ShortcutTileItem(
-                    item = first,
-                    still = still,
-                    onOpenStory = onOpenStory,
-                    onOpenReplay = onOpenReplay,
-                    onOpenPlaylist = onOpenPlaylist,
-                    onOpenArtist = onOpenArtist,
-                    modifier = Modifier.weight(1f),
-                )
-                if (second != null) {
+                for (tile in row) {
                     ShortcutTileItem(
-                        item = second,
+                        item = tile,
                         still = still,
                         onOpenStory = onOpenStory,
                         onOpenReplay = onOpenReplay,
@@ -621,9 +611,8 @@ private fun ShortcutGrid(
                         onOpenArtist = onOpenArtist,
                         modifier = Modifier.weight(1f),
                     )
-                } else {
-                    Spacer(Modifier.weight(1f))
                 }
+                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }

@@ -20,6 +20,7 @@ import com.music.spotui.plugin.host.PluginHostResult
 import com.music.spotui.plugin.host.ProviderAttemptError
 import com.music.spotui.plugin.host.conditions.DeviceConditionsProvider
 import com.music.spotui.plugin.host.discovery.PluginCatalog
+import com.music.spotui.plugin.host.match.RecordingIdentity
 import com.music.spotui.plugin.host.registry.BuiltInProvider
 import com.music.spotui.plugin.host.registry.PlaybackClaim
 import com.music.spotui.plugin.host.registry.ProviderCandidate
@@ -64,6 +65,12 @@ internal class AskedSources {
 
     /** Built-in sources that declined; they are not asked at a lower tier either. */
     val failedBuiltIns = mutableSetOf<String>()
+
+    /**
+     * Pairs of source and quality tier that declined solely because only the opposite explicit
+     * state was available. Used as a last-resort fallback if no source can play the track.
+     */
+    val explicitMismatches = linkedSetOf<Pair<String, String>>()
 }
 
 /**
@@ -149,8 +156,12 @@ internal class PlaybackSearch(
         val conditions = deviceConditionsProvider.current()
         val isPinned = pinnedProviderId != null || track.pinned
         val identity = if (enrichIdentity) completeIdentity(track) else track
+        // A source that the caller names, and not the listener, must have the right version of the song.
+        val isNamed = pinnedProviderId != null && !track.pinned &&
+            !track.extras.containsKey(RecordingIdentity.EXTRA_ALLOW_EXPLICIT_MISMATCH)
+        val described = conditions.applyHintsTo(identity).copy(pinned = isPinned)
         val request = PlaybackRequest(
-            track = conditions.applyHintsTo(identity).copy(pinned = isPinned),
+            track = if (isNamed) RecordingIdentity.allowingOtherVersion(described, false) else described,
             interactiveTap = interactiveTap,
             upNext = upNext,
             openingOnly = openingOnly,
@@ -225,13 +236,75 @@ internal class PlaybackSearch(
                 }
             }
         }
+        if (asked.explicitMismatches.isNotEmpty() &&
+            !request.track.extras.containsKey(RecordingIdentity.EXTRA_ALLOW_EXPLICIT_MISMATCH)
+        ) {
+            fallbackExplicitMismatch(request, networkType, passTiers, strictTap, asked)?.let { return it }
+        }
         return PluginHostResult.Failure(
             if (request.pinnedProviderId != null && asked.attempts.isEmpty()) {
                 pinnedSourceMissing(request.pinnedProviderId, request.excludedProviderIds)
+            } else if (request.pinnedProviderId != null && asked.attempts.isNotEmpty()) {
+                val last = asked.attempts.last()
+                val displayName = catalog.findById(request.pinnedProviderId)?.displayName
+                    ?: registry.listBuiltInProviders().firstOrNull { it.providerId == request.pinnedProviderId }?.displayName
+                    ?: request.pinnedProviderId
+                PluginHostError.PinnedUnavailable(
+                    pluginId = request.pinnedProviderId,
+                    pluginDisplayName = displayName,
+                    userMessage = SourceFailures.pinnedFailureMessage(displayName, last.error),
+                    causeError = last.error,
+                )
             } else {
                 PluginHostError.AllProvidersFailed("stream", asked.attempts)
             },
         )
+    }
+
+    /**
+     * Last-resort playback when every source declined and at least one declined solely because of
+     * the recording's explicit state. Retries those sources in the listener's configured order so
+     * the track still plays instead of ending in silence.
+     */
+    private suspend fun fallbackExplicitMismatch(
+        request: PlaybackRequest,
+        networkType: Int,
+        passTiers: List<String>,
+        strictTap: Boolean,
+        asked: AskedSources,
+    ): PluginHostResult<ResolvedPlayback>? {
+        val tried = HashSet<Pair<String, String>>()
+        for (tier in passTiers) {
+            val ordered = registry.getOrderedProviders(
+                capability = ProviderCapability.STREAM,
+                qualityTier = tier,
+                networkType = networkType,
+                pinnedProviderId = request.pinnedProviderId,
+                excludedProviderIds = request.excludedProviderIds,
+                includeCoolingDown = strictTap,
+            )
+            for (candidate in ordered) {
+                val pair = candidate.id to tier
+                if (pair !in asked.explicitMismatches || !tried.add(pair)) continue
+                if (!request.isCurrent()) throw selectionChanged()
+                val fallbackTrack = RecordingIdentity.allowingOtherVersion(request.track, true).copy(preferredQuality = tier)
+                logSources { "No source had the matching explicit version of '${request.track.title}'; falling back to ${candidate.id}" }
+                val answer = lookup.resolve(
+                    candidate = candidate,
+                    track = fallbackTrack,
+                    matchTimeoutMs = request.matchTimeoutMs,
+                    allowQualityDowngradeRetry = false,
+                    isCurrent = request.isCurrent,
+                    cachedStream = { _, _ -> null },
+                    claimBuiltIn = request.claimBuiltIn,
+                    foreground = request.interactiveTap,
+                )
+                if (answer is PluginHostResult.Success) {
+                    return PluginHostResult.Success(answer.value.copy(attempts = asked.attempts.toList()))
+                }
+            }
+        }
+        return null
     }
 
     /**

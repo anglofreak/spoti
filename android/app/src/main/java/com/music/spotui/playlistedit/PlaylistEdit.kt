@@ -27,6 +27,8 @@ import com.metrolist.spotify.models.SpotifyPlaylistTrack
 import com.metrolist.spotify.models.SpotifyTrack
 import com.music.spotui.additions.Addition
 import com.music.spotui.additions.Additions
+import com.music.spotui.library.AiArtists
+import com.music.spotui.library.Offered
 import com.music.spotui.play.LikeBus
 import com.music.spotui.additions.LikedAdditions
 import com.music.spotui.additions.EngineCovers
@@ -36,13 +38,17 @@ import com.music.spotui.data.api.HomeCache
 import com.music.spotui.data.api.SnapshotEdits
 import com.music.spotui.data.api.SpotifyTokenProvider
 import com.music.spotui.playlistedit.cover.PhotoOrientation
+import com.music.spotui.playlisttools.CopyRule
+import com.music.spotui.playlisttools.PlaylistCopies
 import com.music.spotui.podcast.npv.EpisodeNow
 import com.music.spotui.stream.Lang
 import com.music.spotui.update.AppNotice
 import com.music.spotui.data.entity.AlbumsModel
 import com.music.spotui.data.entity.SongsModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
@@ -59,6 +65,7 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Playlist editing: which playlists the listener may change, the pages that change them, and the
@@ -208,6 +215,13 @@ object PlaylistEdit {
     internal fun inBackground(block: suspend () -> Unit) {
         background.launch { block() }
     }
+
+    /** The same for work whose result somebody waits for. It does not run on the main thread. */
+    internal fun <T> startInBackground(block: suspend () -> T): Deferred<T> = background.async(Dispatchers.IO) { block() }
+
+    /** What names [song] in a playlist when it is a track or an episode of the catalog; empty for others. */
+    internal fun catalogId(song: SongsModel): String =
+        if (EpisodeNow.episodeId(song.url) != null) listedId(song) else song.spotifyTrackId
 
     /** Writes the held playlist copies one change at a time, in the order the changes were made. */
     private val heldWrites = Dispatchers.IO.limitedParallelism(1)
@@ -359,6 +373,7 @@ object PlaylistEdit {
         withContext(Dispatchers.IO) {
             runCatching {
                 check(SpotifyTokenProvider.ensureToken(context.applicationContext)) { "not signed in" }
+                sendHiddenCopies(playlistId)
                 // Moving to the bottom of a list that was read only in part would move songs
                 // past the unread ones, so very long playlists are not offered for reordering.
                 readRows(playlistId, MAX_ORDER_ITEMS).mapNotNull { row ->
@@ -569,6 +584,88 @@ object PlaylistEdit {
         if (ids.isNotEmpty()) removeSongs(context, playlistId, ids, listed)
     }
 
+    /** How long further copies of songs only stay hidden, so that Undo keeps their places and dates. */
+    internal const val UNDO_MS = 8_000L
+
+    /** Copies of songs that were taken out of a playlist; see [removeCopies]. */
+    internal class CopiesRemoval(private val addAgain: suspend () -> Unit) {
+        /** Completed with true when the request is to be sent, and with false when the copies are to stay. */
+        internal val send = CompletableDeferred<Boolean>()
+
+        /** Ends with whether the playlist service has removed the copies. */
+        internal lateinit var removed: Deferred<Boolean>
+
+        /** Brings the copies back. Once their removal was sent, their songs are added at the end again. */
+        fun undo() {
+            if (!send.complete(false)) background.launch { if (removed.await()) addAgain() }
+        }
+    }
+
+    /** The removals that still wait for their Undo, by playlist. */
+    private val hiddenCopies = ConcurrentHashMap<String, CopiesRemoval>()
+
+    /**
+     * Takes the rows of [playlistId] that go by [rules] out of it. They leave the open page and the held copy at
+     * once ([shown] are the rows it had), and the request follows after [UNDO_MS] or before the next change to the
+     * playlist, unless [CopiesRemoval.undo] was called.
+     */
+    internal fun removeCopies(context: Context, playlistId: String, rules: List<CopyRule>, shown: List<SongsModel>): CopiesRemoval {
+        val app = context.applicationContext
+        val scope = HomeCache.scope(app)
+        val places = PlaylistCopies.places(shown.map(::listedId), rules)
+        val left = shown.filterIndexed { place, _ -> place !in places }.map(::listedId)
+        val gone = shown.filterIndexed { place, _ -> place in places }
+        val removal = CopiesRemoval {
+            val ids = gone.map { it.spotifyTrackId }
+            if (addSongs(app, playlistId, ids, gone) < ids.count { it.isNotBlank() }) AppNotice.error(Lang.t("Couldn't add to playlist"))
+        }
+        hiddenCopies[playlistId]?.send?.complete(true)
+        showLocally(app, playlistId, scope) { list -> PlaylistCopies.without(list, rules) }
+        removal.removed = background.async {
+            val stays = withTimeoutOrNull(UNDO_MS) { removal.send.await() } == false
+            // From here on Undo can no longer hold the request back.
+            removal.send.complete(true)
+            val done = !stays && removeCopiesOnService(app, playlistId, rules)
+            if (!done) {
+                showLocally(app, playlistId, scope, reset = true) { list ->
+                    // Rows that were added meanwhile stand behind those the playlist had.
+                    if (list.size >= left.size && list.subList(0, left.size).map(::listedId) == left) shown + list.drop(left.size) else list
+                }
+                if (!stays) AppNotice.error(Lang.t("Couldn't remove the songs"))
+            }
+            done
+        }
+        hiddenCopies[playlistId] = removal
+        removal.removed.invokeOnCompletion { hiddenCopies.remove(playlistId, removal) }
+        return removal
+    }
+
+    /** Sends the removal of copies in [playlistId] that still waits for its Undo, so the playlist can be read or changed. */
+    internal suspend fun sendHiddenCopies(playlistId: String) {
+        val removal = hiddenCopies[playlistId] ?: return
+        removal.send.complete(true)
+        removal.removed.join()
+    }
+
+    private suspend fun removeCopiesOnService(context: Context, playlistId: String, rules: List<CopyRule>): Boolean =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                check(SpotifyTokenProvider.ensureToken(context)) { "not signed in" }
+                // The playlist is read again: it may have been changed elsewhere since the copies were found.
+                val rows = readRows(playlistId, MAX_PLAYLIST_ITEMS)
+                val ids = rows.map { row -> row.track?.let(::listedId).orEmpty() }
+                val refs = PlaylistCopies.places(ids, rules).sorted().mapNotNull { place ->
+                    rows[place].uid?.let { Spotify.PlaylistItemRef(uri = itemUri(ids[place]), uid = it) }
+                }
+                if (refs.isNotEmpty()) Spotify.removeTracksFromPlaylist(playlistId, refs).getOrThrow()
+                SongPlaylists.changed(playlistId, rules.filter { it.keep == 0 }.map { it.id }, present = false)
+                settled(context, playlistId)
+            }.onFailure {
+                if (it is CancellationException) throw it
+                Log.w(TAG, "removing copies from $playlistId failed: ${it.message}")
+            }.isSuccess
+        }
+
     /**
      * Removes every item of [playlistId] whose song is in [ids] on the playlist service. Returns
      * how many items were removed (0 when the playlist no longer held any of them), or null when
@@ -578,6 +675,7 @@ object PlaylistEdit {
         withContext(Dispatchers.IO) {
             runCatching {
                 check(SpotifyTokenProvider.ensureToken(context)) { "not signed in" }
+                sendHiddenCopies(playlistId)
                 val refs = readRows(playlistId, MAX_PLAYLIST_ITEMS).mapNotNull { row ->
                     val id = row.track?.let(::listedId)
                     val uid = row.uid
@@ -594,7 +692,7 @@ object PlaylistEdit {
         }
 
     /**
-     * Adds the songs [trackIds] to the end of [playlistId], a hundred per request, in order.
+     * Adds the songs [trackIds], as [catalogId] names them, to the end of [playlistId], a hundred per request, in order.
      * Returns how many were added; a failed request stops there. The rows of [songs] show at once
      * at the end of an open page of that playlist, and those that could not be added leave again.
      */
@@ -610,14 +708,14 @@ object PlaylistEdit {
         SongPlaylists.changed(playlistId, wanted, present = true)
         val wantedSet = wanted.toSet()
         // Rows the page already showed stay when the request fails.
-        val before = HomeCache.playlistSongs[playlistId]?.mapTo(HashSet()) { it.spotifyTrackId }.orEmpty()
-        appendLocally(app, playlistId, scope, songs.filter { it.spotifyTrackId in wantedSet })
+        val before = HomeCache.playlistSongs[playlistId]?.mapTo(HashSet(), ::catalogId).orEmpty()
+        appendLocally(app, playlistId, scope, songs.filter { catalogId(it) in wantedSet })
         val added = withContext(Dispatchers.IO) {
             val ids = wanted
             if (ids.isEmpty() || !SpotifyTokenProvider.ensureToken(app)) return@withContext 0
             var added = 0
             for (chunk in ids.chunked(100)) {
-                val ok = Spotify.addTracksToPlaylist(playlistId, chunk.map { "spotify:track:$it" })
+                val ok = Spotify.addTracksToPlaylist(playlistId, chunk.map(::itemUri))
                     .onFailure { Log.w(TAG, "adding ${chunk.size} songs to $playlistId failed: ${it.message}") }
                     .isSuccess
                 if (!ok) break
@@ -628,7 +726,7 @@ object PlaylistEdit {
         if (added < wanted.size) {
             val refused = wanted.drop(added).filterTo(HashSet()) { it !in before }
             SongPlaylists.changed(playlistId, refused, present = false)
-            for (id in refused) showLocally(app, playlistId, scope) { list -> PlaylistEditLogic.withoutLast(list, id) { it.spotifyTrackId } }
+            for (id in refused) showLocally(app, playlistId, scope) { list -> PlaylistEditLogic.withoutLast(list, id, ::catalogId) }
         }
         if (added > 0) changed(app, playlistId)
         return added
@@ -647,7 +745,11 @@ object PlaylistEdit {
      * library, the saved library list drops it, open pages for it close ([deletions]) and the
      * deletion notice is shown. Returns false, with an error notice, when the request failed.
      */
-    suspend fun delete(context: Context, playlistId: String): Boolean {
+    suspend fun delete(context: Context, playlistId: String): Boolean =
+        removeOwn(context, playlistId).also { if (!it) AppNotice.error(Lang.t("Couldn't delete this playlist")) }
+
+    /** The same without an error notice. */
+    internal suspend fun removeOwn(context: Context, playlistId: String): Boolean {
         val app = context.applicationContext
         val account = HomeCache.scope(app)
         val ok = withContext(Dispatchers.IO) {
@@ -655,10 +757,7 @@ object PlaylistEdit {
                 .onFailure { Log.w(TAG, "deleting $playlistId failed: ${it.message}") }
                 .isSuccess
         }
-        if (!ok) {
-            AppNotice.error(Lang.t("Couldn't delete this playlist"))
-            return false
-        }
+        if (!ok) return false
         com.music.spotui.library.LibraryFolders.playlistRemoved(app, playlistId)
         SnapshotEdits.editLibrary(app, account) { entries -> entries.filterNot { it.isPlaylist && it.spotifyId == playlistId } }
         SnapshotEdits.libraryChanged()
@@ -878,7 +977,7 @@ object PlaylistEdit {
     internal suspend fun related(context: Context, trackId: String): List<AddCandidate> = withContext(Dispatchers.IO) {
         runCatching {
             SpotifyTokenProvider.ensureToken(context.applicationContext)
-            Spotify.recommendedTracks(trackId).getOrThrow().mapNotNull { candidate(it) }.distinctBy { it.id }
+            Offered.of(context, Spotify.recommendedTracks(trackId).getOrThrow()).mapNotNull { candidate(it) }.distinctBy { it.id }
         }.getOrDefault(emptyList())
     }
 
@@ -916,7 +1015,7 @@ object PlaylistEdit {
     @Volatile
     private var recentAhead: AheadList? = null
 
-    private fun suggestionsKey(target: Target): String = target.trackIds.hashCode().toString()
+    private fun suggestionsKey(target: Target): String = "${target.trackIds.hashCode()}:${AiArtists.revision}"
 
     /**
      * The first suggestions for [target] read ahead of time, while the playlist page was open, or
@@ -978,7 +1077,7 @@ object PlaylistEdit {
                 // One request per seed song, sent together.
                 val answers = coroutineScope { seeds.map { seed -> async { Spotify.recommendedTracks(seed) } }.awaitAll() }
                 if (answers.all { it.isFailure }) throw answers.first().exceptionOrNull() ?: IllegalStateException()
-                val lists = answers.map { answer -> answer.getOrNull().orEmpty().mapNotNull { candidate(it) } }
+                val lists = answers.map { answer -> Offered.of(context, answer.getOrNull().orEmpty()).mapNotNull { candidate(it) } }
                 PlaylistEditLogic.mergeSuggestions(lists, exclude)
             }
         }
@@ -1145,8 +1244,8 @@ object PlaylistEdit {
     private fun appendLocally(context: Context, playlistId: String, scope: HomeCache.Scope, songs: List<SongsModel>) {
         if (songs.isEmpty()) return
         showLocally(context, playlistId, scope) { list ->
-            val present = list.mapTo(HashSet()) { it.spotifyTrackId }
-            val missing = songs.filter { it.spotifyTrackId.isNotBlank() && it.spotifyTrackId !in present }
+            val present = list.mapTo(HashSet(), ::catalogId)
+            val missing = songs.filter { song -> catalogId(song).let { it.isNotBlank() && it !in present } }
             if (missing.isEmpty()) list else list + missing
         }
     }

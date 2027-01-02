@@ -251,7 +251,9 @@ class PluginHost(
         loadApprovedDangerousPlugins()
 
         scope.launch(Dispatchers.IO) {
-            bindingManager.latestStatuses.collect { signInMemory.update(it) }
+            // Songs that an extension refused because it had no session are asked for again once it has
+            // one, whether the listener signed in or a browser check passed out of sight.
+            bindingManager.latestStatuses.collect { signInMemory.update(it).forEach(dispatcher::forgetTrackMisses) }
         }
 
         packageMonitor.start()

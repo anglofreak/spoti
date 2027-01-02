@@ -124,6 +124,6 @@ class CopyRemovalTest {
         file.writeBytes(ByteArray(length.toInt()) { it.toByte() })
         cache.commitFile(file, length)
         cache.releaseHoleSpan(span)
-        PlaybackCache.recordContentLength(context, key, length)
+        PlaybackCache.recordStreamMetadata(context, key, length)
     }
 }

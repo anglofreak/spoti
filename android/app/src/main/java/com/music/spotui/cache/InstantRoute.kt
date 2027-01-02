@@ -43,7 +43,7 @@ internal object InstantRoute {
                 if (provider.isCatalogMiss(track) || provider.isPaused()) continue
                 if (provider.hasCachedStream(track)) return null
                 val key = PlaybackCache.extensionKey(
-                    row.providerId, tier, "spotify:track:${song.spotifyTrackId}", provider.assetKey(track),
+                    row.providerId, tier, "spotify:track:${song.spotifyTrackId}", provider.assetKey(track), explicit = song.explicit,
                 )
                 if (PlaybackCache.cachedPrefixBytes(context, key) >= PlaybackCache.INSTANT_START_BYTES) return null
                 aheadUncached = true

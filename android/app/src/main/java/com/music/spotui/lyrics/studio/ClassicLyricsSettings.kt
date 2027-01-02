@@ -10,15 +10,23 @@
  */
 package com.music.spotui.lyrics.studio
 
+import android.content.Context
+import android.graphics.Typeface
 import android.view.ViewGroup
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import com.music.spotui.lyrics.LyricsImport
 import com.music.spotui.lyrics.SpicyLyrics
+import com.music.spotui.ui.components.accentOnDark
 import com.music.spotui.ui.components.visibleDelay
+import com.music.spotui.ui.theme.ZiroAccent
+import com.music.spotui.ui.theme.ZiroRed
+import com.music.spotui.vibes.PartColour
 import java.util.function.LongSupplier
 import org.json.JSONObject
 
@@ -47,6 +55,23 @@ internal class ClassicLyricsSettings(
         val romanized = state.config.romanized
         state.config = studioConfigFrom(json)
         if (isOpen && romanized != state.config.romanized) readLines()
+    }
+
+    /** The page of a TV has a title and controls of its own beside the lyrics, so there are none to style here. */
+    fun withoutFrame() {
+        state.framed = false
+    }
+
+    /** The light colour of the cover that is shown, or null when it has none. */
+    fun setAccent(colour: Int?) {
+        state.accent = colour?.let { Color(it) }
+    }
+
+    /** How the title and the controls are drawn with the settings and the cover of now. */
+    fun pageLook(): PageLook {
+        val config = state.config
+        val colour = PartColour.resolve(config.pageColour, accentOnDark(ZiroAccent), accentOnDark(ZiroRed)) { state.accent }
+        return PageLook(colour.toArgb(), onPlayButton(colour).toArgb(), config.pageFont, config.pageFontAdded)
     }
 
     /** The song and its lyrics, for the timing page and the source shown next to Sources. */
@@ -103,6 +128,19 @@ internal class ClassicLyricsSettings(
         /** How often the timing page follows the song, which its "Now" button is measured with. */
         const val CLOCK_STEP_MS = 33L
     }
+}
+
+/**
+ * The colour and the font of the title and the controls around the Classic lyrics. [onButton] is the
+ * colour of the symbol on the round play button, which is filled with [colour].
+ */
+internal data class PageLook(val colour: Int, val onButton: Int, private val font: Int, private val added: String) {
+    /** The chosen font, or null for the lyrics font these views begin with. */
+    fun typeface(context: Context, bold: Boolean): Typeface? =
+        if (font == StudioPrefs.FONT_LYRICS) null else StudioPrefs.typeface(context, font, bold, added)
+
+    /** [colour] with the transparency [alpha], from 0 to 255. */
+    fun faded(alpha: Int): Int = (colour and 0xFFFFFF) or (alpha shl 24)
 }
 
 /** Passes what the lyrics settings and the Studio lyrics ask for on to the lyrics host. */

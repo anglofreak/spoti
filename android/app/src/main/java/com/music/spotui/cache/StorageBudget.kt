@@ -88,6 +88,7 @@ object StorageBudget {
         "cache/image_manager_disk_cache" to Group.IMAGES,
         "cache/canvas-video" to Group.VIDEO,
         "cache/reel-clips" to Group.VIDEO,
+        "cache/canvas-cards" to Group.VIDEO,
         "cache/plugin-downloads" to Group.TEMPORARY,
         "cache/external-install" to Group.TEMPORARY,
         "cache/lyric-cards" to Group.TEMPORARY,

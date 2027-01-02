@@ -31,14 +31,17 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.music.spotui.data.api.Response
 import com.music.spotui.data.api.SpotifySession
+import com.music.spotui.data.api.SpotifyTokenProvider
 import com.music.spotui.data.entity.AccountModel
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.di.SongPlayer
+import com.music.spotui.smart.SmartPlaylists
 import com.music.spotui.stream.Lang
 import com.music.spotui.tvsync.PhoneDownloadCatalog
 import com.music.spotui.tvsync.TvPairingServer
 import com.music.spotui.tvsync.TvRemote
 import com.music.spotui.tvsync.TvSyncStore
+import com.music.spotui.ui.SpotifyAgain
 import com.music.spotui.ui.components.awaitVisibleOr
 import com.music.spotui.ui.theme.SpotuiTheme
 import com.music.spotui.ui.viewmodel.AlbumViewModel
@@ -51,6 +54,7 @@ import com.music.spotui.ui.viewmodel.PlayerViewModel
 import com.music.spotui.ui.viewmodel.PlaylistViewModel
 import com.music.spotui.ui.viewmodel.SearchViewModel
 import com.music.spotui.ui.viewmodel.ShowViewModel
+import com.music.spotui.update.AppNotice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
@@ -72,6 +76,7 @@ sealed class TvDestination {
     data class Category(val genre: String, val title: String) : TvDestination()
     data object NowPlaying : TvDestination()
     data object Settings : TvDestination()
+    data object Jam : TvDestination()
 }
 
 /**
@@ -120,7 +125,13 @@ fun TvApp() {
 
     BackHandler(enabled = pages.canGoBack) { pages.back() }
 
+    val smartSongs = remember { TvSmartSongs() }
+    LaunchedEffect(pages.current) {
+        if (!pages.holds { it is TvDestination.Playlist && SmartPlaylists.isSmart(it.id) }) smartSongs.forget()
+    }
+
     TvPlaybackNotices()
+    TvJamHost()
 
     // Lets the paired phone control playback and start tracks on this TV (see TvRemote).
     DisposableEffect(playerViewModel) {
@@ -204,6 +215,10 @@ fun TvApp() {
     val nowPlayingArtist by playerViewModel.currentSongSinger
     val nowPlayingCover by playerViewModel.currentSongCoverUri
     val isPlaying by playerViewModel.currentSongPlayingState
+
+    // Nothing of the account loads until somebody signs in again, in Settings or from the phone.
+    val signedOut by SpotifyTokenProvider.sessionRefused.collectAsState()
+    LaunchedEffect(signedOut) { if (signedOut) AppNotice.warning(SpotifyAgain.SIGNED_OUT) }
 
     // Reading themeRevision here forces clean recomposition after phone theme sync, which may
     // bring another language as well.
@@ -337,10 +352,15 @@ fun TvApp() {
                             onOpenArtist = { name, id -> navigateTo(TvDestination.Artist(name, id)) },
                             onOpenAlbum = { name, artist, id -> navigateTo(TvDestination.Album(name, artist, id)) },
                             onOpenShow = { id, name -> navigateTo(TvDestination.Show(id, name)) },
+                            onOpenPlaylist = { id, name -> navigateTo(TvDestination.Playlist(id, name)) },
                         )
                         when (current) {
                             TvDestination.LikedSongs -> TvLikedSongsScreen(likedSongsViewModel, detailChrome)
-                            is TvDestination.Playlist -> TvPlaylistScreen(current.id, current.name, playlistViewModel, detailChrome)
+                            is TvDestination.Playlist -> if (SmartPlaylists.isSmart(current.id)) {
+                                TvSmartPlaylistScreen(current.id, smartSongs, detailChrome, onGone = { pages.back() })
+                            } else {
+                                TvPlaylistScreen(current.id, current.name, playlistViewModel, detailChrome)
+                            }
                             is TvDestination.Album -> TvAlbumScreen(current.name, current.artist, current.id, albumViewModel, detailChrome)
                             is TvDestination.Artist -> TvArtistScreen(current.name, current.id, artistViewModel, detailChrome)
                             is TvDestination.Show -> TvShowScreen(current.id, current.name, showViewModel, detailChrome)
@@ -360,14 +380,19 @@ fun TvApp() {
                         onOpenArtist = { name, id -> navigateTo(TvDestination.Artist(name, id)) },
                         onOpenAlbum = { name, artist, id -> navigateTo(TvDestination.Album(name, artist, id)) },
                         onOpenShow = { id, name -> navigateTo(TvDestination.Show(id, name)) },
+                        onOpenPlaylist = { id, name -> navigateTo(TvDestination.Playlist(id, name)) },
+                        onOpenJam = { navigateTo(TvDestination.Jam) },
                         onBack = { pages.back() },
                     )
+
+                    TvDestination.Jam -> TvJamScreen(onBack = { pages.back() })
 
                     TvDestination.Settings -> TvSettingsScreen(
                         account = account,
                         accountScope = accountScope,
                         onBack = { pages.back() },
                         onOpenPairing = { navigateTo(TvDestination.Pairing(allowCancel = true)) },
+                        onOpenJam = { navigateTo(TvDestination.Jam) },
                         onLoggedOut = {
                             pages.startOver(TvDestination.Pairing(allowCancel = false))
                         },

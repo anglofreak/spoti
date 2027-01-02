@@ -23,14 +23,25 @@ import androidx.media3.exoplayer.upstream.DefaultAllocator
 /**
  * How far the sound that was written to the audio output of one player is ahead of the sound that is
  * heard. That is what the output holds and what the device needs to play it, from a few hundred
- * milliseconds to some seconds. [BitPerfect.Sink] reports both on the playback thread, which also reads [us].
+ * milliseconds to some seconds. [com.music.spotui.audio.dac.OutputSink] reports both on the playback thread, which also reads [us],
+ * and it reports the end of the sound ([onEnded]).
  */
 internal class OutputDelay {
+    /** When the output was asked for its position while it played. */
+    val reads = PositionReads()
+
     /** The delay measured last, in microseconds of the song. */
     var us = 0L
         private set
     private var measured = false
     private var writtenUs = C.TIME_UNSET
+    private var ended = false
+
+    /**
+     * Called on the playback thread when everything the stream had was written, with what of it is
+     * still to be heard, in microseconds of the song.
+     */
+    var onEnded: ((leftUs: Long) -> Unit)? = null
 
     /** An output that takes compressed sound holds many seconds of it, which says nothing about the device. */
     fun configured(format: Format) {
@@ -40,6 +51,15 @@ internal class OutputDelay {
 
     fun written(presentationTimeUs: Long) {
         writtenUs = presentationTimeUs
+        ended = false
+    }
+
+    /** The stream has no more sound; [positionUs] is what is heard now. The decoder says so again and again, and it counts once. */
+    fun ended(positionUs: Long) {
+        if (ended) return
+        ended = true
+        val nothingLeft = writtenUs == C.TIME_UNSET || positionUs == AudioSink.CURRENT_POSITION_NOT_SET
+        onEnded?.invoke(if (nothingLeft) 0L else (writtenUs - positionUs).coerceAtLeast(0L))
     }
 
     fun heard(positionUs: Long) {
@@ -48,7 +68,9 @@ internal class OutputDelay {
     }
 
     fun flushed() {
+        reads.stopped()
         writtenUs = C.TIME_UNSET
+        ended = false
     }
 }
 

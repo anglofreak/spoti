@@ -124,9 +124,9 @@ object ConnectManager {
                 tokenProvider = tokenProvider,
                 clientTokenClient = clientToken,
                 softwareVersion = BuildConfig.VERSION_NAME,
+                deviceNote = { com.music.spotui.desk.DeskLink.hint(app) },
                 displayName = ConnectDeviceName.of(app),
-                // Offline mode closes the Connect connection until the listener goes online.
-                isModeEnabled = { SpotifyMode.enabled(app) && !com.music.spotui.net.DataMode.offlineNow() },
+                isModeEnabled = { mayConnect(app) },
                 mirrorHolds = { com.music.spotui.playcount.PlayCountMirror.holds },
                 mirrorDeviceIds = { com.music.spotui.playcount.PlayCountMirror.deviceIds },
                 onRemotePlayback = RemoteFollow::onRemotePlayback,
@@ -149,6 +149,11 @@ object ConnectManager {
     @JvmStatic
     fun onMirrorChanged() {
         coordinator?.onMirrorChanged()
+    }
+
+    /** See [ConnectSessionCoordinator.onHandedOver]. */
+    fun onHandedOver() {
+        coordinator?.onHandedOver()
     }
 
     /** See [ConnectSessionCoordinator.playsElsewhere]. */
@@ -233,6 +238,24 @@ object ConnectManager {
     @JvmStatic
     fun otherDevicePlaying(): Boolean? = coordinator?.otherDevicePlaying()
 
+    /** Where a computer finds this phone may have changed, which is part of the Connect device's description. */
+    fun describeAgain() {
+        coordinator?.describeAgain()
+    }
+
+    /** Whether there may be a connection at all. Offline mode and Incognito close it until they end. */
+    internal fun mayConnect(context: Context): Boolean =
+        SpotifyMode.enabled(context) && !com.music.spotui.net.DataMode.offlineNow() &&
+            !com.music.spotui.play.PrivateSession.active(context)
+
+    /** Opens or closes the connection when what decides about it has changed. */
+    fun reevaluate() {
+        coordinator?.reevaluate()
+    }
+
+    /** The id of this phone's Connect device, or an empty text before there is one. */
+    fun ownId(): String = storage?.getOrCreateDeviceId().orEmpty()
+
     /** Whether [deviceId] is one of this phone's devices: its Connect device, its observer or the play count page. */
     @JvmStatic
     fun isOwnDevice(deviceId: String): Boolean = coordinator?.isOwnDevice(deviceId) == true
@@ -262,6 +285,7 @@ object ConnectManager {
         coordinator?.onPositionDiscontinuity(positionMs, durationMs)
         // A seek can move the song close to its end, which the steady interval would see late.
         wakeSamples()
+        com.music.spotui.desk.DeskLink.playbackChanged()
         com.music.spotui.wear.WearHook.playbackChanged()
     }
 
@@ -288,6 +312,7 @@ object ConnectManager {
                     ConnectPauseReason.NONE
                 }
                 onPlayerPlayingChanged(player.isPlaying, pauseReason)
+                com.music.spotui.AppContext.get()?.let { com.music.spotui.device.AutoplayMemory.playChanged(it, playWhenReady, reason) }
             }
 
             override fun onPositionDiscontinuity(
@@ -318,6 +343,7 @@ object ConnectManager {
 
     @JvmStatic
     fun notifyPlaybackChanged() {
+        com.music.spotui.desk.DeskLink.playbackChanged()
         val bridge = playerBridge ?: return
         val coord = coordinator ?: return
         synchronized(lock) {

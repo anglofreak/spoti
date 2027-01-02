@@ -12,12 +12,15 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import os
 import re
 import shutil
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -30,6 +33,9 @@ INSTALL_PROFILE = "assets/art-profile/baseline.prof"
 
 # One process packs entries of this many bytes; a larger entry has a process of its own.
 PACK_GROUP_BYTES = 256 * 1024
+
+# Packed entries that no build has used for this long are removed from the cache.
+CACHE_DAYS = 30
 
 # An entry of a ZIP file, with the file it is in.
 Entry = tuple[Path, zipfile.ZipInfo]
@@ -51,15 +57,21 @@ def read_entries(path: Path) -> list[Entry]:
         return [(path, info) for info in archive.infolist()]
 
 
+def read_data(entry: Entry) -> bytes:
+    """Returns the data of an entry as it is stored in the ZIP file, compressed or not."""
+    source, info = entry
+    with source.open("rb") as src:
+        src.seek(info.header_offset + 26)
+        src.seek(sum(struct.unpack("<HH", src.read(4))), 1)
+        return src.read(info.compress_size)
+
+
 def copy_entries(entries: list[Entry], target: Path) -> None:
     """Writes a ZIP file from entries of other ZIP files, whose data is copied as it is, compressed or not."""
     directory: list[bytes] = []
     with target.open("wb") as out:
         for source, info in entries:
-            with source.open("rb") as src:
-                src.seek(info.header_offset + 26)
-                src.seek(sum(struct.unpack("<HH", src.read(4))), 1)
-                data = src.read(info.compress_size)
+            data = read_data((source, info))
             name = info.filename.encode("utf-8")
             year, month, day, hour, minute, second = info.date_time
             # The fields that the local header and the central directory have in common. Bit 3 (data
@@ -88,31 +100,55 @@ def copy_entries(entries: list[Entry], target: Path) -> None:
         out.write(struct.pack("<4sHHHHIIH", b"PK\x05\x06", 0, 0, len(directory), len(directory), size, offset, 0))
 
 
-def pack_entries(entries: list[Entry], zipalign: str, folder: Path) -> list[Entry]:
+def cached_entry(entry: Entry, cache: Path) -> Path:
+    """The file in the cache that holds this entry packed: a ZIP file named after the entry's name and content."""
+    with zipfile.ZipFile(entry[0]) as archive:
+        content = archive.read(entry[1])
+    return cache / f"{hashlib.sha256(entry[1].filename.encode() + bytes(1) + content).hexdigest()}.zip"
+
+
+def pack_entries(entries: list[Entry], zipalign: str, folder: Path, cache: Path) -> list[Entry]:
     """Compresses the compressed entries again with Zopfli: the same format and content, 2 to 5 % smaller.
 
-    zipalign works on one entry after the other, so several processes share the entries. The largest
-    one, classes.dex, takes about 25 seconds and decides how long this takes.
+    Few entries change from one build to the next, and the APKs of both ABIs hold the same code, so
+    each packed entry is kept in the cache and compressed only once. zipalign works on one entry after
+    the other, so several processes share the rest. The largest one, classes.dex, takes about 20
+    seconds and decides how long this takes.
     """
-    groups: list[list[Entry]] = []
-    room = 0
-    for entry in entries:
-        if entry[1].compress_type == zipfile.ZIP_STORED:
-            continue
-        if room <= 0:
-            groups.append([])
-            room = PACK_GROUP_BYTES
-        groups[-1].append(entry)
-        room -= entry[1].file_size
-
-    def pack(number: int) -> list[Entry]:
-        before, after = folder / f"{number}.zip", folder / f"{number}-packed.zip"
-        copy_entries(groups[number], before)
-        run_checked([zipalign, "-f", "-z", "4", str(before), str(after)])
-        return read_entries(after)
+    compressed = [entry for entry in entries if entry[1].compress_type != zipfile.ZIP_STORED]
+    cache.mkdir(parents=True, exist_ok=True)
+    for old in cache.glob("*.zip"):
+        if time.time() - old.stat().st_mtime > CACHE_DAYS * 86400:
+            old.unlink(missing_ok=True)
 
     with ThreadPoolExecutor() as pool:
-        packed = {info.filename: (path, info) for group in pool.map(pack, range(len(groups))) for path, info in group}
+        places = dict(zip((info.filename for _, info in compressed), pool.map(lambda entry: cached_entry(entry, cache), compressed)))
+        groups: list[list[Entry]] = []
+        room = 0
+        for entry in compressed:
+            place = places[entry[1].filename]
+            if place.is_file():
+                os.utime(place)
+                continue
+            if room <= 0:
+                groups.append([])
+                room = PACK_GROUP_BYTES
+            groups[-1].append(entry)
+            room -= entry[1].file_size
+
+        def pack(number: int) -> None:
+            before, after = folder / f"{number}.zip", folder / f"{number}-packed.zip"
+            copy_entries(groups[number], before)
+            run_checked([zipalign, "-f", "-z", "4", str(before), str(after)])
+            for packed in read_entries(after):
+                place = places[packed[1].filename]
+                # Two builds may write the same entry at once; each moves a complete file into place.
+                part = folder / f"{place.stem}.part"
+                copy_entries([packed], part)
+                part.replace(place)
+
+        list(pool.map(pack, range(len(groups))))
+        packed = dict(zip(places, pool.map(lambda place: read_entries(place)[0], places.values())))
     return [packed.get(info.filename, (path, info)) for path, info in entries]
 
 
@@ -161,6 +197,17 @@ def main() -> int:
         type=Path,
         default=None,
         help="The .dm of the APK in the format of Android 12 and later, whose profile goes into the APK",
+    )
+    parser.add_argument(
+        "--fast",
+        action="store_true",
+        help="Keep the compression of the input, for an APK that is not published (about 3 %% larger, same content)",
+    )
+    parser.add_argument(
+        "--cache",
+        type=Path,
+        default=android_dir / "build/packed-entries",
+        help="Folder that keeps the packed entries for later builds",
     )
     parser.add_argument(
         "--build-tools",
@@ -214,7 +261,7 @@ def main() -> int:
         entries = [entry for entry in read_entries(input_apk) if not SIG_ENTRY_RE.match(entry[1].filename)]
         if args.profile is not None:
             entries.append(profile_entry(args.profile, tmp))
-        copy_entries(pack_entries(entries, zipalign, tmp), repacked)
+        copy_entries(entries if args.fast else pack_entries(entries, zipalign, tmp, args.cache), repacked)
         check_content(entries, repacked)
         run_checked([zipalign, "-f", "-P", "16", "4", str(repacked), str(aligned)])
 

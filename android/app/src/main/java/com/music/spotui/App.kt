@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
@@ -44,11 +45,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
@@ -66,30 +69,44 @@ import com.music.spotui.codes.SpotifyCodeHost
 import com.music.spotui.connect.ConnectSheetHost
 import com.music.spotui.data.entity.AccountModel
 import com.music.spotui.downloads.DownloadSheetHost
+import com.music.spotui.share.ShareSheetHost
 import com.music.spotui.extensions.ExtensionIssues
 import com.music.spotui.extensions.ExtensionOverlays
 import com.music.spotui.playlistedit.PlaylistEditHost
+import com.music.spotui.playlisttools.PlaylistToolsHost
 import com.music.spotui.preview.PlaylistPreviews
 import com.music.spotui.releases.NEW_RELEASES_ROUTE
 import com.music.spotui.stream.SettingsHome
 import com.music.spotui.ui.HiddenUiRelease
+import com.music.spotui.ui.accounts.AccountSwitchSheetHost
+import com.music.spotui.ui.artist.ArtistsSheetHost
+import com.music.spotui.ui.artist.CreditsSheetHost
 import com.music.spotui.ui.components.CoveredBySheets
 import com.music.spotui.ui.components.HomeEntryCornerTrace
 import com.music.spotui.ui.components.InWindowSheetHost
 import com.music.spotui.ui.components.LocalSheetCover
+import com.music.spotui.hide.HiddenSongSheetHost
 import com.music.spotui.ui.components.SaveSheetHost
 import com.music.spotui.ui.components.SheetCover
 import com.music.spotui.ui.components.SheetsAboveSearch
 import com.music.spotui.ui.components.SongMenuHost
+import com.music.spotui.ui.components.SongTapAskHost
 import com.music.spotui.ui.components.SpotuiProfileHub
 import com.music.spotui.ui.create.CreateFlowHost
+import com.music.spotui.ui.radio.AddToRadioHost
+import com.music.spotui.ui.smart.SmartFlowHost
 import com.music.spotui.ui.extensions.ExtensionsViewModel
 import com.music.spotui.ui.navigation.BottomChromeState
 import com.music.spotui.ui.navigation.LocalBottomChrome
+import com.music.spotui.ui.navigation.LocalPageSides
 import com.music.spotui.ui.navigation.MainBottomNavigation
 import com.music.spotui.ui.navigation.MainNavigationRail
+import com.music.spotui.ui.navigation.rememberLastTab
 import com.music.spotui.ui.navigation.MyNavHost
+import com.music.spotui.ui.navigation.PageSides
 import com.music.spotui.ui.navigation.Routes
+import com.music.spotui.ui.navigation.SidePanel
+import com.music.spotui.ui.navigation.firstStartPage
 import com.music.spotui.ui.navigation.openExtensionPage
 import com.music.spotui.ui.nowplaying.DecorationsOverWindow
 import com.music.spotui.ui.nowplaying.NowPlayingInPane
@@ -97,6 +114,7 @@ import com.music.spotui.ui.nowplaying.NowPlayingPane
 import com.music.spotui.ui.nowplaying.PaneBesidePage
 import com.music.spotui.ui.nowplaying.besidePane
 import com.music.spotui.ui.nowplaying.rememberPlayerCanvas
+import com.music.spotui.ui.podcast.EpisodeReel
 import com.music.spotui.ui.screens.FolderFlowHost
 import com.music.spotui.ui.screens.QueueSheetHost
 import com.music.spotui.ui.screens.QueueSheetState
@@ -104,6 +122,7 @@ import com.music.spotui.ui.screens.homeAmbienceStops
 import com.music.spotui.ui.theme.AppBackground
 import com.music.spotui.ui.theme.AppFonts
 import com.music.spotui.ui.window.PaneMax
+import com.music.spotui.ui.window.WindowLayout
 import com.music.spotui.ui.window.navigationButtonsOver
 import com.music.spotui.ui.window.windowLayout
 import com.music.spotui.update.AppNotice
@@ -127,10 +146,11 @@ private val VIBE_FREE_ROUTES = setOf(
     Routes.BedtimeSetup.route,
     Routes.Bedtime.route,
     Routes.Drive.route,
+    Routes.Computer.route,
 )
 
 /** Screens that show the app's messages in a place of their own. The enlarged Now Playing pane does so too. */
-private val OWN_NOTICE_ROUTES = setOf(Routes.Player.route, Routes.Previews.route, PlaylistPreviews.ROUTE)
+private val OWN_NOTICE_ROUTES = setOf(Routes.Player.route, Routes.Previews.route, PlaylistPreviews.ROUTE, EpisodeReel.ROUTE)
 
 /**
  * Root of the Compose UI and of the main activity. The navigation shell owns the bottom bars and the
@@ -147,24 +167,26 @@ fun App(
     onExtensionsRouteConsumed: () -> Unit = {},
     externalExtensionIntent: Intent? = null,
     onExternalExtensionIntentConsumed: () -> Unit = {},
-    tvPairUri: String? = null,
-    onTvPairUriConsumed: () -> Unit = {},
+    pairUri: String? = null,
+    onPairUriConsumed: () -> Unit = {},
 ) {
-    val bottomBarState = rememberSaveable { mutableStateOf(true) }
-    val bottomBarPlayerState = rememberSaveable { mutableStateOf(true) }
+    val context = LocalContext.current
+    val bottomBarState = rememberSaveable { mutableStateOf(firstStartPage(context) == null) }
+    val bottomBarPlayerState = rememberSaveable { mutableStateOf(bottomBarState.value) }
     val navController = rememberNavController()
     val page by navController.currentBackStackEntryAsState()
     val route = page?.destination?.route
     CustomizeNavigation(navController)
     val store = hiltViewModel<ExtensionsViewModel>().store
     ImportExtension(externalExtensionIntent, onExternalExtensionIntentConsumed, store)
-    OpenFromOutside(navController, page, widgetIntent, extensionsRoute, onExtensionsRouteConsumed, tvPairUri, onTvPairUriConsumed)
+    OpenFromOutside(navController, page, widgetIntent, extensionsRoute, onExtensionsRouteConsumed, pairUri, onPairUriConsumed)
     WatchExtensions(store, navController)
 
     val panel = remember { ProfilePanel() }
     // The profile panel holds its account and refresh callback in memory only.
     HiddenUiRelease.KeepWhile(panel.open, "profile panel")
-    BackHandler(enabled = panel.open) { panel.open = false }
+    // Added when the panel opens, so that it comes before the handlers of the pages behind it.
+    if (panel.open) BackHandler { panel.open = false }
     LaunchedEffect(route) { panel.open = false }
 
     when (route) {
@@ -189,15 +211,16 @@ fun App(
         val layout = windowLayout()
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val windowWidth = maxWidth
-            BesidePanel(panel, if (layout.wide) PaneMax else windowWidth * 0.92f, navController, sheetCover) {
+            BesidePanel(panel, if (layout.wide || layout.lowLandscape) PaneMax else windowWidth * 0.92f, navController, sheetCover) {
                 // Everything a sheet covers: hidden from accessibility services and keyboard focus
                 // while an in-window sheet is open.
                 CoveredBySheets(sheetCover, Modifier.fillMaxSize()) {
-                    Pages(navController, route, windowWidth, sideRail = layout.lowLandscape, bottomBarState, bottomBarPlayerState) { account ->
+                    val sides = PageSides.remember(layout)
+                    Pages(navController, route, windowWidth, layout, sides, bottomBarState, bottomBarPlayerState) { account ->
                         panel.account = account
                         panel.open = true
                     }
-                    OverPages(navController, route, tabs = bottomBarState.value, bottomChrome)
+                    OverPages(navController, route, tabs = bottomBarState.value, bottomChrome, sides)
                 }
             }
             SheetsOverAll(navController, route, sheetCover)
@@ -325,9 +348,9 @@ private fun PanelScrim(openness: () -> Float, onClose: () -> Unit) {
 }
 
 /**
- * The pages with the mini player and the tabs, and Now Playing beside them in a wide window. Short
- * landscape windows (car head units) show the tabs as a rail on the left ([sideRail]) and keep only the
- * mini player at the bottom; other windows use the bottom tab bar.
+ * The pages with the mini player and the tabs, and Now Playing beside them in a wide window. A low window
+ * (a phone on its side, a car head unit) has both in a panel at its side, or, when it is too narrow for that,
+ * the tabs as a rail and the mini player at the bottom. Other windows have the bottom tab bar.
  */
 @SuppressLint("UnusedMaterial3ScaffoldPaddingParameter")
 @Composable
@@ -335,11 +358,13 @@ private fun Pages(
     navController: NavHostController,
     route: String?,
     windowWidth: Dp,
-    sideRail: Boolean,
+    layout: WindowLayout,
+    sides: PageSides,
     bottomBarState: MutableState<Boolean>,
     bottomBarPlayerState: MutableState<Boolean>,
     onOpenPanel: (AccountModel) -> Unit,
 ) {
+    val lastTab = rememberLastTab()
     val canvas = rememberUpdatedState(rememberPlayerCanvas(onPlayer = route == Routes.Player.route || NowPlayingPane.shown || NowPlayingPane.seen))
     PaneBesidePage(
         nav = navController,
@@ -347,36 +372,42 @@ private fun Pages(
         pane = { NowPlayingInPane(navController, canvas.value) },
     ) {
         Row(Modifier.fillMaxSize()) {
-            if (sideRail) {
-                MainNavigationRail(navController = navController, bottomBarState = bottomBarState)
+            if (layout.lowLandscape && !layout.sidePanel) {
+                MainNavigationRail(navController = navController, bottomBarState = bottomBarState, lastTab = lastTab)
             }
             Scaffold(
                 modifier = Modifier.weight(1f).fillMaxHeight(),
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 bottomBar = {
-                    MainBottomNavigation(
+                    if (!layout.sidePanel) MainBottomNavigation(
                         navController = navController,
                         bottomBarState = bottomBarState,
                         bottomBarPlayerState = bottomBarPlayerState,
-                        showTabs = !sideRail,
+                        showTabs = !layout.lowLandscape,
+                        lastTab = lastTab,
                     )
                 },
             ) {
-                MyNavHost(
-                    navHostController = navController,
-                    bottomBarState = bottomBarState,
-                    bottomBarPlayerState = bottomBarPlayerState,
-                    canvas = canvas,
-                    onOpenProfilePanel = onOpenPanel,
-                )
+                CompositionLocalProvider(LocalPageSides provides sides) {
+                    MyNavHost(
+                        navHostController = navController,
+                        bottomBarState = bottomBarState,
+                        bottomBarPlayerState = bottomBarPlayerState,
+                        canvas = canvas,
+                        onOpenProfilePanel = onOpenPanel,
+                    )
+                }
             }
+        }
+        if (layout.sidePanel) {
+            SidePanel(navController, bottomBarState, bottomBarPlayerState, sides.panel, sides.start, Modifier.align(Alignment.CenterStart), lastTab)
         }
     }
 }
 
 /** What lies over the pages and below the sheets: decorations, messages and the steps that several pages open. */
 @Composable
-private fun BoxScope.OverPages(navController: NavHostController, route: String?, tabs: Boolean, chrome: BottomChromeState) {
+private fun BoxScope.OverPages(navController: NavHostController, route: String?, tabs: Boolean, chrome: BottomChromeState, sides: PageSides) {
     // Vibes particles and decorations sit above the screens and below notices. They take
     // no touches and are left out of sign-in and first-start screens.
     if (route != null && route !in VIBE_FREE_ROUTES) {
@@ -388,7 +419,7 @@ private fun BoxScope.OverPages(navController: NavHostController, route: String?,
         // the bars, also on a page that hides them.
         val chromePx = with(LocalDensity.current) { chrome.height.roundToPx() }
         SideEffect { AppNotice.hostInsetPx = chromePx }
-        Box(Modifier.fillMaxSize().besidePane()) {
+        Box(Modifier.fillMaxSize().besidePane().padding(start = if (tabs) sides.panel else sides.start, end = sides.end)) {
             PageNotice(if (tabs) chrome.height else chrome.pageBar.takeIf { it > 0.dp })
         }
     }
@@ -401,12 +432,16 @@ private fun BoxScope.OverPages(navController: NavHostController, route: String?,
     }
 
     CreateFlowHost(navController)
+    // Smart playlists: choosing one, their rules, and their menu steps.
+    SmartFlowHost(navController)
     // Library folders: their menu, and the create, rename, move and delete steps.
     FolderFlowHost()
     // Spotify Codes: the code sheet and the scanner, opened from menus and Search.
     SpotifyCodeHost()
     // Playlist editing pages (Add songs, Edit) opened from a playlist's header.
     PlaylistEditHost()
+    // Merging, exporting and cleaning up playlists, opened from their menus.
+    PlaylistToolsHost()
 }
 
 /** The sheets that any page can open, above everything else. */
@@ -422,12 +457,26 @@ private fun SheetsOverAll(navController: NavHostController, route: String?, shee
     SaveSheetHost()
     // The menu of a song in Search.
     SongMenuHost(navController, route)
+    // What is offered after a song was hidden in a list made for the listener.
+    HiddenSongSheetHost(route)
+    // Optional choice sheet when tapping a song in a list.
+    SongTapAskHost()
+    // The artists of a song, when it has several.
+    ArtistsSheetHost(navController)
+    CreditsSheetHost(navController)
+    AccountSwitchSheetHost(navController)
     // Where the music plays, opened from the device mark of the mini player and Now Playing.
     ConnectSheetHost()
     // The songs of a list that is downloaded, opened from the download marks of lists and songs.
     DownloadSheetHost()
     // The queue, opened from Now Playing and from "Added to queue". It closes with its page.
     QueueSheetHost()
+    // Adding artists and songs to a radio, opened from the radio's menu and from the queue.
+    AddToRadioHost()
+    // Share sheet for songs, lyrics, lyric videos, albums, artists, playlists, shows, and episodes.
+    ShareSheetHost()
+    // Listen together (Jam) sheets, invite confirmations, and join notifications.
+    com.music.spotui.room.RoomSheetHost()
     DisposableEffect(route) { onDispose { QueueSheetState.close() } }
 }
 
@@ -435,6 +484,7 @@ private fun SheetsOverAll(navController: NavHostController, route: String?, shee
 private val PLAIN_PAGES = setOf(
     Routes.Search.route,
     Routes.History.route,
+    Routes.DebugLog.route,
     Routes.Category.route,
     Routes.Radio.route,
     Routes.Servers.route,

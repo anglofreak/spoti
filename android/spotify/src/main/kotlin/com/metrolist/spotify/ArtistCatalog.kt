@@ -19,6 +19,8 @@ import com.metrolist.spotify.SpotifyRequests.readObject
 import com.metrolist.spotify.SpotifyRequests.spclientJson
 import com.metrolist.spotify.models.SpotifyAlbum
 import com.metrolist.spotify.models.SpotifyArtist
+import com.metrolist.spotify.models.SpotifyPlaylist
+import com.metrolist.spotify.models.SpotifyPlaylistOwner
 import com.metrolist.spotify.models.SpotifyTrack
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -45,10 +47,14 @@ internal object ArtistCatalog {
         val artist = artistUnion(artistId)
         val profile = artist.obj("profile")
         val visuals = artist.obj("visuals")
+        val discography = artist.obj("discography")
+        val related = artist.obj("relatedContent")
+        val gallery = visuals?.obj("gallery")?.objects("items").orEmpty().map { parseGqlImages(it.arr("sources")) }
+        val latest = discography?.obj("latest")?.let { parseRelease(it, type = null) }
         return SpotifyArtistOverview(
             id = artistId,
             name = profile?.str("name") ?: "",
-            verified = profile?.str("verified").toBoolean(),
+            verified = isVerified(artist),
             // Monthly listeners can arrive as a number or a string — read content.
             monthlyListeners = artist.obj("stats")?.str("monthlyListeners")?.toLongOrNull(),
             // The text is sent as HTML, with links to other artists in it.
@@ -56,17 +62,51 @@ internal object ArtistCatalog {
             avatarImages = artistImages(artist),
             headerImages = parseGqlImages(visuals?.obj("headerImage")?.arr("sources")),
             // First gallery photo: usually a large press photo, used when no header image exists.
-            galleryImages = parseGqlImages(
-                visuals?.obj("gallery")?.objects("items")?.firstOrNull()?.arr("sources"),
-            ),
+            galleryImages = gallery.firstOrNull().orEmpty(),
             topTracks = topTrackObjects(artist).map { track ->
                 ArtistOverviewTrack(track = parseGqlTrack(track), playcount = track.str("playcount")?.toLongOrNull())
             },
-            popularReleases = releasesIn(artist.obj("discography")),
+            popularReleases = releasesIn(discography),
             // Albums/compilations this artist appears on (features).
-            appearsOn = artist.obj("relatedContent")?.obj("appearsOn")?.objects("items").orEmpty()
-                .mapNotNull { parseRelease(it, type = null) },
+            appearsOn = related?.obj("appearsOn")?.objects("items").orEmpty().mapNotNull { parseRelease(it, type = null) },
             relatedArtists = relatedArtistsIn(artist),
+            leadingReleases = (listOfNotNull(latest) + releaseRows(discography, "popularReleasesAlbums", type = null)).distinctBy { it.id },
+            latestReleaseId = latest?.id,
+            featuring = playlistsIn(related?.obj("featuringV2")),
+            ownPlaylists = playlistsIn(profile?.obj("playlistsV2")),
+            concerts = concertsIn(artist.obj("goods")?.obj("concerts")),
+            concertCount = artist.obj("goods")?.obj("concerts")?.int("totalCount") ?: 0,
+            worldRank = artist.obj("stats")?.int("worldRank")?.takeIf { it > 0 },
+            followers = artist.obj("stats")?.str("followers")?.toLongOrNull(),
+            avatarColor = visuals?.obj("avatarImage")?.obj("extractedColors")?.obj("colorRaw")?.str("hex"),
+            gallery = gallery.mapNotNull { sizes -> sizes.maxByOrNull { it.width ?: 0 }?.url },
+            ownBiography = profile?.obj("biography")?.str("type") == "AUTOBIOGRAPHY",
+        )
+    }
+
+    /** The playlists in the [list] of an artist's page. Entries without an address or a name are left out. */
+    private fun playlistsIn(list: JsonObject?): List<SpotifyPlaylist> = list?.objects("items").orEmpty().mapNotNull { row ->
+        val playlist = row.obj("data") ?: return@mapNotNull null
+        val uri = playlist.str("uri")?.takeIf { it.startsWith("spotify:playlist:") } ?: return@mapNotNull null
+        SpotifyPlaylist(
+            id = uri.substringAfterLast(":"),
+            name = playlist.str("name")?.trim().orEmpty().ifEmpty { return@mapNotNull null },
+            description = playlist.str("description")?.let { plainText(it).trim() }?.takeIf { it.isNotEmpty() },
+            images = parseGqlPlaylistImages(playlist.obj("images")),
+            owner = playlist.obj("ownerV2")?.obj("data")?.str("name")?.let { SpotifyPlaylistOwner(displayName = it) },
+            uri = uri,
+        )
+    }
+
+    private fun concertsIn(list: JsonObject?): List<SpotifyConcert> = list?.objects("items").orEmpty().mapNotNull { row ->
+        val concert = row.obj("data") ?: return@mapNotNull null
+        SpotifyConcert(
+            id = concert.str("uri")?.substringAfterLast(":").orEmpty().ifEmpty { return@mapNotNull null },
+            title = concert.str("title").orEmpty(),
+            start = concert.str("startDateIsoString").orEmpty().ifEmpty { return@mapNotNull null },
+            city = concert.obj("location")?.str("city").orEmpty(),
+            venue = concert.obj("location")?.str("name").orEmpty(),
+            festival = concert.bool("festival") == true,
         )
     }
 
@@ -102,10 +142,13 @@ internal object ArtistCatalog {
             "popularReleases" to null,
         )
         return nodes
-            .flatMap { (node, type) -> discography?.obj(node)?.objects("items").orEmpty().mapNotNull { parseRelease(it, type) } }
+            .flatMap { (node, type) -> releaseRows(discography, node, type) }
             .distinctBy { it.id }
-            .sortedByDescending { it.releaseDate?.toIntOrNull() ?: 0 }
+            .sortedByDescending { it.releaseDate.orEmpty() }
     }
+
+    private fun releaseRows(discography: JsonObject?, node: String, type: String?): List<SpotifyAlbum> =
+        discography?.obj(node)?.objects("items").orEmpty().mapNotNull { parseRelease(it, type) }
 
     /**
      * A release on an artist's page. [type] is the kind that its node stands for. It has
@@ -114,14 +157,25 @@ internal object ArtistCatalog {
     private fun parseRelease(row: JsonObject, type: String?): SpotifyAlbum? {
         val release = mainEdition(row)
         val uri = release.str("uri")
+        val kind = release.str("type")?.lowercase()
         return SpotifyAlbum(
             id = uri?.substringAfterLast(":") ?: release.str("id") ?: return null,
             name = release.str("name") ?: "",
-            albumType = type ?: release.str("type")?.lowercase(),
+            // The node of singles holds the EPs too; which of the two a release is only its own type says.
+            albumType = if (type == "single" && kind == "ep") kind else type ?: kind,
             images = coverImages(release),
-            releaseDate = release.obj("date")?.int("year")?.toString(),
+            releaseDate = release.obj("date")?.let(::isoDate),
+            totalTracks = release.obj("tracks")?.int("totalCount") ?: 0,
             uri = uri,
         )
+    }
+
+    /** The day, month or year of a release as "2026-12-11", "2026-12" or "2026": as much of it as is known. */
+    private fun isoDate(date: JsonObject): String? {
+        val year = date.int("year") ?: return null
+        val month = date.int("month")?.takeIf { it in 1..12 && date.str("precision") != "YEAR" } ?: return year.toString()
+        val day = date.int("day")?.takeIf { it in 1..31 && date.str("precision") != "MONTH" }
+        return listOfNotNull(year, month, day).joinToString("-") { it.toString().padStart(2, '0') }
     }
 
     /** The release of [row]. A row can group the editions of one release; the first is the main edition. */

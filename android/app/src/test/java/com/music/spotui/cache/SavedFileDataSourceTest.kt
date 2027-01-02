@@ -64,8 +64,9 @@ class SavedFileDataSourceTest {
     @Test
     fun aRewrittenFileIsReadWithItsNewBytes() {
         val file = File(context.filesDir, "song.m4a")
-        // Without a drive letter, so the address has the form of a path on the phone.
-        val uri = Uri.parse(file.path.replace('\\', '/').substringAfter(':'))
+        // A path without a scheme, as on the phone. On Windows it keeps its drive letter, because the
+        // folder of the test can be on another drive than the project.
+        val uri = Uri.Builder().path("/" + file.path.replace('\\', '/').trimStart('/')).build()
         val factory = SavedFileDataSource.Factory(context, streams)
         val earlier = ByteArray(600_000) { 1 }
         val updated = ByteArray(620_000) { 2 }

@@ -73,9 +73,8 @@ abstract class DexSplitTask : DefaultTask() {
     @TaskAction
     fun generate() {
         val inputs = jars.get().map(RegularFile::getAsFile) + folders.get().map(Directory::getAsFile)
-        val rules = inputs.parallelStream().flatMap { input ->
-            classFiles(input) { it.isAppClass }.map(::rules).stream()
-        }.toList()
+        val classes = inputs.parallelStream().flatMap { input -> classFiles(input) { it.isAppClass }.stream() }.toList()
+        val rules = classes.parallelStream().map(::rules).toList()
         // The methods are named as well: R8 puts the classes it makes from their lambdas next to them.
         profiles.file("startup-prof.txt").get().asFile.writeText(rules.sorted().joinToString(""))
     }

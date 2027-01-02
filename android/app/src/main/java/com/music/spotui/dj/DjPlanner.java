@@ -11,6 +11,7 @@
 
 package com.music.spotui.dj;
 
+import com.music.spotui.play.Reason;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -59,12 +60,15 @@ final class DjPlanner {
         final int lane;
         final double score;
         final String reason;
+        /** What is shown to a listener who asks why this song plays (see WhySong). */
+        final List<Reason> why;
 
-        Pick(DjTrack track, int lane, double score, String reason) {
+        Pick(DjTrack track, int lane, double score, String reason, List<Reason> why) {
             this.track = track;
             this.lane = lane;
             this.score = score;
             this.reason = reason;
+            this.why = why;
         }
     }
 
@@ -464,7 +468,7 @@ final class DjPlanner {
             DjFeatures f = featuresOf(c.track);
             previous = f;
             previousAlbum = albumKey(c.track);
-            segment.picks.add(new Pick(c.track, lane, (Double) best[1], reason(c, lane, mood)));
+            segment.picks.add(new Pick(c.track, lane, (Double) best[1], reason(c, lane, mood), why(c, lane, mood)));
         }
         return segment;
     }
@@ -506,6 +510,37 @@ final class DjPlanner {
         }
     }
 
+    /** The facts behind the choice of [c], at most two; without any, the words that the DJ has for it. */
+    private List<Reason> why(Candidate c, int lane, DjMood mood) {
+        DjTrack t = c.track;
+        List<Reason> out = new ArrayList<Reason>();
+        if (lane == AI && c.aiReason.length() > 0) {
+            out.add(new Reason(Reason.SAYS, c.aiReason, ""));
+            return out;
+        }
+        if (lane == FORGOTTEN) {
+            out.add(new Reason(Reason.IN, "", "spotify:collection:tracks"));
+        }
+        Reason often = taste.often(t.lead(), t.leadDisplay(), t.sid);
+        if (often != null && out.isEmpty()) {
+            out.add(often);
+        }
+        Reason away = lane == ROTATION || lane == RECENT ? null : taste.away(t.sid);
+        if (away != null) {
+            out.add(away);
+        }
+        if (out.isEmpty() && (c.sources & SRC_RADIO) != 0 && c.seedLead.length() > 0) {
+            DjTaste.Stat near = taste.artist(c.seedLead);
+            if (near != null && near.display.length() > 0) {
+                out.add(new Reason(Reason.LIKE, near.display, ""));
+            }
+        }
+        if (out.isEmpty()) {
+            out.add(new Reason(Reason.SAYS, reason(c, lane, mood), ""));
+        }
+        return out;
+    }
+
     static String laneName(int lane, DjMood mood) {
         if (lane == MOOD) {
             return mood == null || mood.neutral() ? "Your mix" : mood.name;
@@ -544,7 +579,7 @@ final class DjPlanner {
     }
 
     static void learn(Session session, DjBandit bandit, int lane, int part, DjPlay outcome, DjFeatures f, DjMood mood) {
-        if (lane < 0 || lane >= LANES || outcome == null) {
+        if (lane < 0 || lane >= LANES || outcome == null || com.music.spotui.play.PrivateSession.active()) {
             return;
         }
         double w = outcome.weight();
@@ -570,6 +605,9 @@ final class DjPlanner {
     }
 
     static void thumb(Session session, DjBandit bandit, int lane, int part, DjTrack track, boolean up, DjFeatures f, DjMood mood) {
+        if (com.music.spotui.play.PrivateSession.active()) {
+            return;
+        }
         if (lane >= 0 && lane < LANES) {
             bandit.reward(lane, part, LANES, up ? 1.0 : 0.0);
             bandit.reward(lane, part, LANES, up ? 1.0 : 0.0);

@@ -112,6 +112,7 @@ object ShowDates {
         if (due) {
             // Noted after the answer: a read that ends because its page was left is repeated at the next visit.
             feedSource().also { feedReadAt = now }.onSuccess { feed = fromFeed(shows, it, now) }
+                .onSuccess { EpisodeNews.takeLater(app, it) }
                 .onFailure { Log.w(TAG, "new episodes not read: ${it.message}") }
         }
         val alone = shows.filter { id ->

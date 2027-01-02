@@ -12,6 +12,7 @@ package com.music.spotui.cache
 
 import android.app.Application
 import android.net.Uri
+import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
@@ -35,9 +36,12 @@ import com.music.spotui.plugin.api.v1.TrackDescriptor
 import com.music.spotui.plugin.host.PluginHost
 import com.music.spotui.plugin.host.PluginHostError
 import com.music.spotui.plugin.host.PluginHostResult
+import com.music.spotui.plugin.host.match.RecordingIdentity
 import com.music.spotui.plugin.host.registry.BuiltInProvider
 import com.music.spotui.plugin.host.registry.ProviderCapability
 import com.music.spotui.plugins.SpotishitPlugins
+import com.music.spotui.stream.PluginRoutes
+import com.music.spotui.stream.SongSources
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.After
@@ -88,14 +92,15 @@ class PrefetchSourcesTest {
         opened.forEach { runCatching { it.close() } }
     }
 
-    /** A source that gives [stream], or does not have the song when that is null. */
-    private fun source(id: String, stream: (() -> StreamResult)?) = object : BuiltInProvider {
+    /** A source that gives [stream], whose song it calls [explicit], or does not have the song when that is null. */
+    private fun source(id: String, stream: (() -> StreamResult)?, explicit: Boolean? = null) = object : BuiltInProvider {
         override val providerId = id
         override val displayName = id
         override val capabilities = setOf(ProviderCapability.MATCH, ProviderCapability.STREAM)
         override suspend fun matchTrack(track: TrackDescriptor): PluginHostResult<MatchResult> {
             asked += id
-            if (stream != null) return PluginHostResult.Success(MatchResult(matched = true, matchedTitle = track.title, matchedDurationMs = track.durationMs))
+            val extras = Bundle().apply { explicit?.let { putBoolean(RecordingIdentity.EXTRA_MATCHED_EXPLICIT, it) } }
+            if (stream != null) return PluginHostResult.Success(MatchResult(matched = true, matchedTitle = track.title, matchedDurationMs = track.durationMs, extras = extras))
             return PluginHostResult.Failure(PluginHostError.PluginReported(id, PluginError(PluginContract.ErrorCode.ERROR_NOT_FOUND)))
         }
         override suspend fun resolveStream(track: TrackDescriptor, previousMatch: MatchResult?) = PluginHostResult.Success(stream!!())
@@ -121,10 +126,10 @@ class PrefetchSourcesTest {
     private val song = "wanted".padEnd(22, 'x').let { SongsModel(1, "Wanted", "Album", "Artist", "", "spotify:track:$it", it, durationMs = 180_000) }
     private val job = PrefetchJob(song, Tier.NEXT, wholeSong = true, batch = 1L, index = 0)
 
-    private fun copyWhole() {
+    private fun copyWhole(job: PrefetchJob = this.job) {
         // The job takes its place among the waiting ones, or the search for another source ends early.
         ReflectionHelpers.getField<MutableMap<Any, Any>>(queue, "pending")[job.key] = job
-        copies.copy(app, job, RouteSearch(app, song, job.tier).find()!!, WHOLE_SONG)
+        copies.copy(app, job, RouteSearch(app, job.song, job.tier).find()!!, WHOLE_SONG)
     }
 
     @Test
@@ -134,6 +139,33 @@ class PrefetchSourcesTest {
         assertEquals(listOf("one", "two", "three"), asked)
         assertTrue(cache.keys.single().startsWith("extension|three|"))
         assertEquals(400_000L, cache.getCachedLength(cache.keys.single(), 0L, Long.MAX_VALUE))
+    }
+
+    /** The source that only has the clean version is asked once, and the explicit song comes from the next one. */
+    @Test
+    fun theCleanVersionIsNotCachedForAnExplicitSong() {
+        play(source("one", seekable, explicit = false), source("two", seekable, explicit = true))
+        val explicit = song.copy(explicit = true)
+        copyWhole(PrefetchJob(explicit, Tier.NEXT, wholeSong = true, batch = 1L, index = 0))
+        assertEquals(listOf("one", "two"), asked)
+        assertTrue(cache.keys.toString(), cache.keys.single().startsWith("extension|two|"))
+        assertEquals("two", RouteSearch(app, explicit, Tier.NEXT).find()?.providerId)
+        ExtensionPacing.resetForTest()
+        assertEquals("two", RouteSearch(app, explicit, Tier.CONTEXT).find()?.providerId)
+    }
+
+    /** The listener chose the source for the song, so what it has is cached and playing it needs no second request. */
+    @Test
+    fun theChosenSourceIsCachedWithWhatItHas() {
+        play(source("one", seekable, explicit = false), source("two", seekable, explicit = true))
+        val explicit = song.copy(explicit = true)
+        SongSources.pin(app, explicit, "one")
+        try {
+            copyWhole(PrefetchJob(explicit, Tier.NEXT, wholeSong = true, batch = 1L, index = 0))
+            assertTrue(cache.keys.single().startsWith("extension|one|"))
+        } finally {
+            PluginRoutes.clearPin(app, explicit)
+        }
     }
 
     @Test

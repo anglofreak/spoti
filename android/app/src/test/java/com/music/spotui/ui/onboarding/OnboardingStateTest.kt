@@ -12,7 +12,9 @@
 package com.music.spotui.ui.onboarding
 
 import android.app.Application
+import com.music.spotui.modes.AppModes
 import org.junit.Assert.assertEquals
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -25,6 +27,12 @@ import org.robolectric.annotation.Config
 class OnboardingStateTest {
 
     private val context = RuntimeEnvironment.getApplication()
+
+    /** The modes stay in memory as long as the process, and an install that has chosen them needs no setup. */
+    @Before
+    fun nothingIsChosen() {
+        AppModes.setModes(context, spotify = true, local = false, chosen = false)
+    }
 
     @Test
     fun setupFollowsTheFirstChoiceOnly() {

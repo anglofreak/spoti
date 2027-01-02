@@ -49,8 +49,8 @@ internal class HomePages(private val context: Context) {
         HomeCache.shared.albums.load(account.key, force) { Spotify.newReleases(limit = 20) }.fold(
             onSuccess = { answer ->
                 val list = answer.albums?.items.orEmpty().map { it.toAlbumModel() }
-                // There is always a new release, so an empty answer leaves the stored ones.
-                if (list.isEmpty() && !cached.isNullOrEmpty()) return@fold
+                // It is empty only while no artist is followed, which the account has to say more than once.
+                if (!account.believesEmpty("new-releases", list.isEmpty(), stored = !cached.isNullOrEmpty())) return@fold
                 if (!account.publish { HomeCache.albums = list }) return@fold
                 albumsRefreshed = account.key to System.currentTimeMillis()
                 account.catalog.saveAlbums(account.key, list)
@@ -143,11 +143,14 @@ internal class HomePages(private val context: Context) {
                 .distinctBy { it.uri }
                 .mapNotNull { it.toHomeItem() }
                 .distinctBy { it::class to it.name.lowercase() }
-            if (items.isEmpty()) null else HomeSection(title = section.title ?: "", items = items)
+            if (items.isEmpty()) null else HomeSection(section.title ?: "", items, recommended = !section.title.isNullOrBlank() && section.typename !in OWN_ROWS)
         }.distinctBy { it.title.lowercase().ifBlank { it.hashCode().toString() } },
     )
 
     private companion object {
+        /** The rows that recommend nothing: the shortcuts, and what was played last. */
+        val OWN_ROWS = setOf("HomeShortsSectionData", "HomeRecentlyPlayedSectionData")
+
         const val NO_ACCOUNT = "Spotify not authenticated — set sp_dc cookie"
 
         /** How long a new-releases list is reused by [albums] without asking again. */

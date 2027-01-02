@@ -41,6 +41,8 @@ public final class BackgroundMemory {
      * collection; doing it every minute used more battery than the memory it returned was worth.
      */
     private static final long PERIOD_MS = 10L * 60000L;
+    /** How long after memory work a break in the sound may still come from it: the code it needs is read again. */
+    static final long SOUND_WATCH_MS = 10_000L;
     private static volatile long lastReclaimAt;
     private static volatile long lastCleanDropAt;
     /** True once clean code pages were dropped in this background period. */
@@ -67,6 +69,13 @@ public final class BackgroundMemory {
      * returns to the foreground; a release whose token is no longer current does nothing.
      */
     private static volatile int trackReleaseToken;
+
+    /** When memory work last ended, for {@link #soundInterrupted}. */
+    private static volatile long lastWorkEndedAt = -SOUND_WATCH_MS;
+    /** When the sound last broke up beside memory work. */
+    private static volatile long lastBreakAt = -SOUND_WATCH_MS;
+    /** Whether the sound broke up again and again beside memory work since the app started. */
+    private static volatile boolean soundSuffers;
 
     /** Stands in for the player's play intent in host tests; null in the app. */
     static volatile java.util.function.BooleanSupplier playIntentForTest;
@@ -175,8 +184,8 @@ public final class BackgroundMemory {
                         boolean screenOff = screenOffReclaim && canTrimScreenOffCode();
                         boolean lowRamOff = lowRamScreenOff();
                         long clean = 0;
-                        if ((!playing || screenOff || releaseCodeWhilePlaying()
-                                || (lowRamOff && Debug.getPss() > SCREEN_OFF_PSS_LIMIT_KIB))
+                        if ((!playing || !soundSuffers && (screenOff || releaseCodeWhilePlaying()
+                                || (lowRamOff && Debug.getPss() > SCREEN_OFF_PSS_LIMIT_KIB)))
                                 && ticket == generation && !SpicyPerformance.analyze()) {
                             clean = NativeMemory.dropClean(HiddenPages.instance.releasableFiles());
                             lastCleanDropAt = SystemClock.elapsedRealtime();
@@ -195,7 +204,7 @@ public final class BackgroundMemory {
                     } catch (Throwable error) {
                         Log.w("SpicyMemory", "Background reclaim unavailable", error);
                     } finally {
-                        RUNNING.set(false);
+                        workEnded();
                         MAIN.post(() -> {
                             if (deferred[0]) {
                                 if (ticket == generation) {
@@ -378,7 +387,7 @@ public final class BackgroundMemory {
             } catch (Throwable error) {
                 Log.w("SpicyMemory", "Track change code release unavailable", error);
             } finally {
-                RUNNING.set(false);
+                workEnded();
                 if (busyLater[0]) {
                     MAIN.post(() -> {
                         if (!trackReleaseCurrent(token)) return;
@@ -398,7 +407,7 @@ public final class BackgroundMemory {
     private static final Runnable SCREEN_OFF_CHECK = () -> {
         final boolean currentlyPlaying = playing();
         final boolean lowRamOff = lowRamScreenOff();
-        if (!screenOffCodeDropped || !lowRamOff || !currentlyPlaying) {
+        if (!screenOffCodeDropped || !lowRamOff || !currentlyPlaying || soundSuffers) {
             resetScreenOffChecks();
             return;
         }
@@ -445,7 +454,7 @@ public final class BackgroundMemory {
             } catch (Throwable error) {
                 Log.w("SpicyMemory", "Screen-off file reclaim unavailable", error);
             } finally {
-                RUNNING.set(false);
+                workEnded();
                 MAIN.post(() -> {
                     if (ticket == generation) deferralDone(BackgroundMemory.SCREEN_OFF_CHECK);
                     if (ticket == generation && seq == checkSequence && lowRamScreenOff() && playing()) {
@@ -673,10 +682,33 @@ public final class BackgroundMemory {
      * True when clean code pages may also be released while music plays or a screen is shown. They
      * stay in the system's page cache, so code that runs again gets them back without reading
      * storage. A phone that is short of memory soon drops cached pages, and reading them back
-     * during playback could interrupt the audio, so they are kept then.
+     * during playback could interrupt the audio, so they are kept then. They are also kept once the
+     * sound broke up beside such a release (see {@link #soundInterrupted}).
      */
     private static boolean releaseCodeWhilePlaying() {
-        return application != null && !com.music.spotui.BuildConfig.IS_TV && !shortOfMemory();
+        return application != null && !com.music.spotui.BuildConfig.IS_TV && !soundSuffers && !shortOfMemory();
+    }
+
+    /**
+     * Called when the sound broke up because the app delivered it too late. When that happens
+     * twice next to memory work, this phone cannot do both, and code pages stay where they are
+     * while music plays until the app starts again. A single break also comes from a change of
+     * headphones. Main thread.
+     */
+    public static void soundInterrupted() {
+        long now = SystemClock.elapsedRealtime();
+        if (soundSuffers || !RUNNING.get() && now - lastWorkEndedAt >= SOUND_WATCH_MS) return;
+        boolean again = now - lastBreakAt < SOUND_WATCH_MS;
+        lastBreakAt = now;
+        if (!again) return;
+        soundSuffers = true;
+        Log.w("SpicyMemory", "The sound broke up beside memory work: no more of it while music plays");
+    }
+
+    /** Ends the memory work that holds {@link #RUNNING}. */
+    private static void workEnded() {
+        lastWorkEndedAt = SystemClock.elapsedRealtime();
+        RUNNING.set(false);
     }
 
     /** Whether the system reports that it is short of memory. */
@@ -833,7 +865,7 @@ public final class BackgroundMemory {
                 } catch (Throwable error) {
                     Log.w("SpicyMemory", "Released screen memory return unavailable", error);
                 } finally {
-                    RUNNING.set(false);
+                    workEnded();
                     MAIN.post(() -> {
                         if (!deferred[0]) {
                             deferralDone(task);
@@ -902,7 +934,7 @@ public final class BackgroundMemory {
             Log.w("SpicyMemory", "Release on a settled screen unavailable", error);
             return true;
         } finally {
-            RUNNING.set(false);
+            workEnded();
         }
     }
 
@@ -944,7 +976,7 @@ public final class BackgroundMemory {
             } catch (Throwable error) {
                 Log.w("SpicyMemory", "Release while a song plays unavailable", error);
             } finally {
-                RUNNING.set(false);
+                workEnded();
             }
         }, "Spoti-memory");
         worker.setDaemon(true);
@@ -959,6 +991,7 @@ public final class BackgroundMemory {
         boolean changed = known && !id.equals(lastTrack);
         if (known) lastTrack = id;
         watchPlayer();
+        com.music.spotui.audio.SoundSupply.refresh();
         if (changed) com.music.spotui.ui.HiddenUiRelease.trackChanged();
         if (changed && screenOffCodeDropped && lowRamScreenOff()) {
             scheduleScreenOffChecks(TRACK_FOLLOWUP_DELAYS_MS);

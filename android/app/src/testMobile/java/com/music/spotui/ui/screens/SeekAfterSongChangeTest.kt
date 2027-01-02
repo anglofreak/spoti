@@ -19,6 +19,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.lifecycle.ViewModelStore
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
@@ -70,7 +71,9 @@ class SeekAfterSongChangeTest {
         }
     } as ExoPlayer
 
-    private fun player(engine: ExoPlayer?) = SongPlayer::class.java.getDeclaredField("player").apply { isAccessible = true }.set(null, engine)
+    private fun songPlayer(name: String) = SongPlayer::class.java.getDeclaredField(name).apply { isAccessible = true }
+
+    private fun player(engine: ExoPlayer?) = songPlayer("player").set(null, engine)
 
     private fun visible(on: Boolean) = SpicyPerformance::class.java.getDeclaredField("visible").apply { isAccessible = true }.setBoolean(null, on)
 
@@ -78,12 +81,17 @@ class SeekAfterSongChangeTest {
     private fun seekElsewhere(position: Long) {
         at = position
         @Suppress("UNCHECKED_CAST")
-        (SongPlayer::class.java.getDeclaredField("positionState").apply { isAccessible = true }.get(null) as MutableSharedFlow<Long>).tryEmit(position)
+        (songPlayer("positionState").get(null) as MutableSharedFlow<Long>).tryEmit(position)
     }
 
     @Before
     fun showApp() {
         visible(true)
+        // A song that another test of this process selected is not in this player, which would then tell that song's position.
+        SongPlayer.stop()
+        SongPlayer.currentRequest = ""
+        songPlayer("boundState").set(null, null)
+        songPlayer("listEndCue").set(null, null)
         player(engine)
     }
 
@@ -95,7 +103,9 @@ class SeekAfterSongChangeTest {
 
     @Test
     fun seekWhilePausedMovesTheBarOfTheSongShown() {
+        val store = ViewModelStore()
         val model = PlayerViewModel(CurrentSongState(), AppRepository(Api(RuntimeEnvironment.getApplication())))
+        store.put("player", model)
         var song by mutableIntStateOf(1)
         var shown by mutableStateOf<SongProgress?>(null)
         PhoneWindow(411, 891).open({
@@ -118,5 +128,6 @@ class SeekAfterSongChangeTest {
             settle()
             assertEquals(90_000L, shown?.position?.longValue)
         }
+        store.clear()
     }
 }

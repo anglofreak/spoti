@@ -36,6 +36,7 @@ object CachedSongIndex {
     fun record(context: Context, song: SongsModel) {
         val id = song.spotifyTrackId
         if (id.isBlank() || song.title.isBlank()) return
+        if (song.explicit) PlaybackCache.noteExplicit(id)
         val app = context.applicationContext
         writer.execute {
             runCatching {

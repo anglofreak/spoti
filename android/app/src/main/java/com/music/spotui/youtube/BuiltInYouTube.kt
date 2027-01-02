@@ -22,9 +22,9 @@ import kotlinx.coroutines.launch
  * Adds [YouTubeProvider] to the plugin host while the YouTube extension is not installed. An
  * installed extension takes its place, also while the listener has it switched off.
  *
- * It takes part in the order of the sources only on a phone that would have no source without it,
- * because the license service has declined Direct there ([DirectDeviceVerdict.declined]). On every
- * other phone it serves just the songs that the listener added from YouTube Music
+ * It takes part in the order of the sources only while Direct was refused in this run
+ * ([DirectDeviceVerdict.declined]) and the app would have no source without it. Otherwise it serves
+ * just the songs that the listener added from YouTube Music
  * ([com.music.spotui.additions.EngineSongs]).
  */
 internal object BuiltInYouTube {

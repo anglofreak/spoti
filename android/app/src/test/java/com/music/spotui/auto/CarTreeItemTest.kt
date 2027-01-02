@@ -83,11 +83,11 @@ class CarTreeItemTest {
         val songs = listOf(SongsModel(1, "Song", "Night / Day", "Band", "", "", spotifyTrackId = "t1"))
         assertEquals(
             PhoneList("Night / Day", albumRoute("Night / Day", "Band", id = AlbumPageCache.ofSong("t1"))),
-            carPage(CarIds.album("Night / Day", "Band"), songs),
+            carPage(context, CarIds.album("Night / Day", "Band"), songs),
         )
-        assertEquals(PhoneList("Band", artistRoute("Band", "b1")), carPage(CarIds.topTracks("b1", "Band"), songs))
-        assertEquals(PhoneList("Downloaded", Routes.Downloads.route), carPage(CarIds.DOWNLOADS, songs))
-        for (list in listOf(CarIds.LIKED, CarIds.playlist("p1"), CarIds.show("s1"), CarIds.search("night"))) assertNull(carPage(list, songs))
+        assertEquals(PhoneList("Band", artistRoute("Band", "b1")), carPage(context, CarIds.topTracks("b1", "Band"), songs))
+        assertEquals(PhoneList("Downloaded", Routes.Downloads.route), carPage(context, CarIds.DOWNLOADS, songs))
+        for (list in listOf(CarIds.LIKED, CarIds.playlist("p1"), CarIds.show("s1"), CarIds.search("night"))) assertNull(carPage(context, list, songs))
     }
 
     private fun titleOf(id: String): String? = runBlocking { tree.item(id) }?.let {

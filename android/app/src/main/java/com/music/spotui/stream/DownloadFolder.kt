@@ -478,12 +478,37 @@ object DownloadFolder {
         }
     }
 
-    /** Removes the song at [address] from its folder and returns whether it is gone. */
+    /** The name of the lyrics file of the song at [address], and the address of that file when there is one. */
+    private fun lyricsOf(context: Context, address: String): Pair<String, Uri?>? {
+        val name = LyricsFile.nameFor(find(context, address)?.name ?: return null)
+        val there = songs(context).entries.firstOrNull { it.value.name == name && treeOf(it.key) == treeOf(address) }
+        return name to there?.let { Uri.parse(it.key) }
+    }
+
+    private fun read(context: Context, address: Uri): ByteArray = context.contentResolver.openInputStream(address)!!.use { it.readBytes() }
+
+    /** Writes [lyrics] as the lyrics file beside the song at [address]; see [LyricsFile]. */
+    internal fun saveBeside(context: Context, address: String, lyrics: ByteArray) {
+        val (name, there) = lyricsOf(context, address) ?: return
+        if (there != null && !LyricsFile.replaces(read(context, there), lyrics)) return
+        val tree = treeOf(address)
+        val folder = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        // With a type of its own the storage could add another ending to the name.
+        val file = there ?: inTree(tree, DocumentsContract.createDocument(context.contentResolver, folder, UNFINISHED_TYPE, name) ?: return)
+        context.contentResolver.openOutputStream(file, "wt")!!.use { it.write(lyrics) }
+        edit { it + (file.toString() to Saved(name, lyrics.size.toLong(), System.currentTimeMillis())) }
+    }
+
+    /** Removes the song at [address] and its lyrics file from their folder and returns whether the song is gone. */
     @JvmStatic
     fun remove(context: Context, address: String): Boolean {
+        val lyrics = lyricsOf(context, address)?.second
         val gone = runCatching { DocumentsContract.deleteDocument(context.contentResolver, Uri.parse(address)) }.getOrDefault(false) ||
             !opens(context, address) && treeOf(address) !in missing && refresh(context).let { treeOf(address) !in missing && address !in it }
         if (gone) edit { it - address }
+        if (gone && lyrics != null) runCatching {
+            if (LyricsFile.isOurs(read(context, lyrics)) && DocumentsContract.deleteDocument(context.contentResolver, lyrics)) edit { it - lyrics.toString() }
+        }
         return gone
     }
 

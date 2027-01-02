@@ -20,12 +20,15 @@ import com.music.spotui.di.PlaybackTransitionGuard
 import com.music.spotui.extensions.BundleExtensionStore
 import com.music.spotui.modes.AppModes
 import com.music.spotui.orpheon.OrpheonRuntime
+import com.music.spotui.smart.SmartFromPhone
 import com.music.spotui.stream.Lang
 import com.music.spotui.stream.LookUi
 import com.music.spotui.stream.Looks
 import com.music.spotui.stream.ThemeStore
 import com.music.spotui.stream.TvSyncStreamBridge
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.charset.StandardCharsets
@@ -41,6 +44,12 @@ import java.util.UUID
 object TvSyncApplier {
 
     private const val TAG = "TvSyncApplier"
+
+    /** The rules and the songs of smart playlists are stored one after the other, for one answer at a time. */
+    private val smartTurn = Mutex()
+
+    /** The phone whose settings are applied is no longer the TV's phone. */
+    private class PairingChanged : IllegalStateException("Phone unpaired.")
 
     suspend fun apply(
         context: Context,
@@ -58,6 +67,12 @@ object TvSyncApplier {
 
         fun emit(stage: String) {
             onProgress(TvSyncProgress(active = true, stage = stage, completedSteps = steps.toList()))
+        }
+
+        val pairedWith = TvSyncStore.pairedPhone(app)?.pairId
+        // The listener can unpair the phone, log out or pair another one while this runs.
+        fun checkPaired() {
+            if (TvSyncStore.pairedPhone(app)?.pairId != pairedWith) throw PairingChanged()
         }
 
         runCatching {
@@ -85,7 +100,18 @@ object TvSyncApplier {
             if (snapshot.preferencesJson != null || snapshot.theme != null || snapshot.qualityPrefs.isNotEmpty()) {
                 emit("Applying your theme and preferences…")
                 snapshot.preferencesJson?.let { json ->
-                    TvSyncStreamBridge.restorePreferencesJson(app, json)
+                    smartTurn.withLock {
+                        checkPaired()
+                        TvSyncStreamBridge.restorePreferencesJson(app, json)
+                        SmartFromPhone.take(app, snapshot.smart)
+                        try {
+                            checkPaired()
+                        } catch (gone: PairingChanged) {
+                            // What was stored meanwhile belongs to the phone that has gone.
+                            SmartFromPhone.clear(app)
+                            throw gone
+                        }
+                    }
                 }
                 snapshot.theme?.let { theme ->
                     val themePrefs = ThemeStore.prefs(app).edit()
@@ -187,6 +213,7 @@ object TvSyncApplier {
             }
 
             // 5. Phone download index for LAN audio streaming
+            checkPaired()
             if (snapshot.streamDownloadsEnabled) {
                 emit("Indexing phone downloads for Wi-Fi playback…")
                 PhoneDownloadCatalog.update(app, snapshot.downloads)
@@ -220,6 +247,12 @@ object TvSyncApplier {
             )
             summary
         }.onFailure { err ->
+            if (err is PairingChanged) {
+                Log.i(TAG, "The phone was unpaired while its settings were applied")
+                // Without a phone there is nothing to show; the next one shows its own progress.
+                if (TvSyncStore.pairedPhone(app) == null) onProgress(TvSyncProgress())
+                return@onFailure
+            }
             Log.w(TAG, "Failed applying sync snapshot", err)
             onProgress(
                 TvSyncProgress(

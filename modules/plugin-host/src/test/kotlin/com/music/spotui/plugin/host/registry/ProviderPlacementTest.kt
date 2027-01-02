@@ -63,6 +63,7 @@ class ProviderPlacementTest {
     fun theLosslessSeedsLeadWithTheSetupLosslessSourcesAndTheStandardSeedsDoNot() {
         val lead = listOf(
             ProviderDefaults.AK1RA_ID,
+            ProviderDefaults.STASH_ID,
             ProviderDefaults.CYAN_ID,
             ProviderDefaults.LOSSLESS_FLAC_ID,
             ProviderDefaults.ARCOD_ID,

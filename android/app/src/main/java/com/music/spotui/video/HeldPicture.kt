@@ -60,7 +60,7 @@ internal suspend fun readPicture(view: SurfaceView, width: Int, height: Int): Bi
 }
 
 /** The picture on [view] at half size, or null when it cannot be read. */
-private suspend fun halfSizePicture(view: SurfaceView): ImageBitmap? = try {
+internal suspend fun halfSizePicture(view: SurfaceView): ImageBitmap? = try {
     readPicture(view, view.width / 2, view.height / 2)?.asImageBitmap()
 } catch (e: CancellationException) {
     throw e

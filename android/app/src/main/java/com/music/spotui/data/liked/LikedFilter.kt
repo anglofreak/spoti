@@ -20,9 +20,11 @@ import com.music.spotui.data.api.SpotifyTokenProvider
 import com.music.spotui.data.cache.AccountLists
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.stream.Lang
+import com.music.spotui.tags.SongTags
 import com.music.spotui.update.AppNotice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -40,18 +42,31 @@ import kotlinx.coroutines.withContext
  */
 internal class LikedFilter(context: Context, private val scope: CoroutineScope) {
 
-    /** What the page shows: the [filters] on offer and the [chosen] one, or null while all songs are listed. */
-    data class State(val known: LikedTags = LikedTags(), val chosen: Filter? = null) {
+    /**
+     * What the page shows: the [filters] on offer and the [chosen] one, or null while all songs are listed. The
+     * listener's own tags are offered as [ownTags]. Of these [ownTag] is the chosen one, and [tagged] are its songs.
+     */
+    data class State(
+        val known: LikedTags = LikedTags(),
+        val chosen: Filter? = null,
+        val ownTags: List<String> = emptyList(),
+        val ownTag: String? = null,
+        val tagged: Set<String> = emptySet(),
+    ) {
         val filters: List<Filter> get() = known.filters
 
         /** [songs] as the page lists them. All of them are listed until the first tags are known. */
-        fun of(songs: List<SongsModel>): List<SongsModel> =
-            if (chosen == null || known.songs.isEmpty()) songs else known.matching(songs, chosen.tag)
+        fun of(songs: List<SongsModel>): List<SongsModel> = when {
+            ownTag != null -> songs.filter { SongTags.keyOf(it) in tagged }
+            chosen == null || known.songs.isEmpty() -> songs
+            else -> known.matching(songs, chosen.tag)
+        }
     }
 
     private val app = context.applicationContext
     private val choice = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val reading = Mutex()
+    private var looking: Job? = null
 
     private val _state = MutableStateFlow<State?>(null)
 
@@ -62,7 +77,7 @@ internal class LikedFilter(context: Context, private val scope: CoroutineScope) 
     val state: StateFlow<State?> = _state
 
     init {
-        if (choice.getString(CHOSEN, null) == null) _state.value = State()
+        if (choice.getString(CHOSEN, null) == null && choice.getString(CHOSEN_OWN, null) == null) _state.value = State()
         scope.launch { open() }
     }
 
@@ -72,21 +87,70 @@ internal class LikedFilter(context: Context, private val scope: CoroutineScope) 
                 .onFailure { Log.w(TAG, "the stored tags are not readable: ${it.message}") }.getOrNull()
         } ?: LikedTags()
         val tag = choice.getString(CHOSEN, null)
-        _state.value = State(stored)
-        if (tag != null) choose(stored.filters.firstOrNull { it.tag == tag })
+        val own = choice.getString(CHOSEN_OWN, null)
+        val tagged = if (own == null) emptySet() else withContext(Dispatchers.IO) { SongTags.songsWith(app, own) }
+        if (tagged.isNotEmpty()) {
+            _state.value = State(stored, ownTags = listOfNotNull(own), ownTag = own, tagged = tagged)
+        } else {
+            _state.value = State(stored)
+            if (tag != null || own != null) choose(stored.filters.firstOrNull { it.tag == tag })
+        }
     }
 
     /** Forgets the filter of the account that was signed in before, and starts over. */
     fun reset() {
-        choice.edit().remove(CHOSEN).apply()
+        choice.edit().remove(CHOSEN).remove(CHOSEN_OWN).apply()
         _state.value = State()
     }
 
     /** Lists only the songs of [filter], or all songs again when it is null. */
     fun choose(filter: Filter?) {
         val now = _state.value ?: return
-        _state.value = now.copy(chosen = filter)
-        choice.edit().putString(CHOSEN, filter?.tag).apply()
+        _state.value = now.copy(chosen = filter, ownTag = null, tagged = emptySet())
+        choice.edit().putString(CHOSEN, filter?.tag).remove(CHOSEN_OWN).apply()
+    }
+
+    /** Lists only the songs with the listener's own [tag], or all songs again when it is null. */
+    fun chooseOwn(tag: String?) {
+        if (tag == null) return choose(null)
+        scope.launch {
+            reading.withLock {
+                val tagged = withContext(Dispatchers.IO) { SongTags.songsWith(app, tag) }
+                val now = _state.value ?: return@withLock
+                if (tagged.isEmpty()) return@withLock
+                _state.value = now.copy(chosen = null, ownTag = tag, tagged = tagged)
+                choice.edit().remove(CHOSEN).putString(CHOSEN_OWN, tag).apply()
+            }
+        }
+    }
+
+    /**
+     * Reads the listener's own tags again and offers those that a song in [songs] has. Without a tag this looks for
+     * their file only.
+     */
+    fun lookForOwn(songs: List<SongsModel>) {
+        // Liked Songs arrive in many steps, of which only the last one counts.
+        looking?.cancel()
+        looking = scope.launch {
+            reading.withLock {
+                if (_state.value == null) return@withLock
+                val all = withContext(Dispatchers.IO) { if (SongTags.exist(app)) SongTags.all(app) else emptyMap() }
+                val offered = if (all.isEmpty()) emptyList() else withContext(Dispatchers.Default) {
+                    val liked = songs.mapTo(HashSet(songs.size * 2), SongTags::keyOf)
+                    all.filterValues { tagged -> tagged.any(liked::contains) }.keys.toList()
+                }
+                val now = _state.value ?: return@withLock
+                val tagged = now.ownTag?.let(all::get).orEmpty()
+                if (now.ownTag == null || tagged.isNotEmpty()) {
+                    val shown = if (now.ownTag == null || now.ownTag in offered) offered else offered + now.ownTag
+                    _state.value = now.copy(ownTags = shown, tagged = tagged)
+                } else {
+                    // The last song has lost the chosen tag.
+                    choice.edit().remove(CHOSEN_OWN).apply()
+                    _state.value = now.copy(ownTags = offered, ownTag = null, tagged = emptySet())
+                }
+            }
+        }
     }
 
     /** Reads the genres on offer again when they are old or in another language. */
@@ -146,7 +210,7 @@ internal class LikedFilter(context: Context, private val scope: CoroutineScope) 
         val before = _state.value ?: return
         val known = change(before.known)
         val chosen = before.chosen?.let { old -> known.filters.firstOrNull { it.tag == old.tag } }
-        _state.value = State(known, chosen)
+        _state.value = before.copy(known = known, chosen = chosen)
         if (before.chosen != null && chosen == null) choose(null)
         val account = HomeCache.scope(app)
         withContext(Dispatchers.IO) { AccountLists.write(app, account, STORE, known.toJson()) }
@@ -157,6 +221,7 @@ internal class LikedFilter(context: Context, private val scope: CoroutineScope) 
         const val STORE = "liked-tags"
         const val PREFS = "spotishit_liked_filter"
         const val CHOSEN = "tag"
+        const val CHOSEN_OWN = "own_tag"
         const val FILTERS_FRESH_MS = 10 * 60_000L
 
         /** Songs keep their tags for a long time; they are read again once a month. */

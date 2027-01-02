@@ -76,6 +76,7 @@ import com.music.spotui.di.SongPlayer
 import com.music.spotui.lyrics.SpicyLyrics
 import com.music.spotui.stream.Lang
 import com.music.spotui.ui.components.PartialAndroidView
+import com.music.spotui.ui.components.readWhole
 import com.music.spotui.ui.components.redrawnAlone
 import com.music.spotui.ui.theme.AppSans
 import com.music.spotui.ui.theme.AppTitle
@@ -217,7 +218,7 @@ fun TvLyricsStage(
                     }
                     Key.MediaPlayPause -> {
                         if (event.nativeKeyEvent.repeatCount == 0) {
-                            if (playing) SongPlayer.pause() else SongPlayer.play()
+                            if (playing) SongPlayer.pauseByListener() else SongPlayer.playByListener()
                         }
                         true
                     }
@@ -294,6 +295,7 @@ fun TvLyricsStage(
                         textAlign = TextAlign.Center,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.readWhole(artist, now = isPlaying),
                     )
                 }
                 Spacer(Modifier.width(48.dp))
@@ -360,7 +362,7 @@ private fun TvLyricsControls(
             TvLyricsButton(TvIcons.Previous, "Previous", onClick = onPrevious)
             Box(modifier = Modifier.focusRequester(playFocus)) {
                 TvFocusCircleButton(
-                    onClick = { if (isPlaying) SongPlayer.pause() else SongPlayer.play() },
+                    onClick = { if (isPlaying) SongPlayer.pauseByListener() else SongPlayer.playByListener() },
                     size = 60.dp,
                     containerColor = Color.White,
                     focusedContainerColor = Color.White,

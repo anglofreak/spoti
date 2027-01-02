@@ -72,7 +72,9 @@ class PlaybackTileService : TileService() {
         super.onClick()
         val args = WidgetCommands.args(WidgetCommands.TOGGLE)
         if (WidgetCommands.runInProcess(args)) return
-        if (isLocked) unlockAndRun { startPlayback(args) } else startPlayback(args)
+        // On a locked phone the system asks for the unlock by itself and starts the playback afterwards. An action
+        // handed to unlockAndRun is lost when the panel closes with the unlock (seen on Android 15).
+        startPlayback(args)
     }
 
     /** Starts PlaybackService through [WidgetControl] and resumes the last session. */

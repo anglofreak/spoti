@@ -12,32 +12,30 @@
 package com.music.spotui.ui.screens
 
 import android.content.Context
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -48,159 +46,113 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavController
-import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
-import com.bumptech.glide.integration.compose.GlideImage
-import com.bumptech.glide.integration.compose.placeholder
-import com.music.spotui.R
-import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.di.Palette
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.modes.AppModes
-import com.music.spotui.podcast.EpisodeDownloadButton
+import com.metrolist.spotify.SpotifyWatchFeed
 import com.music.spotui.podcast.EpisodeInfo
 import com.music.spotui.podcast.EpisodePages
 import com.music.spotui.podcast.PodcastExtras
 import com.music.spotui.podcast.PodcastProgress
+import com.music.spotui.podcast.ShowInfo
+import com.music.spotui.podcast.ShowOptions
 import com.music.spotui.podcast.rememberDownloadedEpisodes
 import com.music.spotui.stream.Lang
-import com.music.spotui.stream.LookUi
-import com.music.spotui.ui.DateText
-import com.music.spotui.ui.components.ArtworkSkeleton
-import com.music.spotui.ui.components.BeatReactiveTrackTitle
-import com.music.spotui.ui.components.LeanArtwork
+import com.music.spotui.stream.PlaybackPlaylistUi
+import com.music.spotui.ui.artist.ArtistGlyphs
+import com.music.spotui.ui.artist.OutlinedPill
+import com.music.spotui.ui.artist.keepsTaps
+import com.music.spotui.ui.artist.pressed
+import com.music.spotui.ui.artist.readFirst
+import com.music.spotui.ui.artist.rememberPress
+import com.music.spotui.ui.components.BarTitle
+import com.music.spotui.ui.components.FAR
 import com.music.spotui.ui.components.Loader
-import com.music.spotui.ui.components.SongOptionsSheet
-import com.music.spotui.ui.components.SongSwipeRow
-import com.music.spotui.ui.components.artworkSkeleton
-import com.music.spotui.ui.components.choice
+import com.music.spotui.ui.components.PAGE_HEAD
+import com.music.spotui.ui.components.height
+import com.music.spotui.ui.components.passed
+import com.music.spotui.ui.components.scrolled
 import com.music.spotui.ui.navigation.audiobookRoute
 import com.music.spotui.ui.navigation.bottomChromeInset
+import com.music.spotui.ui.navigation.podcastChartsRoute
+import com.music.spotui.ui.navigation.showSettingsRoute
+import com.music.spotui.ui.podcast.EpisodeChoiceLine
+import com.music.spotui.ui.podcast.EpisodeFilter
+import com.music.spotui.ui.podcast.EpisodeOrderSheet
+import com.music.spotui.ui.podcast.EpisodeReelCard
+import com.music.spotui.ui.podcast.EpisodeRow
+import com.music.spotui.ui.podcast.EpisodeRowActions
+import com.music.spotui.ui.podcast.EpisodeSort
+import com.music.spotui.ui.podcast.PodcastChartPages
+import com.music.spotui.ui.podcast.ShadedMark
+import com.music.spotui.ui.podcast.ShowAbout
+import com.music.spotui.ui.podcast.ShowHead
+import com.music.spotui.ui.podcast.ShowHeadActions
+import com.music.spotui.ui.podcast.ShowHeadState
+import com.music.spotui.ui.podcast.ShowMenuSheet
+import com.music.spotui.ui.podcast.ShowTab
+import com.music.spotui.ui.podcast.ShowTabs
+import com.music.spotui.ui.podcast.SimilarShowRow
+import com.music.spotui.ui.podcast.TrailerCard
+import com.music.spotui.ui.podcast.episodeRows
+import com.music.spotui.ui.podcast.episodeToPlay
+import com.music.spotui.ui.podcast.playEpisode
+import com.music.spotui.ui.podcast.rememberBell
+import com.music.spotui.ui.podcast.rememberEpisodeMenu
+import com.music.spotui.ui.podcast.shareShow
+import com.music.spotui.ui.podcast.songsFrom
 import com.music.spotui.ui.theme.AppBackground
-import com.music.spotui.ui.theme.ZiroRed
-import com.music.spotui.ui.theme.ZiroSurfaceRaised
 import com.music.spotui.ui.theme.ZiroTextPrimary
 import com.music.spotui.ui.theme.ZiroTextSecondary
 import com.music.spotui.ui.viewmodel.PlayerViewModel
 import com.music.spotui.ui.viewmodel.ShowViewModel
+import com.music.spotui.ui.window.LocalPageEdges
+import com.music.spotui.ui.window.drawToEdge
+import com.music.spotui.ui.window.insidePage
 import com.music.spotui.ui.window.pagePadding
 import com.music.spotui.update.AppNotice
-import com.music.spotui.update.AppNoticeKind
-import java.time.LocalDate
-import java.time.OffsetDateTime
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
-import java.util.Locale
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
-internal enum class EpisodeFilter { ALL, UNPLAYED, STARTED }
+/** The height of the bar below the status bar, and of the field "Find in this show" with its margin. */
+private val BAR = 52.dp
+private val FIND = 48.dp
 
-/** Which episodes of a show the list has, and in which order. */
-internal class EpisodeOrder(private val context: Context, filter: MutableState<EpisodeFilter>) {
-    var filter by filter
-    var unplayedFirst by mutableStateOf(PodcastExtras.unplayedFirst(context))
-        private set
-
-    /** The choice is remembered for every show. */
-    fun switchUnplayedFirst() {
-        unplayedFirst = !unplayedFirst
-        PodcastExtras.setUnplayedFirst(context, unplayedFirst)
-    }
-
-    /** The rows of [episodes], whose progress is [progress]. */
-    fun of(episodes: List<EpisodeInfo>, progress: Map<String, PodcastProgress.Entry?>): List<EpisodeInfo> {
-        val filtered = when (filter) {
-            EpisodeFilter.ALL -> episodes
-            EpisodeFilter.UNPLAYED -> episodes.filter { progress[it.id]?.played != true }
-            EpisodeFilter.STARTED -> episodes.filter { p -> progress[p.id]?.let { !it.played && it.positionMs > 0 } == true }
-        }
-        return PodcastExtras.order(filtered, unplayedFirst) { episode ->
-            val entry = progress[episode.id]
-            when {
-                entry?.played == true -> 2
-                entry != null && entry.positionMs > 0 -> 0
-                else -> 1
-            }
-        }
-    }
-}
-
-/** What the buttons and rows of a show do. */
-private class ShowActions(
-    private val context: Context,
-    private val navController: NavController,
-    private val vm: ShowViewModel,
-    private val player: PlayerViewModel,
-    private val showId: String,
-) {
-    /** Queues the episode at [index] of [list] and those after it and starts it; an episode that plays is paused. */
-    fun play(list: List<EpisodeInfo>, index: Int) {
-        val episode = list.getOrNull(index) ?: return
-        if (!episode.playable) {
-            AppNotice.show(Lang.t("This episode isn't available"), AppNoticeKind.WARNING)
-            return
-        }
-        if (episode.song.id == vm.currentSongId.value) {
-            SongPlayer.togglePlayback()
-            return
-        }
-        vm.updateQueue(queueFrom(list, index))
-        val song = episode.song
-        vm.updateSongState(song.coverUri, song.title, song.singer, true, song.id, 0, song.album)
-        SongPlayer.playSong(song.url, context)
-    }
-
-    /** The episode at [index] and those after it, as the queue its play button starts. */
-    private fun queueFrom(list: List<EpisodeInfo>, index: Int) = list.drop(index).filter { it.playable }.map { it.song }
-
-    fun open(list: List<EpisodeInfo>, episode: EpisodeInfo) {
-        val known = if (episode.showId.isBlank()) episode.copy(showId = showId) else episode
-        EpisodePages.open(navController, known, queueFrom(list, list.indexOf(episode)))
-    }
-
-    fun queue(episode: EpisodeInfo) = player.addToQueue(episode.song)
-
-    fun setPlayed(episode: EpisodeInfo, played: Boolean) = PodcastProgress.setPlayed(context, episode.id, played, episode.durationMs)
-
-    fun toggleFollow() = vm.toggleFollow(context) { _, ok ->
-        if (!ok) AppNotice.error(Lang.t("Couldn't update your library"))
-    }
-
-    fun back() {
-        navController.navigateUp()
-    }
-}
+private const val HEAD = PAGE_HEAD
+private const val TABS = "tabs"
 
 /**
- * Podcast show page: the cover on a backdrop in the cover's colour, the show's name, publisher,
- * rating and topics, a Follow button, a play button that continues the episode in progress (or
- * starts the newest unplayed one) and the description. Below, every episode with its date,
- * length, how much was heard and a button to mark it played. Episodes are read page by page as
- * the list scrolls.
+ * Podcast show page in the layout of the official app: cover, name and buttons on a backdrop in
+ * the cover's colour, and below them the episodes, what the show is about, and shows like it.
+ * The names of these parts stay under the bar while the page is scrolled, and pulling the page
+ * down opens a field that finds episodes. Episodes are read page by page as the list scrolls.
  *
  * Tapping an episode opens its page ([EpisodeScreen]). Its play button queues it and the episodes
  * listed after it and starts playback, which resumes where the listener stopped (see
- * [PodcastProgress]).
- *
- * Episodes can be listed with the unplayed ones first, and episodes released since the previous
- * visit to the show are marked New (see [PodcastExtras]).
+ * [PodcastProgress]). Episodes released since the previous visit to the show are marked New (see
+ * [PodcastExtras]).
  */
 @Composable
 fun ShowScreen(navController: NavController, showId: String, showName: String = "") {
@@ -219,113 +171,282 @@ fun ShowScreen(navController: NavController, showId: String, showName: String = 
     val loading by vm.loading.collectAsState()
     val error by vm.error.collectAsState()
     val moreFailed by vm.moreFailed.collectAsState()
+    val oldestFirst by vm.oldestFirst.collectAsState()
+    val following by vm.following.collectAsState()
+    val similar by vm.similar.collectAsState()
     val progressRevision by PodcastProgress.revision.collectAsState()
-    val filter = rememberSaveable { mutableStateOf(EpisodeFilter.ALL) }
-    val aboutOpen = rememberSaveable { mutableStateOf(false) }
-    val order = remember { EpisodeOrder(context, filter) }
-    val visit = rememberVisit(showId)
-    val cover = show?.cover?.ifBlank { null } ?: episodes.firstOrNull()?.cover.orEmpty()
-    val backdrop = rememberShowBackdrop(cover)
-    val listState = rememberEpisodeListState(vm, episodes)
-
-    // Progress of every listed episode, read again whenever any progress changes.
-    val progress = remember(episodes, progressRevision) {
-        episodes.associate { it.id to PodcastProgress.entry(context, it.id) }
-    }
-    val shown = order.of(episodes, progress)
-    val newIds = remember(episodes, progress, visit) { visit.newOf(episodes, progress) }
-    val player: PlayerViewModel = hiltViewModel()
-    val actions = remember { ShowActions(context, navController, vm, player, showId) }
-    var menuSong by remember { mutableStateOf<SongsModel?>(null) }
     val downloaded = rememberDownloadedEpisodes()
 
-    val resumeIndex = remember(episodes, progress) { episodeToPlay(episodes, progress) }
-    val resuming = progress[episodes.getOrNull(resumeIndex)?.id]?.let { !it.played && it.positionMs > 0 } == true
+    var tab by rememberSaveable { mutableStateOf(ShowTab.EPISODES) }
+    var filter by rememberSaveable { mutableStateOf(EpisodeFilter.ALL) }
+    var unplayedFirst by remember { mutableStateOf(PodcastExtras.unplayedFirst(context)) }
+    val sort = if (oldestFirst) EpisodeSort.OLDEST else if (unplayedFirst) EpisodeSort.UNPLAYED_FIRST else EpisodeSort.NEWEST
+    val query = rememberSaveable { mutableStateOf("") }
+    var ordering by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
+
+    // Progress of every listed episode, read again whenever any progress changes.
+    val progress = remember(episodes, progressRevision) { episodes.associate { it.id to PodcastProgress.entry(context, it.id) } }
+    val shown = remember(episodes, progress, downloaded, filter, sort, query.value) { episodeRows(episodes, progress, downloaded, filter, sort, query.value) }
+    val visit = rememberVisit(showId)
+    val newIds = remember(episodes, progress, visit) { visit.newOf(episodes, progress) }
+
+    val player: PlayerViewModel = hiltViewModel()
+    val menu = rememberEpisodeMenu(navController)
+    val optionsRevision by ShowOptions.revision.collectAsState()
+    val tells = remember(showId, optionsRevision, following) { following && ShowOptions.tells(context, showId) }
+
+    /** The episodes that play after one another: [list], without the finished ones when the listener passes them over. */
+    fun row(list: List<EpisodeInfo>, first: EpisodeInfo) =
+        if (ShowOptions.replays(context, showId)) list else list.filter { it.id == first.id || progress[it.id]?.played != true }
+    val rowActions = EpisodeRowActions(
+        open = { episode ->
+            val known = if (episode.showId.isBlank()) episode.copy(showId = showId) else episode
+            EpisodePages.open(navController, known, songsFrom(row(shown, episode), episode))
+        },
+        play = { episode -> playEpisode(row(shown, episode), episode, player, navController) },
+        queue = { player.addToQueue(it.song) },
+        menu = menu,
+    )
+    fun follow() = vm.toggleFollow(context) { _, ok -> if (!ok) AppNotice.error(Lang.t("Couldn't update your library")) }
+    val bell = rememberBell(showId, tells) { if (!following) follow() }
+
     // Only the play button reads it, so the page itself does not run again when playback starts or pauses.
-    val playing = remember(episodes) {
-        derivedStateOf { episodes.any { it.song.id == vm.currentSongId.value } && vm.currentSongPlayingState.value }
+    val playing = remember(episodes) { derivedStateOf { episodes.any { it.song.id == vm.currentSongId.value } && vm.currentSongPlayingState.value } }
+    val cover = show?.cover?.ifBlank { null } ?: episodes.firstOrNull()?.cover.orEmpty()
+    val backdrop = rememberShowBackdrop(cover)
+    val listState = rememberEpisodeListState(vm, episodes, following = tab == ShowTab.EPISODES)
+    val reveal = rememberFindBarReveal(listState, query)
+    val finding by remember { derivedStateOf { reveal.held() } }
+    val scope = rememberCoroutineScope()
+
+    val status = with(LocalDensity.current) { WindowInsets.statusBars.getTop(this).toDp() }
+    val top = status + BAR
+    val edges = LocalPageEdges.current
+    val pinned by remember { derivedStateOf { !finding && listState.passed(TABS) } }
+    val filled = remember(finding) { { if (finding) 1f else passed(listState.scrolled(), listState.height(HEAD), 0.06f, 0.24f) } }
+
+    fun openTab(next: ShowTab) {
+        if (next == tab) return
+        val stay = pinned
+        tab = next
+        if (next == ShowTab.MORE) vm.loadSimilar(context)
+        // The bar with the parts' names keeps its place; the part opened starts below it.
+        if (stay) scope.launch { listState.scrollToItem(TABS_AT) }
+    }
+    LaunchedEffect(tab) { if (tab == ShowTab.MORE) vm.loadSimilar(context) }
+
+    @Composable
+    fun Parts() = Column(Modifier.fillMaxWidth()) {
+        ShowTabs(tab, ::openTab)
+        if (tab == ShowTab.EPISODES) EpisodeChoiceLine(filter, sort) { ordering = true }
     }
 
-    LazyColumn(
-        state = listState,
-        contentPadding = pagePadding(bottom = bottomChromeInset() + 24.dp),
-        modifier = Modifier
-            .fillMaxSize()
-            .background(AppBackground)
-            .drawBehind { drawRect(Brush.verticalGradient(0f to backdrop.value.copy(alpha = 0.75f), 0.45f to AppBackground)) },
+    Box(
+        Modifier.fillMaxSize().background(AppBackground).drawBehind {
+            // The colour ends where the page is black in the official app, and goes up with the page.
+            val gone = listState.scrolled().takeIf { it != FAR } ?: return@drawBehind
+            val fade = 330.dp.toPx() + top.toPx()
+            drawToEdge(edges, Brush.verticalGradient(0f to lerp(backdrop.value, Color.Black, 0.52f), 1f to AppBackground, startY = -gone, endY = fade - gone))
+        },
     ) {
-        item { ShowTopRow(onBack = actions::back) }
-        item {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
-                ShowTitle(show, showName, cover)
-                Spacer(Modifier.height(14.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (AppModes.spotifyEnabled(context)) {
-                        val following by vm.following.collectAsState()
-                        FollowButton(following, enabled = show != null, onClick = actions::toggleFollow)
-                    }
-                    Spacer(Modifier.weight(1f))
-                    if (episodes.isNotEmpty()) ShowPlayButton(playing) { actions.play(episodes, resumeIndex) }
-                }
-                if (episodes.isNotEmpty() && resuming) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        Lang.format("Continue: {}", episodes[resumeIndex].title),
-                        color = ZiroTextSecondary,
-                        fontSize = 12.5.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+        LazyColumn(
+            state = listState,
+            contentPadding = pagePadding(top = top, bottom = bottomChromeInset() + 24.dp),
+            modifier = Modifier.fillMaxSize().nestedScroll(reveal.connection),
+        ) {
+            item(key = "find") { FindRow(reveal, query, "Find in this show") }
+            if (!finding) {
+                item(key = HEAD) {
+                    ShowHead(
+                        show,
+                        showName,
+                        cover,
+                        ShowHeadState(AppModes.spotifyEnabled(context), following, tells, playing.takeIf { episodes.isNotEmpty() }),
+                        ShowHeadActions(
+                            follow = ::follow,
+                            bell = bell,
+                            settings = { navController.navigate(showSettingsRoute(showId)) },
+                            chart = { navController.navigate(podcastChartsRoute(PodcastChartPages.TOP)) },
+                            play = {
+                                val index = episodeToPlay(episodes, progress)
+                                if (playing.value) SongPlayer.togglePlayback() else episodes.getOrNull(index)?.let { playEpisode(row(episodes, it), it, player, navController) }
+                            },
+                        ),
+                        previews = { EpisodeReelCard(SpotifyWatchFeed.SHOW, showId, navController) },
                     )
                 }
-                val about = show?.description.orEmpty()
-                if (about.isNotBlank()) {
-                    Spacer(Modifier.height(16.dp))
-                    AboutPodcast(about, aboutOpen)
+                // The row is there without a trailer too, so the parts' names keep their number.
+                item(key = "trailer") {
+                    show?.trailer?.let { trailer ->
+                        val plays = trailer.song.id == vm.currentSongId.value && vm.currentSongPlayingState.value
+                        TrailerCard(trailer, cover, plays, onPlay = { playEpisode(listOf(trailer), trailer, player, navController) }, onMenu = { menu(trailer) }) { rowActions.open(trailer) }
+                    }
                 }
-                Spacer(Modifier.height(20.dp))
-                EpisodesHead(newIds.size, order)
-                Spacer(Modifier.height(6.dp))
+                item(key = TABS) { Parts() }
+            }
+            when {
+                finding || tab == ShowTab.EPISODES -> episodeItems(
+                    shown = shown,
+                    known = episodes.isNotEmpty(),
+                    loading = loading,
+                    failed = error && episodes.isEmpty(),
+                    moreFailed = moreFailed,
+                    onRetry = { vm.retry(context) },
+                    onMore = { vm.loadMore(context) },
+                ) { episode ->
+                    EpisodeRow(
+                        episode = episode,
+                        entry = progress[episode.id],
+                        isDownloaded = episode.song.url in downloaded,
+                        isNew = episode.id in newIds,
+                        isCurrent = episode.song.id == vm.currentSongId.value,
+                        isPlaying = vm.currentSongPlayingState.value,
+                        actions = rowActions,
+                    )
+                }
+                tab == ShowTab.ABOUT -> item(key = "about") { show?.let { ShowAbout(it) } ?: Loader() }
+                else -> similarItems(similar, navController)
             }
         }
-        if (error && episodes.isEmpty()) item { ShowNotRead { vm.retry(context) } }
-        items(shown, key = { it.id }) { episode ->
-            EpisodeRow(
-                episode = episode,
-                entry = progress[episode.id],
-                isDownloaded = episode.song.url in downloaded,
-                isNew = episode.id in newIds,
-                isCurrent = episode.song.id == vm.currentSongId.value,
-                isPlaying = vm.currentSongPlayingState.value,
-                onOpen = { actions.open(shown, episode) },
-                onPlay = { actions.play(shown, shown.indexOf(episode)) },
-                onQueue = { actions.queue(episode) },
-                onMenu = { menuSong = episode.song },
-                onTogglePlayed = { actions.setPlayed(episode, played = progress[episode.id]?.played != true) },
-            )
+        if (pinned) {
+            Box(Modifier.padding(top = top).fillMaxWidth().drawBehind { drawToEdge(edges, SolidColor(AppBackground)) }.insidePage()) { Parts() }
         }
-        if (loading) {
-            item { Loader() }
-        } else if (shown.isEmpty() && episodes.isNotEmpty()) {
-            item {
-                Text(
-                    Lang.t("No episodes match this filter"),
-                    color = ZiroTextSecondary,
-                    fontSize = 14.sp,
-                    modifier = Modifier.padding(18.dp),
-                )
-            }
+        val far by remember { derivedStateOf { pinned && listState.lastScrolledBackward && listState.firstVisibleItemIndex >= TABS_AT + 4 } }
+        ToTopPill(far && tab == ShowTab.EPISODES, Modifier.align(Alignment.BottomCenter).padding(bottom = bottomChromeInset() + 12.dp)) {
+            scope.launch { listState.animateScrollToItem(TABS_AT) }
         }
-        if (moreFailed) {
-            item {
-                Box(Modifier.fillMaxWidth().padding(18.dp), contentAlignment = Alignment.Center) {
-                    FilterChip(Lang.t("Try again"), false) { vm.loadMore(context) }
-                }
+        val title = Lang.name(show?.name ?: showName)
+        Box(
+            Modifier
+                .readFirst()
+                .keepsTaps { filled() > 0.5f }
+                .fillMaxWidth()
+                .height(top)
+                .drawBehind { drawToEdge(edges, SolidColor(lerp(backdrop.value, Color.Black, 0.62f)), alpha = filled()) }
+                .insidePage()
+                .padding(top = status),
+        ) {
+            ShadedMark(ArtistGlyphs.Back, "Back", { navController.navigateUp() }, Modifier.align(Alignment.CenterStart).padding(start = 10.dp)) { 1f - filled() }
+            BarTitle(title, Modifier.align(Alignment.Center).padding(horizontal = 64.dp)) { if (finding) 1f else passed(listState.scrolled(), listState.height(HEAD), 0.22f, 0.36f) }
+            if (show != null) {
+                ShadedMark(ArtistGlyphs.Dots, "More options", { menuOpen = true }, Modifier.align(Alignment.CenterEnd).padding(end = 10.dp)) { 1f - filled() }
             }
         }
     }
 
-    menuSong?.let { song ->
-        SongOptionsSheet(song = song, navController = navController, context = context, onDismiss = { menuSong = null })
+    if (ordering) {
+        EpisodeOrderSheet(
+            filter,
+            sort,
+            onFilter = { filter = it },
+            onSort = { chosen ->
+                unplayedFirst = chosen == EpisodeSort.UNPLAYED_FIRST
+                PodcastExtras.setUnplayedFirst(context, unplayedFirst)
+                vm.setOldestFirst(context, chosen == EpisodeSort.OLDEST)
+            },
+            onDismiss = { ordering = false },
+        )
+    }
+    show?.takeIf { menuOpen }?.let {
+        ShowMenuSheet(it, AppModes.spotifyEnabled(context), following, onShare = { shareShow(it) }, onFollow = ::follow) { menuOpen = false }
+    }
+}
+
+/** The button that leads back to the first episode, there while a long list is scrolled up again. */
+@Composable
+private fun ToTopPill(shown: Boolean, modifier: Modifier, onClick: () -> Unit) = AnimatedVisibility(shown, modifier, enter = fadeIn(tween(120)), exit = fadeOut(tween(120))) {
+    val source = remember { MutableInteractionSource() }
+    val press = rememberPress(source)
+    Box(
+        Modifier
+            .clickable(source, indication = null, role = Role.Button, onClick = onClick)
+            .padding(8.dp)
+            .pressed(press, 0.95f, 0.8f)
+            .heightIn(min = 33.dp)
+            .background(Color.White, CircleShape)
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(Lang.t("Back to the top"), color = Color.Black, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+}
+
+/** The place of the row with the parts' names in the list. */
+private const val TABS_AT = 3
+
+/** Whether the row [key] has reached the bar or gone below it. */
+private fun LazyListState.passed(key: String): Boolean {
+    val rows = layoutInfo.visibleItemsInfo
+    val row = rows.firstOrNull { it.key == key } ?: return firstVisibleItemIndex > TABS_AT
+    return row.offset <= 0 && rows.first().index > 0
+}
+
+/** The field that finds episodes. It opens by pulling the page down and stays while it is in use. */
+@Composable
+internal fun FindRow(reveal: FindBarReveal, query: MutableState<String>, hint: String) {
+    val full = with(LocalDensity.current) { FIND.roundToPx() }
+    reveal.full = full.toFloat()
+    PlaybackPlaylistUi.enter(query, null)
+    androidx.compose.runtime.DisposableEffect(reveal) { onDispose { reveal.use.focused = false } }
+    Box(
+        Modifier.fillMaxWidth().clipToBounds().layout { measurable, constraints ->
+            val open = reveal.shown.coerceIn(0f, reveal.full).roundToInt()
+            val field = measurable.measure(constraints.copy(minHeight = 0, maxHeight = full))
+            layout(field.width, open) { field.place(0, open - field.height) }
+        },
+    ) {
+        PlaylistFindBar(
+            query = query.value,
+            onQueryChange = { query.value = it },
+            sort = PlaylistSort(PlaylistSortField.CUSTOM),
+            onSortChange = {},
+            modifier = Modifier.height(FIND).padding(start = 16.dp, end = 16.dp).graphicsLayer { alpha = ((reveal.shown / full - 0.35f) / 0.65f).coerceIn(0f, 1f) },
+            sortChips = false,
+            hint = hint,
+            onFocusChange = { reveal.use.focused = it },
+        )
+    }
+}
+
+private fun LazyListScope.episodeItems(
+    shown: List<EpisodeInfo>,
+    known: Boolean,
+    loading: Boolean,
+    failed: Boolean,
+    moreFailed: Boolean,
+    onRetry: () -> Unit,
+    onMore: () -> Unit,
+    row: @Composable (EpisodeInfo) -> Unit,
+) {
+    if (failed) item(key = "failed") {
+        Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(Lang.t("Couldn't load this show"), color = ZiroTextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(10.dp))
+            OutlinedPill(Lang.t("Try again"), onRetry)
+        }
+    }
+    items(shown, key = { it.id }, contentType = { "episode" }) { row(it) }
+    if (loading) {
+        item(key = "loading") { Loader() }
+    } else if (shown.isEmpty() && known) {
+        item(key = "none") {
+            Text(Lang.t("No episodes match the current filters"), color = ZiroTextSecondary, fontSize = 14.sp, modifier = Modifier.padding(16.dp))
+        }
+    }
+    if (moreFailed) item(key = "more-failed") {
+        Box(Modifier.fillMaxWidth().padding(18.dp), contentAlignment = Alignment.Center) { OutlinedPill(Lang.t("Try again"), onMore) }
+    }
+}
+
+/** The shows that the catalog finds similar. */
+private fun LazyListScope.similarItems(similar: List<ShowInfo>?, navController: NavController) {
+    if (similar == null) {
+        item(key = "similar") { Loader() }
+    } else if (similar.isEmpty()) {
+        item(key = "similar") {
+            Text(Lang.t("No podcasts to show right now"), color = ZiroTextSecondary, fontSize = 14.sp, modifier = Modifier.padding(16.dp))
+        }
+    } else {
+        items(similar, key = { "similar " + it.id }, contentType = { "similar" }) { SimilarShowRow(it, navController) }
     }
 }
 
@@ -371,10 +492,10 @@ private fun rememberShowBackdrop(cover: String): State<Color> {
     return backdrop
 }
 
-/** The place in the list of [episodes], which are read page by page as it is scrolled. */
+/** The place in the list of [episodes], which are read page by page as it is scrolled and they are shown ([following]). */
 @Composable
-private fun rememberEpisodeListState(vm: ShowViewModel, episodes: List<EpisodeInfo>): LazyListState {
-    val context = LocalContext.current
+private fun rememberEpisodeListState(vm: ShowViewModel, episodes: List<EpisodeInfo>, following: Boolean): LazyListState {
+    val context: Context = LocalContext.current
     val listState = rememberLazyListState()
     // After the app was ended in the background the episodes are read again, so the place in the
     // list, which the shorter list cannot hold, is taken once they are there.
@@ -388,233 +509,6 @@ private fun rememberEpisodeListState(vm: ShowViewModel, episodes: List<EpisodeIn
             last >= listState.layoutInfo.totalItemsCount - 4
         }
     }
-    LaunchedEffect(nearEnd, episodes.size) { if (nearEnd && episodes.isNotEmpty()) vm.loadMore(context) }
+    LaunchedEffect(nearEnd, episodes.size, following) { if (nearEnd && following && episodes.isNotEmpty()) vm.loadMore(context) }
     return listState
-}
-
-@Composable
-private fun ShowNotRead(onRetry: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(Lang.t("Couldn't load this show"), color = ZiroTextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(10.dp))
-        FilterChip(Lang.t("Try again"), false, onRetry)
-    }
-}
-
-/**
- * An episode of the show. A tap opens its page and the play button plays it at once; as on a
- * song's row, a swipe to the right adds it to the queue and a long press or the dots open its menu.
- */
-@OptIn(ExperimentalGlideComposeApi::class, ExperimentalFoundationApi::class)
-@Composable
-private fun EpisodeRow(
-    episode: EpisodeInfo,
-    entry: PodcastProgress.Entry?,
-    isDownloaded: Boolean,
-    isNew: Boolean,
-    isCurrent: Boolean,
-    isPlaying: Boolean,
-    onOpen: () -> Unit,
-    onPlay: () -> Unit,
-    onQueue: () -> Unit,
-    onMenu: () -> Unit,
-    onTogglePlayed: () -> Unit,
-) {
-    val played = entry?.played == true
-    val started = entry != null && !played && entry.positionMs > 0
-    val dim = if (played) 0.55f else 1f
-    SongSwipeRow(onQueue) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .combinedClickable(onLongClick = onMenu, onClick = onOpen)
-                .padding(horizontal = 18.dp, vertical = 12.dp),
-        ) {
-            Row(verticalAlignment = Alignment.Top) {
-                GlideImage(
-                    model = episode.cover,
-                    contentScale = ContentScale.Crop,
-                    requestBuilderTransform = com.music.spotui.ui.components.LeanArtwork.transform,
-                    failure = placeholder(com.music.spotui.ui.components.ArtworkSkeleton.failed),
-                    loading = placeholder(com.music.spotui.ui.components.artworkSkeleton()),
-                    modifier = Modifier.size(64.dp).clip(LookUi.round(6f)),
-                    contentDescription = null,
-                )
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    BeatReactiveTrackTitle(
-                        text = episode.title,
-                        songId = episode.song.id,
-                        subtitle = null,
-                        isCurrent = isCurrent,
-                        isPlaying = isPlaying,
-                        color = ZiroTextPrimary.copy(alpha = dim),
-                        fontSize = 15.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 2,
-                    )
-                    if (episode.description.isNotBlank()) {
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            Lang.name(episode.description),
-                            color = ZiroTextSecondary.copy(alpha = dim),
-                            fontSize = 13.sp,
-                            lineHeight = 17.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                Icon(
-                    painterResource(R.drawable.ic_dots),
-                    contentDescription = Lang.t("More options"),
-                    tint = ZiroTextSecondary,
-                    // The dots stand at the end of the row, above the play button; their touch area reaches further.
-                    modifier = Modifier
-                        .graphicsLayer {
-                            translationX = 10.dp.toPx()
-                            translationY = -10.dp.toPx()
-                        }
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .clickable(role = Role.Button, onClick = onMenu)
-                        .padding(11.dp),
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (isNew) {
-                    NewBadge(Lang.t("New"))
-                    Spacer(Modifier.width(6.dp))
-                }
-                if (episode.explicit) {
-                    Text(
-                        "E",
-                        color = Color.Black,
-                        fontSize = 9.sp,
-                        lineHeight = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(ZiroTextSecondary)
-                            .padding(horizontal = 4.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                }
-                // The date and the bar share what the buttons leave, so the buttons stand at the end of every row.
-                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        episodeMeta(episode, entry),
-                        color = ZiroTextSecondary.copy(alpha = dim),
-                        fontSize = 12.5.sp,
-                        maxLines = 1,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (started) {
-                        Spacer(Modifier.width(8.dp))
-                        Box(
-                            Modifier
-                                .width(56.dp)
-                                .height(3.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(Color.White.copy(alpha = 0.18f)),
-                        ) {
-                            Box(
-                                Modifier
-                                    .fillMaxHeight()
-                                    .fillMaxWidth(entry?.fraction?.coerceIn(0.04f, 1f) ?: 0f)
-                                    .background(ZiroRed),
-                            )
-                        }
-                    }
-                }
-                EpisodeDownloadButton(episode.song, isDownloaded, size = 30.dp, touch = 40.dp)
-                // Mark played / not played.
-                Box(
-                    Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .clickable(
-                            role = Role.Button,
-                            onClickLabel = if (played) Lang.t("Mark as unplayed") else Lang.t("Mark as played"),
-                        ) { onTogglePlayed() },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(
-                        Modifier
-                            .size(24.dp)
-                            .clip(CircleShape)
-                            .then(
-                                if (played) Modifier.background(ZiroRed)
-                                else Modifier.border(1.5.dp, ZiroTextSecondary, CircleShape),
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (played) Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                    }
-                }
-                Spacer(Modifier.width(4.dp))
-                Box(
-                    Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(if (episode.playable) Color.White else ZiroSurfaceRaised)
-                        .clickable(role = Role.Button, enabled = episode.playable) { onPlay() },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painterResource(if (isCurrent && isPlaying) R.drawable.ic_playing else R.drawable.play_svgrepo_com),
-                        contentDescription = null,
-                        tint = Color.Black,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-            }
-        }
-    }
-}
-
-/** "Dec 3 · 54 min", "Dec 3 · 12 min left" or "Dec 3 · Played". */
-internal fun episodeMeta(episode: EpisodeInfo, entry: PodcastProgress.Entry?): String {
-    val date = releaseLabel(episode.releaseDate)
-    val length = when {
-        entry?.played == true -> Lang.t("Played")
-        entry != null && entry.positionMs > 0 && episode.durationMs > 0 ->
-            Lang.format("{} left", minutes(episode.durationMs - entry.catalogMs))
-        episode.durationMs > 0 -> minutes(episode.durationMs)
-        else -> ""
-    }
-    return listOf(date, length).filter { it.isNotBlank() }.joinToString(" · ")
-}
-
-private fun minutes(ms: Long): String {
-    val total = (ms / 60_000L).coerceAtLeast(1L)
-    return if (total >= 60) Lang.format("{} hr {} min", total / 60, total % 60) else Lang.format("{} min", total)
-}
-
-/** A short date: "Dec 3" this year, "Dec 3, 2024" otherwise, in the app's language. */
-private fun releaseLabel(iso: String): String {
-    if (iso.isBlank()) return ""
-    val date = runCatching { OffsetDateTime.parse(iso).toLocalDate() }.getOrNull()
-        ?: runCatching { LocalDate.parse(iso.take(10)) }.getOrNull()
-        ?: return ""
-    val locale = runCatching { Locale.forLanguageTag(Lang.tag()) }.getOrDefault(Locale.getDefault())
-    return if (date.year == LocalDate.now().year) {
-        DateText.of(date, "MMMd", locale)
-    } else {
-        date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale))
-    }
-}
-
-/**
- * The index of the episode a show's play button starts: the one in progress, else the newest
- * unplayed one, else the newest. Episodes that cannot be played are passed over; 0 when all are.
- */
-internal fun episodeToPlay(episodes: List<EpisodeInfo>, progress: Map<String, PodcastProgress.Entry?>): Int {
-    fun first(wanted: (PodcastProgress.Entry?) -> Boolean) =
-        episodes.indexOfFirst { it.playable && wanted(progress[it.id]) }.takeIf { it >= 0 }
-    return first { it != null && !it.played && it.positionMs > 0 }
-        ?: first { it?.played != true }
-        ?: first { true }
-        ?: 0
 }

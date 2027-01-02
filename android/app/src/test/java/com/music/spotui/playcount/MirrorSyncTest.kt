@@ -200,6 +200,30 @@ class MirrorSyncTest {
         assertEquals(Match.ANSWER, starts.match(TrackPlaybackCommand(song, false, null, contextUri = "spotify:playlist:x"), 6_000L))
     }
 
+    /**
+     * An advertisement break on the Galaxy S25 lasted 36 to 98 seconds, past the eight-second
+     * reply window. Holding open starts during the break matches Spotify's state for the song
+     * afterwards without treating another post-ad track as a broken playlist start.
+     */
+    @Test
+    fun aLongAdvertisementHoldsTheStartAliveWithoutMarkingListsBroken() {
+        val starts = OwnStarts()
+        starts.sent(song, 20_000L, "spotify:playlist:x", now = 1_000L)
+        starts.replied(song, at = 1_000L, reply = true, now = 1_300L)
+
+        val metadataAd = TrackPlaybackCommand(far, false, null, contextUri = "spotify:playlist:x", ad = true)
+        assertEquals(Match.NONE, starts.match(metadataAd, 1_500L))
+
+        for (t in 2_000L..42_000L step 2_000L) starts.holdForAd(t)
+
+        val otherAfterAd = TrackPlaybackCommand(far, false, null, contextUri = "spotify:playlist:x")
+        assertEquals(Match.NONE, starts.match(otherAfterAd, 42_500L))
+
+        val postAdSong = TrackPlaybackCommand(song, false, 20_000L, contextUri = "spotify:playlist:x")
+        assertEquals(Match.ANSWER, starts.match(postAdSong, 42_600L))
+        assertEquals(Match.NONE, starts.match(postAdSong, 43_000L))
+    }
+
     /** At 19:22:30 and 31.9 the skip back came while paused at the beginning. */
     @Test
     fun aSkipBackWhilePausedAtTheStartLeadsToTheSongBefore() {

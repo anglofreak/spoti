@@ -11,12 +11,14 @@
 
 package com.music.spotui.stream;
 
+import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Build;
+import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.Log;
 import android.view.Gravity;
@@ -35,7 +37,8 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.lifecycle.SavedStateHandle;
 import androidx.navigation.NavController;
 import com.music.spotui.accounts.SpotifyAccountsActivity;
-import com.music.spotui.diag.DiagnosticLog;
+import com.music.spotui.desk.DeskLink;
+import com.music.spotui.desk.DeskStore;
 import com.music.spotui.modes.AppModes;
 import com.music.spotui.net.DataMode;
 import com.music.spotui.power.PowerMode;
@@ -45,6 +48,7 @@ import com.music.spotui.ui.components.Haptics;
 import com.music.spotui.ui.navigation.Routes;
 import com.music.spotui.ui.plugins.PluginsActivity;
 import com.music.spotui.ui.window.PageScrollView;
+import com.music.spotui.ui.window.WindowLayout;
 import com.music.spotui.vibes.Customize;
 import com.music.spotui.vibes.Vibes;
 import java.io.BufferedReader;
@@ -111,6 +115,10 @@ public final class SettingsHome {
     private final ScrollView scroll;
     private final LinearLayout page;
     private final TextView bigTitle;
+    private final View toolbar;
+
+    /** Whether the keyboard leaves the page so little room that the toolbar makes way. */
+    private boolean crowded;
     private final SettingsKit.SearchField searchBar;
     private final EditText field;
     final LinearLayout content;
@@ -152,6 +160,15 @@ public final class SettingsHome {
      */
     private int motion = 1;
 
+    /** How long a page that is opened at a place waits for rows that are added a moment later. */
+    private static final long LATE_ROWS_MS = 1500L;
+
+    /** How far down the page is to be shown, while its rows do not reach that far yet; else 0. */
+    private int wanted;
+
+    /** When [wanted] is given up (uptime); 0 until the page is drawn for the first time. */
+    private long wantedUntil;
+
     /** Whether another window had the focus since the page on screen was built. */
     private boolean lostFocus;
 
@@ -164,6 +181,7 @@ public final class SettingsHome {
         this.nav = nav;
         this.place = place;
         title = toolbarTitle();
+        toolbar = toolbar();
         hairline = new View(context);
         bigTitle = SettingsKit.pageTitle(context, HOME);
         searchBar = new SettingsKit.SearchField(context, "Search settings", this::queryChanged);
@@ -172,7 +190,7 @@ public final class SettingsHome {
         page = column();
         scroll = new PageScrollView(context);
         root = column();
-        window = new SettingsWindow(context, root, title, this::back, this::keepPlace);
+        window = new SettingsWindow(context, root, title, this::back, this::keepPlace, this::settled);
         results = new SettingsResults(this, field);
         quality = new QualityPages(this);
         playback = new PlaybackPage(this, quality);
@@ -242,17 +260,36 @@ public final class SettingsHome {
             int keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
             view.setPadding(bars.left, bars.top, bars.right, keyboard);
             scroll.setPadding(0, 0, 0, dp(36) + (keyboard > 0 ? 0 : bars.bottom));
+            makeRoom(keyboard > 0);
             return insets;
         });
-        root.addView(toolbar(), new LinearLayout.LayoutParams(-1, dp(52)));
+        root.addView(toolbar, new LinearLayout.LayoutParams(-1, dp(52)));
         hairline.setBackgroundColor(SettingsKit.LINE);
         hairline.setAlpha(0f);
         int thin = Math.max(1, context.getResources().getDisplayMetrics().densityDpi / 320);
         root.addView(hairline, new LinearLayout.LayoutParams(-1, thin));
         buildPage();
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        scroll.setOnScrollChangeListener((view, x, y, oldX, oldY) -> updateTitle());
+        scroll.setOnScrollChangeListener((view, x, y, oldX, oldY) -> {
+            // Moved by the listener or to another row: the place it was opened at no longer counts.
+            if (y != Math.min(wanted, furthest())) wanted = 0;
+            updateTitle();
+        });
+        page.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> {
+            if (wanted > 0 && b != ob) beforeNextDraw(this::showWanted);
+        });
         bigTitle.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> updateTitle());
+    }
+
+    /**
+     * On a phone that lies on its side the keyboard leaves little of the page. While it is open there, the
+     * toolbar and the large title give their room to the search field and its results.
+     */
+    private void makeRoom(boolean keyboard) {
+        android.content.res.Configuration now = context.getResources().getConfiguration();
+        crowded = keyboard && new WindowLayout(now.screenWidthDp, now.screenHeightDp).getLowLandscape();
+        toolbar.setVisibility(crowded ? View.GONE : View.VISIBLE);
+        bigTitle.setVisibility(crowded && homeShown() ? View.GONE : View.VISIBLE);
     }
 
     /**
@@ -318,10 +355,14 @@ public final class SettingsHome {
         String left = place.get("page");
         String parent = place.get("parent");
         String leftEntry = place.get("entry");
+        String leftResult = place.get("result");
         if (openPage(asked)) {
             entry = asked;
         } else if (openPage(left) || openPage(parent)) {
             entry = leftEntry;
+            // Back from a page that a search found returns to the results.
+            searchReturn = leftResult;
+            place.set("result", leftResult);
             restoreScroll(current);
         } else {
             home();
@@ -361,6 +402,7 @@ public final class SettingsHome {
 
     /**
      * Opens the page called [name] if it can be opened by its name alone, and tells whether it was.
+     * The pages that the search finds are opened the way a result opens them.
      */
     private boolean openPage(String name) {
         if (name == null) return false;
@@ -373,6 +415,7 @@ public final class SettingsHome {
             case "Language" -> LanguagePicker.settings(context, host, HOME);
             case "Account" -> account.open();
             case "About" -> about();
+            case LogPage.TITLE -> open(SettingsIndex.LOG);
             case "Appearance" -> appearance();
             case WidgetsPage.TITLE -> WidgetsPage.page(context, host);
             case SoundSettings.SPEED -> SpeedPage.open(context, host);
@@ -383,8 +426,12 @@ public final class SettingsHome {
             case QualityPages.WIFI_QUALITY -> quality.wifi();
             case QualityPages.CELL_QUALITY -> quality.cell();
             case QualityPages.DOWNLOAD_QUALITY -> quality.download();
+            case SavedEqualizerPages.SONG_EQS -> SavedEqualizerPages.songs(context, host);
+            case TuneUi.SKIPPED -> TuneUi.skipped(context, host);
             default -> {
-                return false;
+                String target = SettingsIndex.pageCalled(name);
+                if (target == null) return false;
+                open(target);
             }
         }
         return true;
@@ -421,6 +468,15 @@ public final class SettingsHome {
         SCROLLS.put(current, scroll.getScrollY());
     }
 
+    /**
+     * Whether Settings opens again as it is now. Only the search keeps what is typed, so a page
+     * with another text field in use has to stay.
+     */
+    boolean settled() {
+        View focused = root.findFocus();
+        return !(focused instanceof EditText) || focused == field;
+    }
+
     // ---- Moving between the pages ----
 
     int dp(int value) {
@@ -455,7 +511,8 @@ public final class SettingsHome {
         if (build != null) {
             page(parent);
             build.run();
-        } else {
+        } else if (!openPage(parent)) {
+            // A page that was opened again after a time away has a parent that was not built yet.
             parent = HOME;
             home();
         }
@@ -469,10 +526,31 @@ public final class SettingsHome {
     }
 
     private void scrollAfterLayout(int y) {
-        beforeNextDraw(() -> {
-            scroll.scrollTo(0, y);
-            updateTitle();
-        });
+        wanted = y;
+        wantedUntil = 0L;
+        beforeNextDraw(this::showWanted);
+    }
+
+    /**
+     * Scrolls to [wanted], or as far as the page reaches. Some rows are added when their background
+     * work is done, such as the faster order of sources, so a page that is still too short is moved
+     * again when it grows.
+     */
+    private void showWanted() {
+        long now = SystemClock.uptimeMillis();
+        if (wantedUntil == 0L) wantedUntil = now + LATE_ROWS_MS;
+        if (now > wantedUntil) wanted = 0;
+        if (wanted > 0) {
+            scroll.scrollTo(0, wanted);
+            if (wanted <= furthest()) wanted = 0;
+        }
+        updateTitle();
+    }
+
+    /** How far the page can be scrolled at its present length. */
+    private int furthest() {
+        int room = scroll.getHeight() - scroll.getPaddingTop() - scroll.getPaddingBottom();
+        return Math.max(0, page.getHeight() - room);
     }
 
     /** Runs [action] once, when the page has been laid out and is about to be drawn. */
@@ -528,21 +606,24 @@ public final class SettingsHome {
     private void page(String name) {
         int y = scroll.getScrollY();
         boolean same = name.equals(current);
-        SCROLLS.put(current, y);
+        // A page that was never on screen was not scrolled: where it was left stays as it is.
+        if (scroll.isLaidOut()) SCROLLS.put(current, y);
         current = name;
         // Kept at once, because Android can end the app while a page of Settings is open.
         place.set("page", name);
         place.set("parent", parents.get(name));
+        place.set("result", searchReturn);
         Lang.setText(title, name);
         Lang.setText(bigTitle, name);
         boolean home = HOME.equals(name);
         searchBar.setVisibility(home ? View.VISIBLE : View.GONE);
+        makeRoom(crowded);
         if (!home) hideKeyboard();
         content.removeAllViews();
         if (same) {
             scrollAfterLayout(y);
         } else {
-            scroll.scrollTo(0, 0);
+            toTop();
             SettingsKit.enter(page, motion);
         }
         motion = 1;
@@ -571,6 +652,7 @@ public final class SettingsHome {
 
     /** Scrolls the page to its beginning. */
     void toTop() {
+        wanted = 0;
         scroll.scrollTo(0, 0);
     }
 
@@ -598,6 +680,9 @@ public final class SettingsHome {
         String saver = quality.dataSummary(DataMode.saverState(DataMode.mode()));
         row("cell", "Data saver", saver, () -> quality.dataMode(HOME));
         row("controls", "Controls", "", this::controls);
+        // Spotishit Desktop is not released yet, so only a phone that is linked already shows its page.
+        // With the release, the page also returns to SettingsIndex.
+        if (!DeskStore.INSTANCE.all(context).isEmpty()) row("computer", "Computer", DeskLink.INSTANCE.getActive() ? "Connected" : "", () -> open(SettingsIndex.COMPUTER));
         row("storage", "Data and storage", "", storage::open);
         row("battery", "Battery", PowerMode.NAMES[PowerMode.mode(context)], battery::open);
         SettingsKit.group(content);
@@ -625,6 +710,11 @@ public final class SettingsHome {
         row("home", "Home layout", home, () -> HomeLayout.page(context, host, "Appearance"));
         String playing = NowLayout.custom(context) ? "Custom" : "Default";
         row("cards", TuneUi.NOW, playing, () -> TuneUi.now(context, host, "Appearance"));
+        Activity main = AppWindow.activity();
+        if (main != null && AppWindow.isPhone(main)) {
+            SettingsKit.switchRow(content, line("rotate"), "Rotate with phone", "", AppWindow.turns(main),
+                    (button, on) -> AppWindow.setTurns(main, on));
+        }
         SettingsKit.header(content, "Outside the app");
         String widgets = WidgetsPage.summary(context);
         row("widgets", WidgetsPage.TITLE, widgets, () -> WidgetsPage.page(context, host));
@@ -713,14 +803,19 @@ public final class SettingsHome {
     // ---- Data and storage, About ----
 
     private void about() {
-        page("About");
+        host.open("About", HOME, this::buildAbout);
+    }
+
+    private void buildAbout() {
         String version = versionName();
         if (!version.isEmpty()) SettingsKit.row(content, null, "Version", version, false, () -> {});
         linkRow("Website", "obeliskbots.us", "https://obeliskbots.us/");
         linkRow("GitHub", "obeliskbots", "https://github.com/obeliskbots");
         linkRow("Discord", "Join the community", GithubNudge.DISCORD_URL);
+        linkRow("Buy Me a Coffee", "obeliskbots", com.music.spotui.update.ThanksKt.COFFEE_URL);
         SettingsKit.group(content);
-        SettingsKit.row(content, null, "Share log", "", () -> DiagnosticLog.share(context));
+        SettingsKit.row(content, null, "What's new", "", () -> WhatsNew.openAgain(com.music.spotui.update.AppNoticeKt.findActivity(context)));
+        SettingsKit.row(content, null, LogPage.TITLE, "", () -> open(SettingsIndex.LOG));
         SettingsKit.footer(content, "Made by O.B.L.");
     }
 
@@ -771,6 +866,7 @@ public final class SettingsHome {
         }
         if (HOME.equals(current)) return;
         searchReturn = current;
+        place.set("result", current);
         if (entry.row != null) point(entry.row);
     }
 
@@ -785,11 +881,17 @@ public final class SettingsHome {
             case SettingsIndex.BATTERY -> battery.open();
             case SettingsIndex.ACCOUNT -> account.open();
             case SettingsIndex.ABOUT -> about();
+            case SettingsIndex.LOG -> {
+                // Back leads to About, also when Settings opens at this page again after the log was viewed.
+                builders.put("About", this::buildAbout);
+                LogPage.page(context, host, () -> navigateOut(Routes.DebugLog.INSTANCE.getRoute(), null));
+            }
             case SettingsIndex.LANGUAGE -> LanguagePicker.settings(context, host, HOME);
             case SettingsIndex.EXTENSIONS -> navigateOut(
                     Routes.Extensions.INSTANCE.getRoute(),
                     () -> PluginsActivity.open(context, PluginsActivity.ROUTE_INSTALLED));
             case SettingsIndex.TV -> navigateOut(Routes.TvCompanion.INSTANCE.getRoute(), null);
+            case SettingsIndex.COMPUTER -> navigateOut(Routes.Computer.INSTANCE.getRoute(), null);
             case SettingsIndex.HISTORY -> navigateOut(Routes.History.INSTANCE.getRoute(), null);
             case SettingsIndex.VIBES -> Customize.open(context);
             case SettingsIndex.STYLE -> Customize.open(context, "style");
@@ -814,6 +916,7 @@ public final class SettingsHome {
             case SettingsIndex.EFFECTS -> TuneUi.effects(context, host, SoundSettings.SOUND);
             case SettingsIndex.TRANSITIONS ->
                     TransitionsPage.open(context, host, SoundSettings.SOUND);
+            case SettingsIndex.BIT_PERFECT -> BitPerfectPage.open(context, host);
             case SettingsIndex.QUALITY -> playback.open();
             case SettingsIndex.DATA_USE -> quality.dataMode(HOME);
             case SettingsIndex.SOURCES -> quality.streaming();

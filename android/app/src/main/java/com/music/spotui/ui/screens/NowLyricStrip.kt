@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,7 +72,13 @@ import com.music.spotui.stream.Lang
 import com.music.spotui.ui.components.awaitFrameStep
 import com.music.spotui.ui.components.awaitVisible
 import com.music.spotui.ui.components.redrawnAlone
+import com.music.spotui.ui.theme.AppFonts
 import com.music.spotui.ui.widget.WidgetLyrics
+import com.music.spotui.vibes.CustomizeMode
+import com.music.spotui.vibes.PageStyles
+import com.music.spotui.vibes.Part
+import com.music.spotui.vibes.customizePart
+import com.music.spotui.vibes.partColour
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -194,7 +201,8 @@ private class LyricsAnswer(val data: JSONObject?)
 /**
  * The line being sung, one line at a time, under the cover on Now Playing, as in Revera. Words
  * light up as they are sung when the lyrics have word times. Tapping it opens the full-screen
- * lyrics. It is shown only when the listener switches it on (see NowLayout.showsLyricLine).
+ * lyrics. It is shown only when the listener switches it on (see PageStyles.lyricLine). While the
+ * Customize editor edits its look, a sample line stands in for lyrics that are missing or paused.
  *
  * The strip keeps its room while a song's lyrics load, so the cover does not change size at each
  * song change, and gives it up once it is known that the song has no synced lyrics or when
@@ -215,6 +223,8 @@ internal fun NowLyricStrip(
     enabled: Boolean,
     active: Boolean,
     position: () -> Long,
+    /** The colour of the cover, for lyrics that take it. */
+    colour: State<Color>,
     onOpen: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -288,9 +298,11 @@ internal fun NowLyricStrip(
         }
     }
 
-    val shownSlot = slot
+    val edited = CustomizeMode.ui?.part == Part.LYRICS && slot?.pause != false
+    val sample = if (edited) rememberSampleLine() else null
+    val shownSlot = sample?.slot ?: slot
     AnimatedVisibility(
-        visible = enabled && lines?.isEmpty() != true,
+        visible = enabled && (sample != null || lines?.isEmpty() != true),
         enter = expandVertically(tween(320)) + fadeIn(tween(320)),
         exit = shrinkVertically(tween(260)) + fadeOut(tween(200)),
         modifier = modifier,
@@ -299,6 +311,7 @@ internal fun NowLyricStrip(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .customizePart(Part.LYRICS)
                 .padding(start = 25.dp, end = 25.dp, top = 2.dp, bottom = 6.dp)
                 .height(rowHeight)
                 .clipToBounds()
@@ -310,6 +323,7 @@ internal fun NowLyricStrip(
                 ),
         ) {
             if (shownSlot == null) return@Box
+            val look = rememberLineLook(colour)
             AnimatedContent(
                 targetState = shownSlot,
                 contentKey = { it.key },
@@ -321,11 +335,12 @@ internal fun NowLyricStrip(
             ) { item ->
                 Box(modifier = Modifier.fillMaxWidth().height(rowHeight), contentAlignment = Alignment.CenterStart) {
                     // Only the line on screen follows the clock; one sliding out shows as sung.
-                    val current = item.key == slot?.key
+                    val current = item.key == shownSlot.key
+                    val sung = sample?.lit ?: lit
                     if (item.pause) {
-                        PauseDots(if (current) lit else null)
+                        PauseDots(if (current) sung else null, look.colour)
                     } else {
-                        SweptLine(item.text, if (current && item.wordTimed) lit else null)
+                        SweptLine(item.text, if (current && item.wordTimed) sung else null, look)
                     }
                 }
             }
@@ -333,18 +348,40 @@ internal fun NowLyricStrip(
     }
 }
 
+/** The font and the colour of the strip, as the listener chose them in the Customize editor. */
+private class LineLook(val style: TextStyle, val fit: Float, val colour: Color)
+
+@Composable
+private fun rememberLineLook(cover: State<Color>): LineLook {
+    val choice = PageStyles.current
+    val font = AppFonts.known(choice.lyricFont)
+    val fit = font?.let(AppFonts::fitBeside) ?: 1f
+    val style = LocalTextStyle.current.copy(fontSize = 19.sp * fit, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold)
+    return LineLook(if (font == null) style else style.copy(fontFamily = AppFonts.family(font)), fit, partColour(choice.lyricColour) { cover.value })
+}
+
+/** The line shown in the Customize editor, sung up to its middle. */
+private class SampleLine(val slot: NowLyricFrames.Slot, val lit: State<Float>)
+
+@Composable
+private fun rememberSampleLine(): SampleLine {
+    val sung = Lang.t("Sing along") + " "
+    val text = sung + Lang.t("with me")
+    return remember(text) { SampleLine(NowLyricFrames.Slot("sample", text, pause = false, wordTimed = true), mutableFloatStateOf(sung.length.toFloat())) }
+}
+
 /**
  * One lyric line on a single row, shrinking to fit before it is shortened. With [lit] the sung
  * characters are drawn bright over a dim copy; without it the whole line is bright.
  */
 @Composable
-private fun SweptLine(text: String, lit: State<Float>?) {
-    val style = LocalTextStyle.current.copy(fontSize = 19.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold)
-    val autoSize = TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = 19.sp, stepSize = 0.5.sp)
+private fun SweptLine(text: String, lit: State<Float>?, look: LineLook) {
+    val style = look.style
+    val autoSize = TextAutoSize.StepBased(minFontSize = 14.sp * look.fit, maxFontSize = 19.sp * look.fit, stepSize = 0.5.sp)
     if (lit == null) {
         BasicText(
             text = Lang.name(text),
-            style = style.copy(color = Color.White),
+            style = style.copy(color = look.colour),
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
@@ -356,7 +393,7 @@ private fun SweptLine(text: String, lit: State<Float>?) {
     Box {
         BasicText(
             text = Lang.name(text),
-            style = style.copy(color = Color.White.copy(alpha = 0.42f)),
+            style = style.copy(color = look.colour.copy(alpha = 0.42f)),
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
@@ -365,7 +402,7 @@ private fun SweptLine(text: String, lit: State<Float>?) {
         )
         BasicText(
             text = Lang.name(text),
-            style = style.copy(color = Color.White),
+            style = style.copy(color = look.colour),
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
@@ -409,7 +446,7 @@ private fun sweepX(layout: TextLayoutResult, lit: Float): Float {
 
 /** Three dots for an intro or a long pause; with [share] they fill as the pause runs out. */
 @Composable
-private fun PauseDots(share: State<Float>?) {
+private fun PauseDots(share: State<Float>?, colour: Color) {
     Canvas(modifier = Modifier.size(width = 40.dp, height = 12.dp).redrawnAlone()) {
         val radius = size.height / 2.6f
         val gap = (size.width - radius * 2) / 2f
@@ -417,7 +454,7 @@ private fun PauseDots(share: State<Float>?) {
         for (i in 0 until 3) {
             val fill = ((passed * 3f) - i).coerceIn(0f, 1f)
             drawCircle(
-                color = Color.White.copy(alpha = 0.3f + 0.7f * fill),
+                color = colour.copy(alpha = 0.3f + 0.7f * fill),
                 radius = radius * (0.85f + 0.15f * fill),
                 center = Offset(radius + gap * i, size.height / 2f),
             )

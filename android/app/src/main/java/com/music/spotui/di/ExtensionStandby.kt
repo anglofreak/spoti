@@ -30,6 +30,8 @@ import com.music.spotui.plugin.host.dispatch.ResolvedPlayback
 import com.music.spotui.plugin.host.registry.ProviderDefaults
 import com.music.spotui.radio.RadioDirectory
 import com.music.spotui.stream.CrossfadeStart
+import com.music.spotui.stream.DirectDeviceVerdict
+import com.music.spotui.stream.PlaybackStart
 import com.music.spotui.stream.PluginRoutes
 import com.music.spotui.update.NetworkNotice
 import kotlinx.coroutines.Dispatchers
@@ -64,7 +66,9 @@ internal class ExtensionStandby(
         val tier = PluginRoutes.playbackTier(appContext)
         val unavailable = PluginRoutes.switchedOffFor(appContext, song) + PluginRoutes.unplayableExclusions(song)
         val rows = PluginRoutes.sourceRows(appContext, tier)
-        val afterDirect = if (pinnedId == null) {
+        // While Direct takes no song, one of the sources after it plays the next one.
+        val directRests = DirectDeviceVerdict.declined(appContext) || PlaybackStart.isInBackoff()
+        val afterDirect = if (pinnedId == null && !directRests) {
             val before = PluginRoutes.beforeDirect(rows, unavailable).mapTo(hashSetOf()) { it.providerId }
             rows.map { it.providerId }.filterNot { it in before }
         } else {

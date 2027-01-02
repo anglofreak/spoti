@@ -32,6 +32,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.music.spotui.extensions.ExtensionFeature
+import com.music.spotui.extensions.ExtensionListing
 import com.music.spotui.extensions.ExtensionPublisherKind
 import com.music.spotui.extensions.ExternalInstallPreview
 import com.music.spotui.extensions.ExternalInstallState
@@ -63,6 +66,9 @@ fun ExtensionInstallSheet(
     onInstall: () -> Unit,
     onDismiss: () -> Unit,
     allowHostAccounts: Boolean = false,
+    /** The extension as the store lists it, with the numbers of its users. */
+    known: ExtensionListing? = null,
+    downloads: suspend (origin: String?) -> Long? = { null },
     onEnableHostAccountsAndInstall: () -> Unit = onInstall,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -122,6 +128,8 @@ fun ExtensionInstallSheet(
                         installing = false,
                         progress = null,
                         allowHostAccounts = allowHostAccounts,
+                        known = known,
+                        downloads = downloads,
                         onInstall = if (needsHostAccountPrompt) {
                             onEnableHostAccountsAndInstall
                         } else {
@@ -137,6 +145,8 @@ fun ExtensionInstallSheet(
                         installing = true,
                         progress = state.progress,
                         allowHostAccounts = allowHostAccounts,
+                        known = known,
+                        downloads = downloads,
                         onInstall = {},
                         onDismiss = onDismiss,
                     )
@@ -148,6 +158,8 @@ fun ExtensionInstallSheet(
                         installing = false,
                         progress = 1f,
                         allowHostAccounts = allowHostAccounts,
+                        known = known,
+                        downloads = downloads,
                         onInstall = {},
                         onDismiss = onDismiss,
                     )
@@ -219,6 +231,8 @@ private fun ReadyContent(
     installing: Boolean,
     progress: Float?,
     allowHostAccounts: Boolean = false,
+    known: ExtensionListing?,
+    downloads: suspend (origin: String?) -> Long?,
     onInstall: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -251,23 +265,16 @@ private fun ReadyContent(
                 if (preview.version.isNotBlank()) add("v${preview.version}")
                 formatExtensionSize(preview.sizeBytes)?.let { add(it) }
             }.joinToString(" · ")
-            if (meta.isNotEmpty()) {
-                Text(
-                    text = meta,
-                    color = ZiroTextSecondary,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-            }
-            if (!preview.origin.isNullOrBlank()) {
-                Text(
-                    text = "${Lang.t("Origin")} · ${preview.origin}",
-                    color = ZiroTextSecondary,
-                    fontSize = 11.sp,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
+            Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (meta.isNotEmpty()) Text(meta, color = ZiroTextSecondary, fontSize = 13.sp)
+                val installs = known?.installs ?: 0L
+                if (installs > 0) StoreCount(StoreGlyph.Download, Lang.t("Installs"), wholeCount(installs))
             }
         }
+    }
+    preview.origin?.takeIf { it.isNotBlank() }?.let { origin ->
+        val count by produceState<Long?>(null, origin) { value = downloads(origin) }
+        OriginCard(origin, known?.stars ?: 0, count, Modifier.padding(top = 16.dp), fill = ZiroSurfaceRaised)
     }
 
     if (preview.tagline.isNotBlank()) {
@@ -356,7 +363,7 @@ private fun ReadyContent(
             ) {
                 Text(
                     text = Lang.format(
-                        "Installing {} will automatically turn on \"Allow extensions account credentials\" in Extensions > Advanced so it can use your active Spotify session without another login.",
+                        "Installing {} will automatically turn on \"Allow extensions account credentials\" in Extensions > Settings so it can use your active Spotify session without another login.",
                         preview.name,
                     ),
                     color = ZiroTextPrimary,

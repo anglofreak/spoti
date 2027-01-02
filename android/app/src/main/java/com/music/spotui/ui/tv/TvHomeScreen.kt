@@ -44,6 +44,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.music.spotui.stream.Lang
+import com.music.spotui.ui.components.readWhole
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.runtime.setValue
@@ -697,8 +698,9 @@ fun TvHomeCarouselCard(
     onClick: () -> Unit,
 ) {
     val cardSize = 150.dp
+    var focused by remember { mutableStateOf(false) }
     Column(
-        modifier = Modifier.width(cardSize),
+        modifier = Modifier.width(cardSize).onFocusChanged { focused = it.hasFocus },
         horizontalAlignment = if (circular) Alignment.CenterHorizontally else Alignment.Start,
     ) {
         val artShape = if (circular) CircleShape else RoundedCornerShape(8.dp)
@@ -726,6 +728,7 @@ fun TvHomeCarouselCard(
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.readWhole(title, focused),
         )
         Text(
             text = subtitle,
@@ -734,6 +737,7 @@ fun TvHomeCarouselCard(
             fontSize = 12.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.readWhole(subtitle, focused),
         )
     }
 }

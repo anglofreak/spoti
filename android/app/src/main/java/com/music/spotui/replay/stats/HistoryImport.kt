@@ -119,7 +119,7 @@ object HistoryImport {
         val firstDay: String?,
         private val keys: Set<String>,
     ) {
-        /** Whether the recorder counted listening of [listen]'s track on [day]. */
+        /** Whether the recorder counted listening of [listen]'s track on [day], its [firstDay]; nothing is known of other days. */
         fun covers(listen: Listen, day: String): Boolean =
             idKey(listen.key, day) in keys || nameKey(nameOf(listen.title, listen.artist), day) in keys
 
@@ -127,25 +127,29 @@ object HistoryImport {
             /** Nothing recorded yet. */
             val NONE = Coverage(null, emptySet())
 
-            /** What [buckets], the recorder's own months, hold. */
-            fun of(buckets: List<StoredBucket>): Coverage {
+            /** What [buckets], the recorder's own months, hold. Each is looked at once and not kept. */
+            fun of(buckets: Sequence<StoredBucket>): Coverage {
                 val keys = HashSet<String>()
                 var first: String? = null
-                fun seen(day: String) {
-                    if (parseDay(day) == null) return
-                    if (first == null || day < first!!) first = day
+                // Only the first day is asked for, so the songs of the others are not kept.
+                fun seen(day: String): Boolean {
+                    if (parseDay(day) == null) return false
+                    if (first == null || day < first!!) {
+                        first = day
+                        keys.clear()
+                    }
+                    return day == first
                 }
                 buckets.forEach { bucket ->
-                    bucket.tracks.forEach { track ->
-                        track.days.forEach { (day, stats) ->
-                            if (stats.ms <= 0 && stats.plays <= 0) return@forEach
-                            keys += idKey(track.id, day)
-                            keys += nameKey(nameOf(track.title, track.artist), day)
-                            seen(day)
-                        }
-                    }
                     bucket.days.forEach { (day, ms) ->
                         if (ms > 0) seen(String.format(Locale.ROOT, "%s-%02d", bucket.month, day))
+                    }
+                    bucket.tracks.forEach { track ->
+                        track.days.forEach { (day, stats) ->
+                            if (stats.ms <= 0 && stats.plays <= 0 || !seen(day)) return@forEach
+                            keys += idKey(track.id, day)
+                            keys += nameKey(nameOf(track.title, track.artist), day)
+                        }
                     }
                 }
                 return Coverage(first, keys)

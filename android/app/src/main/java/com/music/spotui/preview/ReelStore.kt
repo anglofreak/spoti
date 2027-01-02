@@ -18,6 +18,7 @@ import java.io.DataOutputStream
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -52,15 +53,13 @@ class ReelStore(context: Context) {
     private fun text(name: String): String? = File(dir, name).takeIf { it.isFile }?.let { runCatching { it.readText() }.getOrNull() }
 
     /** Writes [snapshot] in the background; later snapshots wait for earlier ones. */
-    fun write(snapshot: Snapshot) {
-        scope.launch {
-            lock.withLock {
-                dir.mkdirs()
-                replace("state.json", snapshot.state.toByteArray())
-                replace("model.bin", snapshot.model)
-                replace("seen.tsv", snapshot.seen.toByteArray())
-                replace("queue.json", snapshot.queue.toByteArray())
-            }
+    fun write(snapshot: Snapshot): Job = scope.launch {
+        lock.withLock {
+            dir.mkdirs()
+            replace("state.json", snapshot.state.toByteArray())
+            replace("model.bin", snapshot.model)
+            replace("seen.tsv", snapshot.seen.toByteArray())
+            replace("queue.json", snapshot.queue.toByteArray())
         }
     }
 

@@ -42,10 +42,9 @@ class DirectCacheTranscoderTest {
     /** On Windows a virus scanner may hold a new file for a moment, in which it can neither be renamed nor deleted. */
     @Before
     fun awaitOwnFile() {
-        val other = File(wav.path + ".free")
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60)
-        while (!wav.renameTo(other) && System.nanoTime() < deadline) Thread.sleep(20)
-        while (!other.renameTo(wav) && System.nanoTime() < deadline) Thread.sleep(20)
+        // Renamed to its own name, so the file is never missing for the code under test.
+        while (wav.exists() && !wav.renameTo(wav) && System.nanoTime() < deadline) Thread.sleep(20)
     }
 
     @After
@@ -70,9 +69,20 @@ class DirectCacheTranscoderTest {
         shadowOf(Looper.getMainLooper()).idleFor(20, TimeUnit.SECONDS)
         assertTrue(wav.exists())
 
-        // The player closes the file on its own thread, so a check may still find it open and wait
-        // for the next one; the looper's clock moves on until a check finds it closed.
+        // The player closes the file on its own thread. Windows, unlike Android, does not delete a file
+        // that is open; the looper's clock then moves on until a check finds it closed.
         player.stop()
+        awaitRemoval()
+    }
+
+    /** Windows keeps a file that is open; elsewhere it is gone at once. */
+    @Test
+    fun aCopyThatCannotBeRemovedYetIsTriedAgain() {
+        wav.inputStream().use { DirectCacheTranscoder.deleteWhenClosed(wav) }
+        awaitRemoval()
+    }
+
+    private fun awaitRemoval() {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60)
         while (wav.exists() && System.nanoTime() < deadline) {
             shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)

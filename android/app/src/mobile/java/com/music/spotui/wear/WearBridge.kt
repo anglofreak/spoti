@@ -323,6 +323,7 @@ object WearBridge {
             lastSignature = signature
             publish(state, shown, position, if (speaker == "watch") watchPlaying else playing)
         }
+        if (coverMissing != shown?.coverUri) coverMissing = "" // Only the shown song's cover is asked for again.
         shown?.coverUri?.let { loadCover(it) }
         if (cover?.uri == shown?.coverUri) loadNextCover(state)
     }
@@ -510,10 +511,10 @@ object WearBridge {
                 if (text.removePrefix(WearProtocol.Command.HELLO_HOLDING).toLongOrNull() != lastStamp) lastSignature = ""
             }
             text == WearProtocol.Command.TOGGLE -> if (speaker == "phone") {
-                if (state?.playingState?.value == true) SongPlayer.pause() else SongPlayer.play()
+                if (state?.playingState?.value == true) SongPlayer.pauseByListener() else SongPlayer.playByListener()
             }
-            text == WearProtocol.Command.PLAY -> if (speaker == "phone") SongPlayer.play()
-            text == WearProtocol.Command.PAUSE -> if (speaker == "phone") SongPlayer.pause()
+            text == WearProtocol.Command.PLAY -> if (speaker == "phone") SongPlayer.playByListener()
+            text == WearProtocol.Command.PAUSE -> if (speaker == "phone") SongPlayer.pauseByListener()
             text == WearProtocol.Command.NEXT -> if (speaker == "watch") moveWatch(+1) else withBrowser { it.seekToNext() }
             text == WearProtocol.Command.PREVIOUS -> if (speaker == "watch") moveWatch(-1) else withBrowser { it.seekToPrevious() }
             text == WearProtocol.Command.LIKE -> like(state)
@@ -683,7 +684,7 @@ object WearBridge {
             JSONObject().put("ok", true)
         }
         WearProtocol.Request.RECOGNIZE -> withContext(Dispatchers.IO) {
-            SongRecognition.recognize(app, request.optString("uri"), request.optLong("samplems"))
+            SongRecognition.recognize(request.optString("uri"), request.optLong("samplems"))
         }
         WearProtocol.Request.PLAY_RECOGNIZED -> {
             if (speaker == "watch") pickRedirectUntil = SystemClock.elapsedRealtime() + PICK_REDIRECT_MS

@@ -50,6 +50,9 @@ class VibesTest {
         ThemeStore.apply(context, "Default", ThemeStore.PALETTES[0])
         assertEquals("Teal", ThemeStore.currentName(context))
         assertEquals(ThemeStore.PALETTES[0], ThemeStore.paletteNamed("Default"))
+        // Colors of the listener's own that an earlier version stored under its spelling of the name.
+        ThemeStore.apply(context, "Your colour", ThemeStore.PALETTES[1])
+        assertEquals(Appearance.OWN_COLOURS, ThemeStore.currentName(context))
         ThemeStore.prefs(context).edit().clear().commit()
     }
 

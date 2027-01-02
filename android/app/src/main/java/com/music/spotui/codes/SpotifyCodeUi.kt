@@ -529,7 +529,7 @@ private fun ScannerDialog(onDismiss: () -> Unit) {
                     }
                 }
                 CodeLookup.Unknown -> state = ScanState.Problem(
-                    Lang.t("Code not recognised"),
+                    Lang.t("Code not recognized"),
                     Lang.t("This code isn't linked to anything on Spotify."),
                 )
                 is CodeLookup.Failed -> state = ScanState.Problem(Lang.t("Couldn't check the code"), Lang.t(result.message))

@@ -263,11 +263,13 @@ internal object SpotifyRequests {
 
     /**
      * Asks an spclient service for JSON and returns its text; any answer but success is thrown.
-     * [category] and [subject] name the request in the network record.
+     * [category] and [subject] name the request in the network record. With [translated] the texts of the
+     * answer are asked for in the language of the catalog.
      */
-    suspend fun spclientJson(path: String, token: String, category: String, subject: String): String {
+    suspend fun spclientJson(path: String, token: String, category: String, subject: String, translated: Boolean = false): String {
         val response = client.get(SPCLIENT + path) {
             header("Authorization", "Bearer $token")
+            if (translated) Spotify.hooks.configureCatalogRequest(this)
         }
         Spotify.hooks.recordNetworkRequest(category, subject, response.status.value)
         if (response.status.value !in 200..299) {

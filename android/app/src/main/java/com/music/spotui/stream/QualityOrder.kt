@@ -26,8 +26,9 @@ import com.music.spotui.plugins.SpotishitPlugins
  * Each order is a [ProviderLineup]: any number of sources, Direct and YouTube always among them
  * (they can be moved but not removed), and the other installed sources either in the order or,
  * when the listener removed them, among the sources not in use. The host asks exactly the sources listed here, in this
- * order ([com.music.spotui.plugin.host.registry.ProviderRegistry.getOrderedProviders]); at a
- * Lossless order the lossless sources are listed, and asked, before the others.
+ * order ([com.music.spotui.plugin.host.registry.ProviderRegistry.getOrderedProviders]). At a
+ * Lossless order the lossless sources are listed, and asked, before the others until the listener
+ * moves a source across that line; from then on the order applies just as it is.
  */
 internal object QualityOrder {
 
@@ -51,10 +52,9 @@ internal object QualityOrder {
         @JvmField val tier: String,
         @JvmField val rows: List<Row>,
         @JvmField val spare: List<Row>,
-    ) {
-        /** True when the lossless sources are listed, and asked, first. */
-        val losslessFirst: Boolean get() = losslessTier(tier)
-    }
+        /** Whether the listener mixed the lossless sources of a Lossless order with the others. */
+        val mixed: Boolean = false,
+    )
 
     /**
      * Maps a stored quality value ("LOW", "NORMAL", "HIGH" or "LOSSLESS") to the tier the host
@@ -104,11 +104,14 @@ internal object QualityOrder {
                 builtIn = id == ProviderDefaults.DIRECT_ID,
             )
         }
+        val mixed = losslessTier(tier) && host.orderingStore.isMixed(capability, tier)
+        val rows = lineup.active.mapNotNull(::row)
         return Lineup(
             downloads = downloads,
             tier = tier,
-            rows = arrange(lineup.active.mapNotNull(::row), tier),
+            rows = if (mixed) rows else arrange(rows, tier),
             spare = lineup.spare.mapNotNull(::row),
+            mixed = mixed,
         )
     }
 
@@ -122,33 +125,38 @@ internal object QualityOrder {
         rows(context, downloads, tier).firstOrNull()?.name
 
     /**
-     * Moves the source at [from] to [to] (positions in [Lineup.rows]) and saves the order. At a
-     * Lossless order a source cannot move across the line between the lossless sources and the
-     * others, since the host asks every lossless source first. Returns false when nothing changed.
+     * Moves the source at [from] to [to] (positions in [Lineup.rows]) and saves the order. Returns
+     * false when nothing changed.
      */
     @JvmStatic
     fun move(context: Context, downloads: Boolean, tier: String, from: Int, to: Int): Boolean {
         val current = lineup(context, downloads, tier)
         val ids = current.rows.toMutableList()
         if (from !in ids.indices || to !in ids.indices || from == to) return false
-        if (current.losslessFirst && ids[from].lossless != ids[to].lossless) return false
         ids.add(to, ids.removeAt(from))
-        return save(current, ids.map { it.providerId })
+        return arranged(current, ids)
     }
 
     /**
-     * Saves [ids], the sources of the order of [tier] in a new sequence (after a drag). The list
-     * must hold the same sources as the order; at a Lossless order the lossless sources stay first.
-     * Returns false when nothing changed.
+     * Saves [ids], the sources of the order of [tier] in a new sequence. The list must hold the same
+     * sources as the order. A sequence that was not made for this order ([here] is false), such as
+     * that of a linked computer, which has one for every quality, keeps the lossless sources of a
+     * Lossless order first unless the listener mixed them. Returns false when nothing changed.
      */
     @JvmStatic
-    fun reorder(context: Context, downloads: Boolean, tier: String, ids: List<String>): Boolean {
+    @JvmOverloads
+    fun reorder(context: Context, downloads: Boolean, tier: String, ids: List<String>, here: Boolean = true): Boolean {
         val current = lineup(context, downloads, tier)
         if (ids.toSet() != current.rows.map { it.providerId }.toSet() || ids.size != current.rows.size) return false
         val byId = current.rows.associateBy { it.providerId }
-        val ordered = arrange(ids.map { byId.getValue(it) }, tier).map { it.providerId }
-        return save(current, ordered)
+        val rows = ids.map { byId.getValue(it) }
+        if (here) return arranged(current, rows)
+        return save(current, (if (current.mixed) rows else arrange(rows, tier)).map { it.providerId })
     }
+
+    /** Saves [rows] as the listener arranged them. They are asked like that also where a source stands before a lossless one. */
+    private fun arranged(current: Lineup, rows: List<Row>): Boolean =
+        save(current, rows.map { it.providerId }, mixed = rows != arrange(rows, current.tier))
 
     /** Takes [providerId] out of the order. Direct and YouTube cannot be removed. Returns false when nothing changed. */
     @JvmStatic
@@ -173,7 +181,7 @@ internal object QualityOrder {
 
     /**
      * True when Direct is asked before the other sources in every order for playing. At a Lossless
-     * order that means the sources without lossless audio, since the lossless ones always go first.
+     * order that means the sources without lossless audio.
      */
     @JvmStatic
     fun directFirst(context: Context): Boolean = tiers(downloads = false).all { tier ->
@@ -210,7 +218,8 @@ internal object QualityOrder {
         (front(rows, tier) + places).coerceAtMost(rows.indexOfLast { it.providerId != ProviderDefaults.YOUTUBE_ID })
 
     /** The first position in [rows] that Direct can have at [tier]. */
-    internal fun front(rows: List<Row>, tier: String): Int = if (losslessTier(tier)) rows.count { it.lossless } else 0
+    internal fun front(rows: List<Row>, tier: String): Int =
+        if (losslessTier(tier)) rows.indexOfFirst { !it.lossless }.let { if (it < 0) rows.size else it } else 0
 
     /** Start of the key that keeps Direct's place in the order of a tier while Direct is first. */
     private const val DIRECT_PLACE = "direct_place_"
@@ -245,28 +254,29 @@ internal object QualityOrder {
 
     /**
      * Saves [ids] as the order of [current]. Every installed source that is not in it is kept out
-     * from now on, so only a newly installed extension joins on its own, and only while there is room.
+     * from now on, so only a newly installed extension joins on its own. [mixed] is null when the
+     * change does not tell whether the listener mixes the lossless sources with the others.
      */
-    private fun save(current: Lineup, ids: List<String>): Boolean {
+    private fun save(current: Lineup, ids: List<String>, mixed: Boolean? = null): Boolean {
         val host = SpotishitPlugins.host ?: return false
         val capability = capabilityOf(current.downloads)
         val before = current.rows.map { it.providerId }
         if (ids == before) return false
         val leftOut = host.orderingStore.getLeftOut(capability, current.tier) +
             current.spare.map { it.providerId } + before.filter { it !in ids }
-        host.orderingStore.setLineup(capability, ids, leftOut.filter { it !in ids }, current.tier)
+        host.orderingStore.setLineup(capability, ids, leftOut.filter { it !in ids }, current.tier, mixed)
         return true
     }
 
     /** IDs of [rows] with [joining] added after the last lossless source or at the end (see [add]). */
     private fun placed(current: Lineup, rows: List<Row>, joining: Row): List<String> {
         val ids = rows.map { it.providerId }.toMutableList()
-        val at = if (current.losslessFirst && joining.lossless) rows.indexOfLast { it.lossless } + 1 else ids.size
+        val at = if (losslessTier(current.tier) && joining.lossless) rows.indexOfLast { it.lossless } + 1 else ids.size
         ids.add(at, joining.providerId)
         return ids
     }
 
-    /** The rows in the order they are asked: lossless sources first at a Lossless order. */
+    /** The rows in the order they are asked while nothing is mixed: lossless sources first at a Lossless order. */
     private fun arrange(rows: List<Row>, tier: String): List<Row> {
         if (!losslessTier(tier)) return rows
         val (lossless, rest) = rows.partition { it.lossless }

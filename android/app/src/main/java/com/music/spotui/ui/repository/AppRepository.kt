@@ -16,9 +16,16 @@ import com.music.spotui.additions.Additions
 import com.music.spotui.additions.LikedAdditions
 import com.music.spotui.data.api.Api
 import com.music.spotui.data.api.HomeCache
+import com.music.spotui.data.api.Response
 import com.music.spotui.data.entity.AlbumsModel
 import com.music.spotui.data.entity.SongsModel
 import javax.inject.Inject
+import com.music.spotui.smart.SmartPlaylists
+import com.music.spotui.smart.SmartResults
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.Dispatchers
 
 /**
  * Single entry point the view models and the media service use to read
@@ -105,8 +112,15 @@ class AppRepository @Inject constructor(private val api: Api) {
     suspend fun providePlaylistSongs(playlistId: String) = api.getPlaylistSongs(playlistId)
 
     /** The songs of a playlist together with those the listener added to it on this phone. */
-    suspend fun provideJoinedPlaylistSongs(playlistId: String) =
-        Additions.joined(appContext, playlistId, api.getPlaylistSongs(playlistId))
+    suspend fun provideJoinedPlaylistSongs(playlistId: String): Flow<Response<List<SongsModel>>> =
+        if (SmartPlaylists.isSmart(playlistId)) smartSongs(playlistId)
+        else Additions.joined(appContext, playlistId, api.getPlaylistSongs(playlistId))
+
+    /** The songs that the rules of a smart playlist find now; none when it was deleted. */
+    private fun smartSongs(id: String): Flow<Response<List<SongsModel>>> = flow {
+        val list = SmartPlaylists.find(appContext, id)
+        emit(Response.Success(if (list == null) emptyList() else SmartResults.find(appContext, list)))
+    }.flowOn(Dispatchers.IO)
 
     /** The held songs [rows] of a playlist together with those the listener added to it on this phone. */
     fun joinAdditions(playlistId: String, rows: List<SongsModel>): List<SongsModel> {

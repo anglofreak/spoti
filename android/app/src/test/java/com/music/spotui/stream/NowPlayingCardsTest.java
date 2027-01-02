@@ -16,14 +16,17 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
+import static org.robolectric.Shadows.shadowOf;
 
 import android.app.Activity;
 import android.app.Application;
 import android.content.Context;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import androidx.compose.runtime.MutableState;
+import androidx.core.view.ViewCompat;
 import com.music.spotui.data.entity.SongsModel;
 import com.music.spotui.di.CurrentSongState;
 import com.music.spotui.di.SongPlayer;
@@ -131,6 +134,48 @@ public class NowPlayingCardsTest {
         card.sync();
         assertFalse(texts(card).contains("+6.0 dB"));
         assertTrue(texts(card).contains("Normal"));
+    }
+
+    @Test
+    public void theLowestStepOfTheVolumeMutesTheSong() throws Exception {
+        play(SONG, null);
+        String track = PlayingSong.now().track;
+        SongCard card = new SongCard(activity());
+        SeekBar bar = slider(card);
+        assertTrue(texts(card).contains("Normal"));
+        // The steps above silence are half a decibel each, with 0 dB among them as before.
+        for (int step = 0; step <= bar.getMax(); step++) {
+            move(bar, step);
+            assertEquals(step == 0 ? Tune.MUTED : -12 + (step - 1) / 2f, Tune.gain(context, track), 0);
+            card.sync();
+            assertEquals(step, bar.getProgress());
+        }
+        assertEquals(12, Tune.gain(context, track), 0);
+        move(bar, 0);
+        assertTrue(texts(card).contains("Muted"));
+        assertEquals("Muted", ViewCompat.getStateDescription(bar));
+        // The quietest volume from before this step stays what it was.
+        Tune.setGain(context, track, -12f);
+        assertEquals(-12, Tune.gain(context, track), 0);
+        assertEquals(-12, Tune.clampGain(-99), 0);
+        assertEquals(1, slider(new SongCard(activity())).getProgress());
+    }
+
+    private static SeekBar slider(View view) {
+        if (view instanceof SeekBar bar) return bar;
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                SeekBar found = slider(group.getChildAt(i));
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    /** Moves [bar] as a finger does. */
+    private static void move(SeekBar bar, int step) {
+        bar.setProgress(step);
+        shadowOf(bar).getOnSeekBarChangeListener().onProgressChanged(bar, step, true);
     }
 
     @Test

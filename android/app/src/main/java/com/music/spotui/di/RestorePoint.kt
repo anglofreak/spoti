@@ -180,6 +180,15 @@ internal class RestorePoint {
         }
     }
 
+    /** Forgets the song and its position altogether, in memory and in [prefs]. */
+    fun forget(prefs: SharedPreferences?) {
+        query = null
+        positionMs = 0L
+        clearStart()
+        revision++
+        prefs?.edit()?.remove(QUERY_KEY)?.remove(POSITION_KEY)?.apply()
+    }
+
     /** Clears the stored position in [prefs], for playback that keeps its own position. */
     fun discardStoredPosition(prefs: SharedPreferences?) {
         prefs?.edit()?.putLong(POSITION_KEY, 0L)?.apply()

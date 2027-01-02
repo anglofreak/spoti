@@ -16,6 +16,7 @@ import com.music.spotui.plugin.api.v1.StreamResult
 import com.music.spotui.plugin.api.v1.TrackDescriptor
 import com.music.spotui.plugin.host.PluginHostError
 import com.music.spotui.plugin.host.PluginHostResult
+import com.music.spotui.plugin.host.match.RecordingIdentity
 import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -24,6 +25,7 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -49,6 +51,7 @@ class OrpheonOtherRecordingTest {
     private val engines = mutableListOf<OrpheonEngine>()
 
     private val cover = "{provider:'NetEase Lossless', matchedTrack:'NewJeans, DanielleMarsh - How Sweet [How Sweet]', isrcMatched:true}"
+    private val clean = "{provider:'Second Server', matchedTrack:'NewJeans - How Sweet (Clean)', isrcMatched:false}"
     private val original = "{provider:'Second Server', matchedTrack:'NewJeans - How Sweet', isrcMatched:false}"
 
     @Before
@@ -115,6 +118,44 @@ class OrpheonOtherRecordingTest {
     fun aSongPinnedToTheExtensionPlaysWhatItOffers() = runBlocking {
         val result = provider(cover).resolveStream(track.copy(pinned = true), null)
         assertTrue(servedUrl(result).endsWith("/0"))
+    }
+
+    /** The host asks once more with leave to play the clean version when no source has the explicit one. */
+    @Test
+    fun theCleanVersionStaysTheLastResort() = runBlocking {
+        val provider = provider(clean)
+        val explicit = track.copy(explicitTrack = true)
+        repeat(2) {
+            val declined = provider.resolveStream(explicit, null) as PluginHostResult.Failure
+            assertTrue(RecordingIdentity.isExplicitMismatchMessage((declined.error as PluginHostError.PluginReported).pluginError.message))
+        }
+        assertTrue("other sources prepare the song", provider.isCatalogMiss(explicit))
+        assertNull(provider.warmStream(explicit))
+        val lastResort = RecordingIdentity.allowingOtherVersion(explicit, true)
+        assertFalse(provider.isCatalogMiss(lastResort))
+        repeat(2) { assertTrue(servedUrl(provider.resolveStream(lastResort, null)).endsWith("/0")) }
+        assertNull("what the last resort played is not the explicit song", provider.cachedStream(explicit))
+    }
+
+    @Test
+    fun aStreamFoundWithoutTheFlagIsNotTakenForTheExplicitSong() = runBlocking {
+        val provider = provider(clean, "{provider:'Third Server', matchedTrack:'NewJeans - How Sweet', explicit:true}")
+        assertTrue(servedUrl(provider.resolveStream(RecordingIdentity.forSource(track), null)).endsWith("/0"))
+        val explicit = track.copy(explicitTrack = true)
+        assertFalse(provider.hasCachedStream(explicit))
+        assertTrue(servedUrl(provider.resolveStream(explicit, null)).endsWith("/1"))
+        assertTrue(provider.hasCachedStream(explicit))
+        assertTrue("and serves the song without the flag too", provider.cachedStream(track)?.streamUrl.orEmpty().endsWith("/1"))
+    }
+
+    @Test
+    fun aScriptIsOnlyToldWhatIsKnown() {
+        assertNull(OrpheonTracks.map(track, "cd")["explicit"])
+        assertEquals(true, OrpheonTracks.map(track.copy(explicitTrack = true), "cd")["explicit"])
+        assertEquals(false, OrpheonTracks.map(RecordingIdentity.stating(track, explicit = false), "cd")["explicit"])
+        val explicitNote = JSONObject("{provider:'Tidal', matchedTrack:'NewJeans - How Sweet', explicit:true}").put("at", 1_000_000L)
+        assertNull(OrpheonMatchNote.mismatch(track, explicitNote, calledAtMs = 1_000_000L))
+        assertNotNull(OrpheonMatchNote.mismatch(RecordingIdentity.stating(track, explicit = false), explicitNote, calledAtMs = 1_000_000L))
     }
 
     @Test

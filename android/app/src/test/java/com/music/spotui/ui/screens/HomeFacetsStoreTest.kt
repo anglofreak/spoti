@@ -80,6 +80,15 @@ class HomeFacetsStoreTest {
     }
 
     @Test
+    fun aChipKeepsTheOneItBelongsTo() {
+        val chips = listOf(SpotifyHomeChip("music", "Music"), SpotifyHomeChip("music-following", "Following", parent = "music"))
+        assertEquals(chips, FacetJson.decodeChips(FacetJson.encodeChips(chips)))
+        // Chips that an earlier version stored have no such field.
+        val earlier = org.json.JSONObject("""{"version":1,"chips":[{"id":"music","label":"Music"}]}""")
+        assertEquals(chips.take(1), FacetJson.decodeChips(earlier))
+    }
+
+    @Test
     fun extraNamesAreChecked() {
         val cache = FeedSnapshotCache(folder.root)
         assertTrue(!cache.saveExtra("account-a", "../escape", org.json.JSONObject()))

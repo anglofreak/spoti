@@ -37,7 +37,7 @@ final class LinkPolicy {
             // Older playlist links name the playlist's owner first.
             if (path.length == at + 4 && path[at].equals("user") && path[at + 2].equals("playlist")) at += 2;
             if (path.length == at + 2 && path[at].equals("collection") && path[at + 1].equals("tracks")) return new LinkPolicy("liked", "");
-            if (path.length != at + 2 || !path[at].matches("track|album|artist|playlist|show|episode") || !path[at + 1].matches("[A-Za-z0-9]{22}")) return null;
+            if (path.length != at + 2 || !path[at].matches("track|album|artist|playlist|show|episode|genre") || !path[at + 1].matches("[A-Za-z0-9]{22}")) return null;
             return new LinkPolicy(path[at], path[at + 1], path[at].equals("episode") ? startOf(uri.getRawQuery()) : 0L);
         } catch (Exception ignored) { return null; }
     }

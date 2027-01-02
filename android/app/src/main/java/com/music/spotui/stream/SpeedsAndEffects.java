@@ -35,7 +35,7 @@ public final class SpeedsAndEffects {
     static final String PODCAST_SPEED = "speed_podcast";
 
     /** Names of the saved settings; those that end with ":" are followed by a key. */
-    private static final String SPEED_ALL = "speed";
+    static final String SPEED_ALL = "speed";
 
     private static final String SPEED_LIST = "speed_c:";
     private static final String SPEED_SONG = "speed_t:";
@@ -44,6 +44,9 @@ public final class SpeedsAndEffects {
     private static final String FX_ON = "fx_on";
     private static final String FX_VALUES = "fx_values";
     private static final String SCOPE = "np_scope";
+
+    /** Whether the choices of songs and lists come first in the "All music" mode, see {@link #replaceAt}. */
+    static final String OWN_FIRST = "np_own_first";
 
     /** The effect saved for all songs (Settings > Sound effects, or "All music" in Now Playing). */
     static volatile SoundEffect globalFx = SoundEffect.OFF;
@@ -69,6 +72,30 @@ public final class SpeedsAndEffects {
      */
     static boolean allSongs(Context c) {
         return SoundFx.prefs(c).getInt(SCOPE, SONG) == ALL_SONGS;
+    }
+
+    /**
+     * Whether [track] in [context] plays with what is saved for all songs. After a linked computer
+     * chose an effect for one song or list, such choices come first in the "All music" mode too.
+     */
+    private static boolean allSongs(Context c, String track, String context) {
+        if (!allSongs(c)) return false;
+        SharedPreferences prefs = SoundFx.prefs(c);
+        return !prefs.getBoolean(OWN_FIRST, false) || ownScope(prefs, track, context) == ALL_SONGS;
+    }
+
+    /** Where a choice is saved for [track] in [context]: 2 the song, 1 its list, 0 neither. */
+    private static int ownScope(SharedPreferences prefs, String track, String context) {
+        if (track != null && (prefs.contains(SPEED_SONG + track) || prefs.contains(FX_SONG + track)))
+            return SONG;
+        if (context != null && (prefs.contains(SPEED_LIST + context) || prefs.contains(FX_LIST + context)))
+            return LIST;
+        return ALL_SONGS;
+    }
+
+    /** Turns on the "All music" mode, in which the setting for all songs applies everywhere. */
+    private static void chooseAllSongs(SharedPreferences.Editor edit) {
+        edit.putInt(SCOPE, ALL_SONGS).remove(OWN_FIRST);
     }
 
     /**
@@ -109,7 +136,7 @@ public final class SpeedsAndEffects {
         edit.putString("fx_scene", SoundScenes.nameOf(values));
         // An effect that changes speed, chosen for all songs, turns on the "All music" mode so it
         // is heard; per-song choices are kept and return when another mode is picked.
-        if (on && new SoundEffect(values).changesSpeed()) edit.putInt(SCOPE, ALL_SONGS);
+        if (on && new SoundEffect(values).changesSpeed()) chooseAllSongs(edit);
         edit.apply();
         SoundFx.reload(c);
         SoundFx.tellListeners();
@@ -135,7 +162,7 @@ public final class SpeedsAndEffects {
     /** The effect that applies to [track] in [context] in the current mode. */
     static SoundEffect fxFor(Context c, String track, String context) {
         if (c == null) return globalFx;
-        if (allSongs(c)) return globalFx;
+        if (allSongs(c, track, context)) return globalFx;
         SharedPreferences prefs = SoundFx.prefs(c);
         String saved = track == null ? null : prefs.getString(FX_SONG + track, null);
         if (saved == null && context != null) saved = prefs.getString(FX_LIST + context, null);
@@ -169,13 +196,13 @@ public final class SpeedsAndEffects {
     static float[] speedFor(Context c, String track, String context) {
         SharedPreferences prefs = SoundFx.prefs(c);
         if (SongTag.isSpoken(track)) {
-            float[] own = parseSpeed(prefs.getString(SPEED_SONG + track, null));
+            float[] own = readSpeed(prefs.getString(SPEED_SONG + track, null));
             return own != null ? own : podcastSpeed(c);
         }
         SoundEffect effect = fxFor(c, track, context);
         if (effect.changesSpeed()) return effect.speedAndPitch();
         float[] saved = null;
-        if (allSongs(c)) {
+        if (allSongs(c, track, context)) {
             saved = parseSpeed(prefs.getString(SPEED_ALL, null));
         } else {
             if (track != null) saved = parseSpeed(prefs.getString(SPEED_SONG + track, null));
@@ -189,14 +216,35 @@ public final class SpeedsAndEffects {
     static int speedScope(Context c, String track, String context) {
         SharedPreferences prefs = SoundFx.prefs(c);
         if (SongTag.isSpoken(track)) return prefs.contains(SPEED_SONG + track) ? SONG : ALL_SONGS;
-        if (allSongs(c)) return ALL_SONGS;
-        if (track != null
-                && (prefs.contains(SPEED_SONG + track) || prefs.contains(FX_SONG + track)))
-            return SONG;
-        if (context != null
-                && (prefs.contains(SPEED_LIST + context) || prefs.contains(FX_LIST + context)))
-            return LIST;
-        return ALL_SONGS;
+        return allSongs(c, track, context) ? ALL_SONGS : ownScope(prefs, track, context);
+    }
+
+    /** Whether a speed is saved for all songs that is not heard, because songs use their own choices. */
+    static boolean allSongsRest(Context c) {
+        if (allSongs(c)) return false;
+        float[] all = parseSpeed(SoundFx.prefs(c).getString(SPEED_ALL, null));
+        return globalFx.changesSpeed()
+                || all != null && (Math.abs(all[0] - 1) > SoundValues.SAME || Math.abs(all[1] - 1) > SoundValues.SAME);
+    }
+
+    /**
+     * Saves the effect of a linked computer in place of the speed and the effect that one song
+     * (scope 2), one list (1) or all songs (0) had. Afterwards what is saved for a song or a list
+     * comes first, as on the computer, and the setting for all songs applies to the others.
+     */
+    static void replaceAt(
+            Context c, int scope, String track, String context, boolean on, float[] values) {
+        SoundFx.prefs(c).edit().remove(speedKey(scope, track, context)).apply();
+        setFxAt(c, scope, track, context, on, values);
+        if (!allSongs(c)) return;
+        SoundFx.prefs(c).edit().putBoolean(OWN_FIRST, true).apply();
+        SoundFx.updateFx(c);
+        SoundFx.poke();
+    }
+
+    /** Leaves the "All music" mode for the mode [scope]; the setting for all songs stays saved. */
+    static void leaveAllSongs(Context c, int scope) {
+        SoundFx.prefs(c).edit().putInt(SCOPE, scope).apply();
     }
 
     /** Saves a speed and a pitch for one song (scope 2), one list (1) or all songs (0). */
@@ -214,7 +262,7 @@ public final class SpeedsAndEffects {
         replaceFxSpeed(c, key, scope, track, context);
         SharedPreferences.Editor edit = SoundFx.prefs(c).edit();
         edit.putString(speedKey(scope, track, context), speedText(speed, pitch));
-        if (key == null) edit.putInt(SCOPE, ALL_SONGS);
+        if (key == null) chooseAllSongs(edit);
         edit.apply();
         SoundFx.poke();
     }
@@ -263,12 +311,19 @@ public final class SpeedsAndEffects {
 
     /** Speed and pitch from their saved text, or null when it cannot be read. */
     static float[] parseSpeed(String text) {
+        float[] saved = readSpeed(text);
+        if (saved != null) saved[0] = SoundValues.clampSpeed(saved[0]);
+        return saved;
+    }
+
+    /** As {@link #parseSpeed}, for podcasts and audiobooks, which play faster than music may. */
+    private static float[] readSpeed(String text) {
         if (text == null) return null;
         try {
             String[] parts = text.split(",");
             float speed = Float.parseFloat(parts[0]);
             float pitch = Float.parseFloat(parts[1]);
-            return new float[] {SoundValues.clampSpeed(speed), SoundValues.clampPitch(pitch)};
+            return new float[] {SoundValues.clampPodcastSpeed(speed), SoundValues.clampPitch(pitch)};
         } catch (Exception e) {
             return null;
         }
@@ -287,14 +342,30 @@ public final class SpeedsAndEffects {
      * Music speeds, playlist speeds and sound-effect speeds never apply to episodes.
      */
     public static float[] podcastSpeed(Context c) {
-        float[] saved = parseSpeed(SoundFx.prefs(c).getString(PODCAST_SPEED, null));
+        float[] saved = readSpeed(SoundFx.prefs(c).getString(PODCAST_SPEED, null));
         return saved == null ? new float[] {1f, 1f} : saved;
     }
 
     /** Saves the podcast speed (pitch unchanged) and applies it to an episode that is playing. */
     public static void setPodcastSpeed(Context c, float speed) {
-        String text = speedText(speed, podcastSpeed(c)[1]);
-        SoundFx.prefs(c).edit().putString(PODCAST_SPEED, text).apply();
+        saveSpoken(c, PODCAST_SPEED, speed, podcastSpeed(c)[1]);
+    }
+
+    /** The speed of the episode or book {@code track}: its own when one was saved for it, else that of all podcasts. */
+    public static float episodeSpeed(Context c, String track) {
+        return SongTag.isSpoken(track) ? speedFor(c, track, null)[0] : podcastSpeed(c)[0];
+    }
+
+    /** Changes {@link #episodeSpeed}: the speed of its own that {@code track} has, or that of all podcasts. */
+    public static void setEpisodeSpeed(Context c, String track, float speed) {
+        String own = SPEED_SONG + track;
+        if (SongTag.isSpoken(track) && SoundFx.prefs(c).contains(own)) saveSpoken(c, own, speed, speedFor(c, track, null)[1]);
+        else setPodcastSpeed(c, speed);
+    }
+
+    private static void saveSpoken(Context c, String key, float speed, float pitch) {
+        String text = String.format(Locale.ROOT, "%.3f,%.4f", SoundValues.clampPodcastSpeed(speed), SoundValues.clampPitch(pitch));
+        SoundFx.prefs(c).edit().putString(key, text).apply();
         SoundFx.poke();
     }
 

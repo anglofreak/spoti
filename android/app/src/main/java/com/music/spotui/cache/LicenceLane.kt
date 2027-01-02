@@ -58,7 +58,7 @@ internal class LicenceLane(
         val host = PluginRoutes.host()
         val (missingAhead, rest) = (liked + playlists).cacheable().partition { song ->
             val track = PluginRoutes.descriptor(song, tier, pinned = false)
-            ahead.isNotEmpty() && host != null && ahead.all { host.dispatcher.isKnownUnavailable(it, track) }
+            ahead.isNotEmpty() && host != null && ahead.all { host.dispatcher.hasNoCopyFor(it, track) }
         }
         val ordered = (missingAhead + rest).take(MAX_SONGS)
         songs.clear()
@@ -134,7 +134,7 @@ internal class LicenceLane(
             val sidify = providerId == SpotifyAccountPool.SIDIFY_ID
             val ready = PlaybackCache.cachedExtensionAsset(
                 keys = { keys },
-                keyPrefix = PlaybackCache.extensionKey(providerId, tier, "spotify:track:$trackId", ""),
+                keyPrefix = PlaybackCache.extensionKey(providerId, tier, "spotify:track:$trackId", "", explicit = song.explicit),
                 preferredAsset = PlaybackCache.externalAssetKey(providerId, tier, trackId),
             ) { key ->
                 if (sidify) PlaybackCache.isFullyCached(context, key)

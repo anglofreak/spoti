@@ -13,6 +13,7 @@ package com.music.spotui.extensions
 import android.content.Context
 import android.net.ConnectivityManager
 import android.util.Log
+import com.music.spotui.AppUse
 import com.music.spotui.orpheon.OrpheonRuntime
 import com.music.spotui.plugin.api.v1.PluginStatus
 import com.music.spotui.plugin.host.PluginHost
@@ -31,6 +32,7 @@ import com.music.spotui.stream.LyricsSwitches
 import com.music.spotui.ui.HiddenUiRelease
 import com.music.spotui.update.AppNotice
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
@@ -64,7 +66,7 @@ import kotlinx.coroutines.withContext
  * [CatalogStore], the rows of the lists come from [ExtensionListings], and [ExtensionInstaller] and
  * [ExternalInstalls] put new extensions on the device.
  */
-class BundleExtensionStore(
+class BundleExtensionStore internal constructor(
     context: Context,
     private val hostProvider: () -> PluginHost? = { SpotishitPlugins.host },
     trustedKeysProvider: () -> Set<String> = { TrustedExtensionKeys.OFFICIAL_KEYS },
@@ -76,6 +78,9 @@ class BundleExtensionStore(
     private val compatibilityChecker: ApiCompatibilityChecker = ApiCompatibilityChecker(),
     /** Whether Top charts counts are fetched and the installed list is reported (off in unit tests). */
     private val chartsEnabled: Boolean = true,
+    /** The extensions of other developers, or null to leave them out (as in most unit tests). */
+    private val finder: ExtensionFinder? =
+        if (chartsEnabled) ExtensionFinder(File(context.filesDir, "extensions-found.json"), clockMs) else null,
 ) : ExtensionStore {
 
     private val appContext = context.applicationContext
@@ -88,9 +93,9 @@ class BundleExtensionStore(
     )
     private val conditions = ExtensionConditions()
     private val accounts = ExtensionAccounts(appContext, catalogs)
-    private val listings = ExtensionListings(appContext, catalogs, conditions, accounts, chartsEnabled)
+    private val listings = ExtensionListings(appContext, catalogs, conditions, accounts, finder, chartsEnabled)
     private val installer = ExtensionInstaller(
-        appContext, hostProvider, preferences, catalogs, conditions, scope, ::publishNow, ::refreshCatalog,
+        appContext, hostProvider, preferences, catalogs, conditions, finder, scope, ::publishNow, ::refreshCatalog,
     )
     private val externalInstalls =
         ExternalInstalls(appContext, hostProvider, preferences, catalogs, installer, ::refreshCatalog)
@@ -131,6 +136,7 @@ class BundleExtensionStore(
         scope.launch {
             refreshMutex.withLock {
                 if (catalogs.current == null) catalogs.useKept()
+                finder?.load()
                 if (host != null) {
                     reconcileRevocations(host, catalogs.current)
                     installer.updateFromAppCopies(host)
@@ -142,6 +148,45 @@ class BundleExtensionStore(
             scope.launch { publishChanges(host) }
         } else {
             publishNow()
+        }
+        if (finder != null) AppUse.whenUsed { scope.launch { checkDaily() } }
+    }
+
+    /** The script packages whose update waits for the music to stop. */
+    private val waitingForRest = ConcurrentHashMap.newKeySet<String>()
+
+    /** Looks for newer versions once a day, also when the listener does not open the store. */
+    private suspend fun checkDaily() {
+        delay(AFTER_START_MS)
+        if (abs(clockMs() - preferences.lastFetchMs) < AUTO_UPDATE_INTERVAL_MS) return
+        loadCatalog(force = false)
+        readRepositories(everything = false)
+    }
+
+    /** Reads what other developers offer, only for the installed ones unless [everything] is set, and updates those. */
+    private suspend fun readRepositories(everything: Boolean) {
+        val finder = finder ?: return
+        finder.refresh(OrpheonRuntime.installedPackages(), everything)
+        publishNow()
+        if (!preferences.autoUpdate || !isUnmeteredNetwork()) return
+        for (pkg in OrpheonRuntime.installedPackages()) {
+            val newer = finder.updateFor(pkg) ?: continue
+            // The listener is asked about a version that wants more, once they tap Update.
+            if (!newer.manifest.asksMoreThan(pkg.manifest)) updateAtRest(newer.id)
+        }
+    }
+
+    /** Updates the script package [id] once no music plays, because its script starts again with that. */
+    private suspend fun updateAtRest(id: String) {
+        if (!waitingForRest.add(id)) return
+        try {
+            while (OrpheonRuntime.playingOrAsked()) delay(AT_REST_CHECK_MS)
+            // Meanwhile the listener may have removed this one or updated it.
+            val pkg = OrpheonRuntime.packageForId(id) ?: return
+            val newer = catalogs.newerEntry(pkg) != null || finder?.updateFor(pkg) != null
+            if (newer && !conditions.inFlight.containsKey(id)) installer.installOrUpdate(id, isUpdate = true)
+        } finally {
+            waitingForRest.remove(id)
         }
     }
 
@@ -165,7 +210,10 @@ class BundleExtensionStore(
     }
 
     // Leaving the page does not end a load that has begun, or the store would stay on "loading".
-    override suspend fun refreshCatalog(force: Boolean) = withContext(NonCancellable) { loadCatalog(force) }
+    override suspend fun refreshCatalog(force: Boolean) {
+        scope.launch { readRepositories(everything = true) }
+        withContext(NonCancellable) { loadCatalog(force) }
+    }
 
     private suspend fun loadCatalog(force: Boolean) = refreshMutex.withLock {
         val localFile = catalogs.findLocalFile()
@@ -206,10 +254,25 @@ class BundleExtensionStore(
         if (chartsEnabled) ExtensionCharts.refresh(appContext, force) { publishNow() }
     }
 
-    override suspend fun install(id: String): Boolean =
-        runToCompletion { announced(installer.installOrUpdate(id, isUpdate = false)) }
+    override suspend fun downloads(origin: String?): Long? =
+        ExtensionRepository.namedIn(origin)?.let { finder?.downloads(it) }
+
+    override suspend fun install(id: String): Boolean {
+        val found = finder?.found?.firstOrNull { it.id == id }
+        if (found != null && state.value.found.any { it.id == id }) {
+            externalInstalls.openFound(found)
+            return false
+        }
+        return runToCompletion { announced(installer.installOrUpdate(id, isUpdate = false)) }
+    }
 
     override suspend fun update(id: String) {
+        val pkg = if (id.startsWith(OrpheonRuntime.PROVIDER_PREFIX)) OrpheonRuntime.packageForId(id) else null
+        val newer = pkg?.let { finder?.updateFor(it) }
+        if (newer != null && newer.manifest.asksMoreThan(pkg.manifest)) {
+            externalInstalls.openFound(newer)
+            return
+        }
         runToCompletion {
             // An update that runs already is waited for. One of several that are updated in turn may be gone
             // by then, or be up to date.
@@ -283,6 +346,7 @@ class BundleExtensionStore(
 
     override suspend fun setEnabled(id: String, enabled: Boolean) {
         if (id.startsWith(OrpheonRuntime.PROVIDER_PREFIX)) {
+            if (enabled && conditions.revoked.containsKey(id)) return
             OrpheonRuntime.setEnabled(id, enabled)
             LyricsSwitches.extensionChanged(id)
             publishNow()
@@ -320,6 +384,15 @@ class BundleExtensionStore(
         preferences.allowHostAccounts = enabled
         publishNow()
     }
+
+    override suspend fun openExternalAddress(address: String) {
+        // One that was found is known with its release.
+        val page = ExtensionRepository.of(address)?.page
+        val found = finder?.found?.firstOrNull { it.repository.page.equals(page, ignoreCase = true) }
+        if (found != null) externalInstalls.openFound(found) else externalInstalls.openAddress(address)
+    }
+
+    override suspend fun openExternalPackage(file: File, displayName: String) = externalInstalls.openPackage(file, displayName)
 
     override suspend fun openExternalExtensionLink(id: String) = externalInstalls.openLink(id)
 
@@ -362,8 +435,9 @@ class BundleExtensionStore(
                 !isNewerVersion(installed.activeVersion, targetVersion) &&
                 index.isEntryValid(entry, officialKeys)
         }
+        val packages = OrpheonRuntime.installedPackages().filter { catalogs.newerEntry(it) != null }
         preferences.lastAutoUpdateMs = now
-        if (updatable.isEmpty()) return
+        if (updatable.isEmpty() && packages.isEmpty()) return
         scope.launch {
             for (bundle in updatable) {
                 val id = bundle.manifest.id
@@ -371,6 +445,7 @@ class BundleExtensionStore(
                 if (conditions.inFlight.containsKey(id) || host.bundleRepository.findInstalled(id)?.activeVersion != bundle.activeVersion) continue
                 installer.installOrUpdate(id, isUpdate = true)
             }
+            for (pkg in packages) updateAtRest(OrpheonRuntime.PROVIDER_PREFIX + pkg.manifest.id)
         }
     }
 
@@ -393,6 +468,13 @@ class BundleExtensionStore(
                 scope.launch { host.bindingManager.unbind(id) }
                 Log.w(TAG, "Disabled revoked extension $id (key=${bundle.signerKeyHex.take(12)}...)")
             }
+        }
+        for (pkg in OrpheonRuntime.installedPackages()) {
+            val id = OrpheonRuntime.PROVIDER_PREFIX + pkg.manifest.id
+            if (id !in catalog.revoked.ids) continue
+            revokedIds += id
+            conditions.revoked[id] = REVOKED_STATUS_MESSAGE
+            if (OrpheonRuntime.isEnabled(id)) OrpheonRuntime.setEnabled(id, false)
         }
         conditions.revoked.keys.retainAll(revokedIds)
     }
@@ -443,6 +525,8 @@ class BundleExtensionStore(
         const val PUBLISH_INTERVAL_VISIBLE_MS = 250L
         const val PUBLISH_INTERVAL_HIDDEN_MS = 5_000L
         const val AUTO_UPDATE_INTERVAL_MS = 24L * 60L * 60L * 1_000L
+        const val AFTER_START_MS = 30_000L
+        const val AT_REST_CHECK_MS = 60_000L
         const val REVOKED_STATUS_MESSAGE = "Disabled: this extension was revoked"
     }
 }

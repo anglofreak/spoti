@@ -244,7 +244,7 @@ class ProviderRegistry(
 
         if (pinnedProviderId != null) return candidates(qualityTier).filter { it.id == pinnedProviderId }
 
-        val ordered = inOrder(qualityTier)
+        val ordered = followDirect(inOrder(qualityTier), capability)
         if (capability == ProviderCapability.STREAM && qualityTier == PluginContract.Quality.DATA_SAVER) {
             return ordered.sortedBy { if (servesSmallVersions(it)) 0 else 1 }
         }
@@ -257,7 +257,8 @@ class ProviderRegistry(
         if (!ProviderDefaults.isLosslessTier(qualityTier)) return ordered
         // At a lossless tier the sources that return lossless audio are asked first, in the
         // listener's order, and the others follow as a fallback in their order.
-        val (lossless, compressed) = if (losslessFirst) ordered.partition { returnsLossless(it) } else ordered to emptyList()
+        val (lossless, compressed) =
+            if (asksLosslessFirst(capability, qualityTier)) ordered.partition { returnsLossless(it) } else ordered to emptyList()
         // The tiers above Lossless step down to Lossless first, so only that tier steps down to High.
         if (qualityTier != PluginContract.Quality.LOSSLESS) return lossless + compressed
         val listed = lineupCandidates(capability, qualityTier).mapTo(HashSet()) { it.id }
@@ -272,6 +273,21 @@ class ProviderRegistry(
     }
 
     /**
+     * Puts the linked computer directly after Direct in a stream order, even when an older saved
+     * order still lists it later, so a refused Direct request goes to the computer first. Once
+     * Direct is excluded after its refusal, the computer takes the first place instead.
+     */
+    private fun followDirect(ordered: List<ProviderCandidate>, capability: ProviderCapability): List<ProviderCandidate> {
+        if (capability != ProviderCapability.STREAM) return ordered
+        val computer = ordered.indexOfFirst { it.id == ProviderDefaults.COMPUTER_ID }
+        if (computer < 0) return ordered
+        val direct = ordered.indexOfFirst { it.id == ProviderDefaults.DIRECT_ID }
+        val target = if (direct >= 0) direct + 1 else 0
+        if (computer == target) return ordered
+        return ordered.toMutableList().apply { add(target, removeAt(computer)) }
+    }
+
+    /**
      * The sources of [capability] at [qualityTier] that take part in its order and the installed
      * ones that do not, by the rule of [ProviderLineup]. Every installed, enabled and approved
      * source that can serve the tier counts, whatever the network or a rate-limit cooldown allows
@@ -279,12 +295,20 @@ class ProviderRegistry(
      */
     fun lineup(capability: ProviderCapability, qualityTier: String? = null): ProviderLineup.Lineup {
         val available = lineupCandidates(capability, qualityTier).map { it.id }
-        return ProviderLineup.arrange(
-            saved = orderingStore.getSavedOrder(capability, qualityTier),
+        val saved = orderingStore.getSavedOrder(capability, qualityTier)
+        val lineup = ProviderLineup.arrange(
+            saved = saved,
             seed = ProviderDefaults.seedFor(capability, qualityTier),
             available = available,
             leftOut = orderingStore.getLeftOut(capability, qualityTier),
         )
+        if (saved == null || !ProviderDefaults.isLosslessTier(qualityTier) || asksLosslessFirst(capability, qualityTier)) return lineup
+        // A lossless source that joins an order of the listener's own goes behind the other lossless ones and
+        // not to its end, where it would hardly ever be asked.
+        val (joining, listed) = lineup.active.partition { it !in saved && returnsLossless(it) }
+        if (joining.isEmpty()) return lineup
+        val at = listed.indexOfLast { returnsLossless(it) } + 1
+        return lineup.copy(active = listed.take(at) + joining + listed.drop(at))
     }
 
     /**
@@ -307,6 +331,10 @@ class ProviderRegistry(
      */
     @Volatile
     var losslessFirst: Boolean = true
+
+    /** Whether the lossless sources go first at [qualityTier], a lossless tier: unless the listener mixed them with the others. */
+    internal fun asksLosslessFirst(capability: ProviderCapability, qualityTier: String?): Boolean =
+        losslessFirst && !orderingStore.isMixed(capability, qualityTier)
 
     /** Whether [candidate] returns lossless audio, from its manifest or the known list. */
     fun returnsLossless(candidate: ProviderCandidate): Boolean = when (candidate) {

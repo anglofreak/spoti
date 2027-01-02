@@ -58,6 +58,7 @@ public class FeedSnapshotCacheTest {
         // Playability: stated true, stated false, and unknown must each survive a round trip.
         songs.add(new SongsModel(2, "Playable", "", "", "", "u2", "", false, 0, null, Boolean.TRUE));
         songs.add(new SongsModel(3, "Unavailable", "", "", "", "u3", "", false, 0, null, Boolean.FALSE));
+        songs.add(new SongsModel(4, "On an album", "", "", "", "u4", "", false, 0, null, null, 2007));
         StringWriter out = new StringWriter();
         SongListJson.write(out, FeedSnapshotCache.FORMAT, ACCOUNT, "likedSongs", songs);
         SongListJson.Part part = SongListJson.read(new StringReader(out.toString()));
@@ -65,7 +66,7 @@ public class FeedSnapshotCacheTest {
         assertEquals("likedSongs", part.key);
         assertEquals(songs, part.songs);
         // The same text must be readable by the JSON library the rest of the app uses.
-        assertEquals(4, new org.json.JSONObject(out.toString()).getJSONArray("value").length());
+        assertEquals(songs.size(), new org.json.JSONObject(out.toString()).getJSONArray("value").length());
         assertEquals(Boolean.FALSE, part.songs.get(3).getSpotifyPlayable());
         assertNull(part.songs.get(1).getSpotifyPlayable());
         // The tree codec used by the migration and the queue file keeps the same field.
@@ -90,7 +91,7 @@ public class FeedSnapshotCacheTest {
                 List.of(new HomeItem.Playlist("Mix", "https://img/1", "Daily", "pl1"),
                         new HomeItem.Album("Album", "https://img/2", "Artist", "Artist", "al1"),
                         new HomeItem.Artist("Artist", "https://img/3", "ar1"),
-                        HomeItem.LikedSongs.INSTANCE))));
+                        HomeItem.LikedSongs.INSTANCE), true)));
         List<AlbumsModel> albums = List.of(album(1, "First"), album(2, "Second"));
         List<ArtistsModel> artists = List.of(new ArtistsModel("A", "https://img/a", "id-a"));
         List<LibraryEntry> library = List.of(new LibraryEntry("pl1", "Mix", "Playlist", "https://img/1", true, ""));

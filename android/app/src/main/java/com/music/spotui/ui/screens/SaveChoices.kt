@@ -28,8 +28,12 @@ import androidx.compose.ui.platform.LocalContext
 import com.music.spotui.additions.Additions
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.library.LibraryFolders
+import com.music.spotui.playlistedit.PlaylistEdit
 import com.music.spotui.playlistedit.PlaylistPicker
 import com.music.spotui.playlistedit.SongPlaylists
+import com.music.spotui.podcast.SavedEpisodes
+import com.music.spotui.podcast.YourEpisodes
+import com.music.spotui.podcast.npv.EpisodeNow
 import com.music.spotui.stream.Lang
 import com.music.spotui.ui.components.SaveHaptics
 import com.music.spotui.ui.components.SheetPeek
@@ -57,7 +61,19 @@ internal class SaveChoices(
     val single = start != SaveSheetStart.CHOOSE
     val peek = SheetPeek()
 
-    private val trackIds = songs.map { it.spotifyTrackId }.filter { it.isNotBlank() }.toSet()
+    /** What names the songs in a playlist; an episode goes by its whole address. */
+    private val trackIds = songs.map(PlaylistEdit::catalogId).filter { it.isNotBlank() }.toSet()
+
+    /** The podcast episode the sheet was opened for. Its default place is "Your Episodes", as Liked Songs is that of a song. */
+    val episodeId: String? = songs.singleOrNull()?.let { EpisodeNow.episodeId(it.url) }
+    private val likeable = songs.any { it.spotifyTrackId.isNotBlank() }
+
+    /** Whether the songs have a default place at all. */
+    val hasDefault = likeable || episodeId != null
+
+    /** Only the listener's own playlists take in an episode, and "Your Episodes" has a row of its own. */
+    private fun offers(choice: PlaylistPicker.Choice): Boolean =
+        choice.id != excludeId && (likeable || !choice.kept) && !SavedEpisodes.isList(choice.id)
     private val openedAt = SystemClock.elapsedRealtime()
 
     /** The rows that the page of [fromId] shows now, used to take a failed removal back. */
@@ -66,7 +82,7 @@ internal class SaveChoices(
     var order by mutableStateOf(PlaylistPicker.Order.RECENTS)
 
     /** The playlists the songs can be added to, or null until they are read. */
-    var playlists by mutableStateOf(PlaylistPicker.held(context, order)?.filter { it.id != excludeId })
+    var playlists by mutableStateOf(PlaylistPicker.held(context, order)?.filter(::offers))
         private set
 
     /** The playlists could not be read and none are known from before. */
@@ -77,8 +93,13 @@ internal class SaveChoices(
     /** The id of the folder that is open, [OF_OTHERS] for the playlists of others, or null. */
     var openFolder by mutableStateOf<String?>(null)
 
-    val likedAtStart = PlaylistPicker.allLiked(context, songs)
+    /** Whether the songs were in their default place when the sheet opened, and are to be there when it closes. */
+    private var likedAtStart by mutableStateOf(if (episodeId != null) YourEpisodes.known(episodeId) == true else PlaylistPicker.allLiked(context, songs))
     var liked by mutableStateOf(likedAtStart)
+        private set
+
+    /** Whether the row of the default place stands under Saved in. */
+    var likedAbove by mutableStateOf(likedAtStart)
         private set
 
     /**
@@ -100,7 +121,7 @@ internal class SaveChoices(
 
     /** The playlists under Saved in, and the number of rows there with Liked Songs. */
     val saved: List<PlaylistPicker.Choice> get() = playlists.orEmpty().filter { it.id in listed }
-    val savedRows: Int get() = saved.size + if (likedAtStart) 1 else 0
+    val savedRows: Int get() = saved.size + if (likedAbove) 1 else 0
 
     private val held: Set<String> get() = holding.orEmpty()
 
@@ -126,6 +147,21 @@ internal class SaveChoices(
         SaveHaptics.toggled(view, liked)
     }
 
+    /** Reads whether the episode is saved, and how many are, for its row. */
+    suspend fun findSaved() {
+        val id = episodeId ?: return
+        YourEpisodes.lookUp(context, id)
+        val saved = YourEpisodes.known(id) == true
+        if (saved != likedAtStart) {
+            likedAtStart = saved
+            if (!touched) {
+                liked = saved
+                if (SystemClock.elapsedRealtime() - openedAt < ARRANGE_MS) likedAbove = saved
+            }
+        }
+        if (SavedEpisodes.list.restore(context) == null) SavedEpisodes.list.load(context)
+    }
+
     // ----------------------------------------------------------------------------------------
     // The playlists
 
@@ -134,7 +170,7 @@ internal class SaveChoices(
         failed = false
         val answer = PlaylistPicker.read(context, order)
         answer.onSuccess { read ->
-            playlists = read.filter { it.id != excludeId }
+            playlists = read.filter(::offers)
             arrange()
         }
         if (answer.isFailure) {
@@ -213,12 +249,13 @@ internal class SaveChoices(
         if (settled) return
         settled = true
         val all = playlists.orEmpty()
+        if (episodeId != null && liked != likedAtStart) YourEpisodes.change(context, episodeId, liked)
         PlaylistPicker.apply(
             context,
             songs,
             addTo = all.filter { isChecked(it.id) && it.id !in held },
             removeFrom = all.filter { !isChecked(it.id) && it.id in held },
-            like = if (liked != likedAtStart) liked else null,
+            like = liked.takeIf { episodeId == null && it != likedAtStart },
             shown = fromId?.let { mapOf(it to fromRows) }.orEmpty(),
             quiet = single,
         )
@@ -246,4 +283,5 @@ internal fun ReadChoices(save: SaveChoices) {
     LaunchedEffect(additions) { save.findKept() }
     LaunchedEffect(save.order) { save.read() }
     LaunchedEffect(Unit) { save.findHolding() }
+    LaunchedEffect(Unit) { save.findSaved() }
 }

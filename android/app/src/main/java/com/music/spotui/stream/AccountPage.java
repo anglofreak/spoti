@@ -17,6 +17,7 @@ import android.widget.LinearLayout;
 import android.widget.Toast;
 import com.music.spotui.accounts.SpotifyAccountPool;
 import com.music.spotui.accounts.SpotifyAccountsActivity;
+import com.music.spotui.ui.accounts.AccountSwitch;
 import com.music.spotui.data.api.SpotifySession;
 import com.music.spotui.drive.Drive;
 import com.music.spotui.local.LocalLibraryStore;
@@ -144,6 +145,7 @@ final class AccountPage {
         };
         settings.row(
                 "people", "Spotify accounts", extra, () -> SpotifyAccountsActivity.open(context));
+        if (added > 0) settings.row("sync", "Switch account", "", AccountSwitch.INSTANCE::show);
         settings.row("spark", "Spotify Catchup", SpotifyCatchup.summary(), settings::openCatchup);
         settings.row("sync", "Spotify Sync", ConnectSettingsUi.summary(context), this::sync);
     }

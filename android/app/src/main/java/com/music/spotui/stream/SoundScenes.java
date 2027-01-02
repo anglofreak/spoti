@@ -51,7 +51,7 @@ final class SoundScenes {
         "Big live space",
         "Heavy low end with punch",
         "Opens up the left and right",
-        "Turns down centred vocals",
+        "Turns down centered vocals",
         "Soft, warm and relaxed",
         "Slow, hazy and nostalgic",
         "Slow and deep, no echo",

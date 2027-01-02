@@ -13,8 +13,12 @@ package com.music.spotui.stream;
 
 /** Pure timing decisions shared by gapless preparation and host tests. */
 public final class CrossfadeTiming {
-    /** Smallest window in which the next track is resolved and prepared before the boundary. */
-    public static final long MIN_PREPARE_WINDOW_MS = 30000L;
+    /**
+     * Smallest window in which the next track is resolved and prepared before the boundary. It has to
+     * cover several sources that are started and asked in turn before one of them has the song, which
+     * took more than 30 s on a slow phone and left a silence between two songs.
+     */
+    public static final long MIN_PREPARE_WINDOW_MS = 60000L;
 
     private CrossfadeTiming() { }
 
@@ -34,7 +38,7 @@ public final class CrossfadeTiming {
      * it is never shorter than [MIN_PREPARE_WINDOW_MS].
      */
     public static long prepareWindow(int fadeMs) {
-        return Math.max(MIN_PREPARE_WINDOW_MS, Math.max(0, fadeMs) + 25000L);
+        return Math.max(MIN_PREPARE_WINDOW_MS, Math.max(0, fadeMs) + 55000L);
     }
 
     /**

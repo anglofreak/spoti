@@ -16,6 +16,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.music.spotui.MyApplication
 import com.music.spotui.data.api.Response
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.di.CurrentSongState
@@ -25,8 +26,11 @@ import com.music.spotui.di.SessionStartup
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.di.SpotifyPlaybackContext
 import com.music.spotui.di.SpotifyWebPlayer
+import com.music.spotui.play.CatalogRadio
 import com.music.spotui.play.ListEnd
 import com.music.spotui.play.PreviousSong
+import com.music.spotui.play.RadioSeed
+import com.music.spotui.play.TasteMix
 import com.music.spotui.stream.CrossfadeStart
 import com.music.spotui.stream.Lang
 import com.music.spotui.stream.PlaybackArtists
@@ -35,6 +39,7 @@ import com.music.spotui.stream.PlaybackQueueUi
 import com.music.spotui.ui.navigation.artistRoute
 import com.music.spotui.ui.navigation.playlistRoute
 import com.music.spotui.ui.repository.AppRepository
+import com.music.spotui.update.AppNotice
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -72,6 +77,8 @@ class PlayerViewModel @Inject constructor(
     val shuffleState = currentSongState.shuffle
     val repeatState = currentSongState.repeat
     val trackRepeat = currentSongState.trackRepeat
+    val replaysLeft: State<Int> get() = currentSongState.replaysLeft
+    val keptRepeat: com.music.spotui.di.TrackRepeat get() = currentSongState.keptRepeat
     val likeState = currentSongState.likeState
 
     private val _songs: MutableStateFlow<Response<List<SongsModel>>> = MutableStateFlow(Response.Success(emptyList()))
@@ -79,11 +86,11 @@ class PlayerViewModel @Inject constructor(
 
     fun updateQueue(songs: List<SongsModel>) = currentSongState.replaceQueueByUser(songs)
 
-    /** Starts [songs] in order with no playback context and returns the first song, or null when empty. */
-    fun startOrdered(songs: List<SongsModel>): SongsModel? = currentSongState.startOrdered(songs)
+    /** Starts [songs] in order with no playback context and returns the first song, or null when empty. [list] is as in [nameStartedList]. */
+    fun startOrdered(songs: List<SongsModel>, list: PhoneList? = null): SongsModel? = currentSongState.startOrdered(songs, list = list)
 
-    /** Starts [songs] shuffled with no playback context and returns the first song, or null when empty. */
-    fun startShuffled(songs: List<SongsModel>): SongsModel? = currentSongState.startShuffled(songs)
+    /** Starts [songs] shuffled with no playback context and returns the first song, or null when empty. [list] is as in [nameStartedList]. */
+    fun startShuffled(songs: List<SongsModel>, list: PhoneList? = null): SongsModel? = currentSongState.startShuffled(songs, list = list)
 
     /** Names the list that was just started, one that is kept on the phone. */
     fun nameStartedList(list: PhoneList) = currentSongState.nameStartedList(list)
@@ -152,6 +159,7 @@ class PlayerViewModel @Inject constructor(
 
     // Function to play the next song in the album
     fun playNextSongs(queueSongs: List<SongsModel>, context: Context) {
+        if (com.music.spotui.room.RoomGate.interceptNext()) return
         // Next is the listener's choice whichever path plays the song (a manually queued row, the
         // web transport, the radio that continues an ended list), so it is counted here, once
         // for the request; a path that also marks its start may count it again, which is harmless.
@@ -175,6 +183,7 @@ class PlayerViewModel @Inject constructor(
 
     /** The Previous button: the song before, or the current one from its beginning (see [PreviousSong]). */
     fun playPreviousSong(queueSongs: List<SongsModel>, context: Context) {
+        if (com.music.spotui.room.RoomGate.interceptPrevious()) return
         if (queueSongs.isEmpty()) return
         if (SpotifyWebPlayer.previousShuffled()) return
         PlaybackTransitionGuard.refresh(context)
@@ -246,6 +255,16 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+    /** Opens the album of the song [trackId], for a song that came without the name of its album. */
+    fun goToAlbum(trackId: String, navigate: (route: String) -> Unit) {
+        viewModelScope.launch {
+            val track = withContext(Dispatchers.IO) { com.metrolist.spotify.Spotify.track(trackId).getOrNull() }
+            val album = track?.album?.takeIf { it.name.isNotBlank() }
+            if (album == null) AppNotice.error(Lang.t("Couldn't load this album"))
+            else navigate(com.music.spotui.ui.navigation.albumRoute(album.name, track.artists.joinToString(", ") { it.name }, id = album.id))
+        }
+    }
+
     /** Opens the show of the podcast episode [episodeId]; [navigate] receives its route once the show is known. */
     fun goToShow(episodeId: String, navigate: (route: String) -> Unit) =
         showOf(episodeId) { id, name -> navigate(com.music.spotui.ui.navigation.showRoute(id, name)) }
@@ -260,21 +279,21 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Opens the song radio station of [trackId] (Spotify's station playlist seeded by the track)
-     * as a playlist page, as Revera's song menu does. [onFailed] runs when no station is given.
-     */
-    fun goToSongRadio(trackId: String, title: String, navigate: (route: String) -> Unit, onFailed: () -> Unit) {
-        if (trackId.isBlank()) {
-            onFailed()
-            return
-        }
+    /** Opens the radio of [seed] as a playlist page; [navigate] receives the page's route. */
+    fun goToRadio(seed: RadioSeed, navigate: (route: String) -> Unit) =
+        findRadio(seed) { id, title -> navigate(playlistRoute(id, title)) }
+
+    /** Plays [song] and lets the listener's mix follow it (see [TasteMix]). */
+    fun startMix(song: SongsModel, context: Context) {
+        ListEnd.repository = repository
+        TasteMix.start(context, song)
+    }
+
+    /** Looks up the radio of [seed]; [found] receives the id and the name of its playlist. A message tells when there is none. */
+    fun findRadio(seed: RadioSeed, found: (id: String, title: String) -> Unit) {
         viewModelScope.launch {
-            val id = withContext(Dispatchers.IO) {
-                com.metrolist.spotify.Spotify.trackRadioPlaylistId(trackId).getOrNull()
-            }
-            if (id.isNullOrBlank()) onFailed()
-            else navigate(playlistRoute(id, if (title.isBlank()) "Song radio" else Lang.format("{} Radio", title)))
+            val id = withContext(Dispatchers.IO) { CatalogRadio.find(MyApplication.instance, seed) }
+            if (id == null) AppNotice.error(Lang.t("Couldn't open the radio")) else found(id, seed.title)
         }
     }
 
@@ -291,6 +310,9 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun cycleTrackRepeat() = currentSongState.cycleTrackRepeat()
+
+    /** Plays the current song [times] more times (see [CurrentSongState.repeatTimes]). */
+    fun repeatTimes(times: Int) = currentSongState.repeatTimes(times)
 
     fun updateLikeState(likeState: Boolean) {
         currentSongState.updateLikeState(likeState)

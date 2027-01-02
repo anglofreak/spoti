@@ -40,6 +40,15 @@ object SpotifyWatchFeed {
     /** The feed of an album. */
     const val ALBUM = "album"
 
+    /** The feed of an artist: songs the artist takes part in, the best known first and ten in an answer. */
+    const val ARTIST = "artist"
+
+    /** The feed of a podcast: a moment of each of its episodes, the newest first and ten in an answer. */
+    const val SHOW = "show"
+
+    /** The feed that begins with a moment of one podcast episode. */
+    const val EPISODE = "episode"
+
     /** Any tag serves to look up one song, because the song asked for comes first (see [track]). */
     private const val LOOKUP_TAG = "37i9dQZF1F4AqNvYsN0ads"
 
@@ -64,10 +73,35 @@ object SpotifyWatchFeed {
     )
 
     /**
-     * One answer: its songs, the token of the next answer (null at the end) and, for the feed of a
-     * tag, the tag's own title followed by the neighbouring tags.
+     * A moment of a podcast episode, from [startMs] to [endMs] in it, or a short [video] of its own that leads to the
+     * episode. [line] is the episode's date and length in the service's own words.
      */
-    class Page(val items: List<Item>, val next: ByteArray?, val tags: List<Tag>)
+    data class Moment(
+        val episodeId: String,
+        val title: String,
+        val line: String,
+        val cover: String,
+        /** A picture out of the episode's video, or empty. */
+        val still: String,
+        /** The sound of the moment as a file of its own, or empty. */
+        val clip: String,
+        val startMs: Long,
+        val endMs: Long,
+        /** The podcast, described like an artist, or null. */
+        val show: Artist?,
+        val tags: List<Tag>,
+        /** The name of the short video, or empty for a moment of the episode itself. */
+        val video: String = "",
+        /** What the short video is about. */
+        val about: String = "",
+    )
+
+    /**
+     * One answer: its songs, the token of the next answer (null at the end) and, for the feed of a
+     * tag, the tag's own title followed by the neighbouring tags. The feeds of podcasts and of their
+     * tags hold [moments] instead of songs.
+     */
+    class Page(val items: List<Item>, val next: ByteArray?, val tags: List<Tag>, val moments: List<Moment> = emptyList())
 
     /** The songs of the feed [kind] of [id]; [next] is the token of an earlier [Page]. */
     suspend fun page(kind: String, id: String, next: ByteArray? = null): Result<Page> =
@@ -97,16 +131,17 @@ object SpotifyWatchFeed {
             parse(response.readRawBytes())
         }.onFailure { if (it is kotlin.coroutines.cancellation.CancellationException) throw it }
 
-    /** Reads an answer of the service. Songs without an id or a clip are left out. */
+    /** Reads an answer of the service. Songs without an id or a clip are left out, and episodes without a moment. */
     fun parse(answer: ByteArray): Page {
         val items = ArrayList<Item>()
+        val moments = ArrayList<Moment>()
         val titles = ArrayList<String>()
         val pages = ArrayList<String>()
         var next: ByteArray? = null
         message(answer) { field ->
             when (field) {
                 1 -> component(bytes()) { _, value -> tagTitles(value, titles) }
-                2 -> component(bytes()) { type, value -> if (type.endsWith("Layout")) item(value)?.let(items::add) }
+                2 -> component(bytes()) { type, value -> if (type.endsWith("Layout")) item(value, items, moments) }
                 // The neighbouring tags are named by the addresses of their feeds.
                 99 -> message(bytes()) { if (it == 1) pages += string() else skip() }
                 100 -> message(bytes()) { if (it == 2) next = bytes() else skip() }
@@ -116,7 +151,7 @@ object SpotifyWatchFeed {
         val ids = pages.map { it.substringAfter("discovery-feed:", "").substringBefore('?') }
         // The header names the tag shown first, then its neighbours in the order of their addresses.
         val tags = if (titles.size == ids.size + 1) titles.drop(1).mapIndexed { i, title -> Tag(ids[i], title) } else emptyList()
-        return Page(items, next?.takeIf { it.isNotEmpty() }, tags.filter { it.id.isNotEmpty() })
+        return Page(items, next?.takeIf { it.isNotEmpty() }, tags.filter { it.id.isNotEmpty() }, moments)
     }
 
     private fun tagTitles(header: ByteArray, titles: MutableList<String>) = message(header) { field ->
@@ -139,11 +174,20 @@ object SpotifyWatchFeed {
         var cover = ""
         var clip = ""
         var canvas = ""
+        var episode = ""
+        var still = ""
+        var about = ""
+
+        /** The name of a video file, and the episode to which the row at the bottom leads. */
+        var file = ""
+        var linked = ""
+        var startMs = 0L
+        var endMs = 0L
         val artists = ArrayList<Artist>()
         val tags = ArrayList<Tag>()
     }
 
-    private fun item(layout: ByteArray): Item? {
+    private fun item(layout: ByteArray, items: MutableList<Item>, moments: MutableList<Moment>) {
         val draft = Draft()
         // Every field of a layout that holds components is read the same way, whatever its place.
         message(layout) { field ->
@@ -153,8 +197,15 @@ object SpotifyWatchFeed {
                 component(bytes()) { type, value -> draft.read(type, value) }
             }
         }
-        if (draft.id.length != 22 || draft.clip.isEmpty()) return null
-        return Item(draft.id, draft.title, draft.line, draft.album, draft.cover, draft.clip, draft.canvas, draft.artists, draft.tags)
+        val show = draft.artists.firstOrNull()
+        if (draft.episode.length == 22 && draft.endMs > draft.startMs) {
+            moments += Moment(draft.episode, draft.title, draft.line, draft.cover, draft.still, draft.clip, draft.startMs, draft.endMs, show, draft.tags)
+        } else if (draft.episode.isEmpty() && draft.linked.length == 22 && draft.file.isNotEmpty()) {
+            val cover = draft.cover.ifEmpty { show?.image.orEmpty() }
+            moments += Moment(draft.linked, draft.title, draft.line, cover, draft.still, "", 0L, 0L, show, draft.tags, draft.file, draft.about)
+        } else if (draft.id.length == 22 && draft.clip.isNotEmpty()) {
+            items += Item(draft.id, draft.title, draft.line, draft.album, draft.cover, draft.clip, draft.canvas, draft.artists, draft.tags)
+        }
     }
 
     private fun Draft.read(type: String, value: ByteArray) {
@@ -175,6 +226,25 @@ object SpotifyWatchFeed {
                     else -> skip()
                 }
             }
+            // A moment of an episode with a video, and of one that is only heard.
+            "VideoContent" -> message(value) { field ->
+                when (field) {
+                    1 -> episode = episodeOf(string())
+                    2 -> moment(bytes())
+                    3 -> still = image(bytes())
+                    else -> skip()
+                }
+            }
+            "ReadAlongContent" -> message(value) { field ->
+                if (field != 2) return@message skip()
+                message(bytes()) {
+                    when (it) {
+                        1 -> moment(bytes())
+                        3 -> episode = episodeOf(string())
+                        else -> skip()
+                    }
+                }
+            }
             "CreatorRowComponent" -> if (artists.isEmpty()) artists += artists(value)
             "HashtagRowComponent" -> message(value) { field ->
                 if (field == 1) component(bytes()) { _, tag -> tag(tag)?.let(tags::add) } else skip()
@@ -193,10 +263,31 @@ object SpotifyWatchFeed {
                 when (field) {
                     1 -> title = string()
                     2 -> line = string()
+                    3 -> image(bytes()).let { if (cover.isEmpty()) cover = it }
+                    6 -> message(bytes()) { if (it == 1) linked = episodeOf(uri(bytes())) else skip() }
                     else -> skip()
                 }
             }
+            "ExpandableDescriptionRowComponent" -> message(value) { if (it == 1) about = string() else skip() }
         }
+    }
+
+    /** The file of a moment, whose address is named only when it is a sound, and where it lies in its episode. */
+    private fun Draft.moment(source: ByteArray) = message(source) { field ->
+        when (field) {
+            1 -> string().let { if (it.startsWith("https://")) clip = it else file = it }
+            3 -> startMs = varint()
+            4 -> endMs = varint()
+            else -> skip()
+        }
+    }
+
+    private fun episodeOf(uri: String): String = uri.substringAfter("spotify:episode:", "")
+
+    private fun uri(link: ByteArray): String {
+        var uri = ""
+        message(link) { if (it == 1) uri = string() else skip() }
+        return uri
     }
 
     private fun clip(file: ByteArray): String {

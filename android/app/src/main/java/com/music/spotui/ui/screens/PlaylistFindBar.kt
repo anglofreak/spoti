@@ -89,21 +89,32 @@ import com.music.spotui.stream.PlaybackPlaylistUi
 import com.music.spotui.ui.components.horizontalFadingEdges
 import com.music.spotui.ui.window.acrossPage
 import com.music.spotui.ui.window.insidePage
+import java.util.WeakHashMap
 
 /**
- * Whether a playlist find bar is in use: focused or holding a filter. The playlist's sticky bar
- * reads it while drawing and stays hidden meanwhile, because the shortened header would
- * otherwise bring it over the field.
+ * Whether the find field of one list is in use: it has the focus or holds a text. The list's header is
+ * folded away meanwhile, and its top bar follows the field instead ([PlaylistCollapse]).
+ *
+ * The answer belongs to the page and not to the field itself: the field is a row of the list, so it leaves
+ * the composition when the list is scrolled down. An answer that changed with it would unfold the header
+ * each time and move the list by the header's height.
  */
-object PlaylistFindState {
-    private val active = mutableStateOf(false)
+@Stable
+internal class FindFieldUse {
+    /** Whether the field has the focus. */
+    var focused by mutableStateOf(false)
 
-    @JvmStatic
-    fun isActive(): Boolean = active.value
+    /** The text of the field, once the page has one. */
+    var query by mutableStateOf<MutableState<String>?>(null)
 
-    internal fun set(value: Boolean) {
-        active.value = value
-    }
+    val active: Boolean get() = focused || !query?.value.isNullOrEmpty()
+}
+
+/** The [FindFieldUse] of each list on screen, so that the parts of a page find it by its list. */
+internal object PlaylistFindState {
+    private val pages = WeakHashMap<LazyListState, FindFieldUse>()
+
+    fun of(list: LazyListState): FindFieldUse = synchronized(pages) { pages.getOrPut(list) { FindFieldUse() } }
 }
 
 /**
@@ -113,11 +124,17 @@ object PlaylistFindState {
  */
 fun playlistTopColor(palette: CoverPaletteColors): Color = lerp(palette.secondary, Color.Black, 0.2f)
 
+/** The key of the find row in the list. */
+internal const val FIND_ROW = "playlist-search"
+
 /** Where the find field starts under the status bar: below the row of the back control. */
 private val FIND_FIELD_TOP = 63.dp
 
 /** Height of the find field, as in the official app. */
 private val FIND_FIELD_HEIGHT = 34.dp
+
+/** Where the find field ends under the status bar. */
+internal val FIND_FIELD_END = FIND_FIELD_TOP + FIND_FIELD_HEIGHT
 
 /**
  * Space under the status bar that the find row takes while its field is in use: the field and the
@@ -142,15 +159,18 @@ private val FIND_FIELD_OVERHANG = 21.dp
 @Stable
 internal class FindBarReveal(
     private val listState: LazyListState,
-    private val queryState: MutableState<String>,
+    queryState: MutableState<String>,
 ) {
+    /** Whether the field is in use. */
+    internal val use = PlaylistFindState.of(listState).also { it.query = queryState }
+
     /** Height of the open row in pixels; set when the row is composed. */
     internal var full by mutableFloatStateOf(0f)
 
     /** How much of the row is open, 0 to [full]. */
     internal var shown by mutableFloatStateOf(0f)
 
-    internal fun held(): Boolean = queryState.value.isNotBlank() || PlaylistFindState.isActive()
+    internal fun held(): Boolean = use.active
 
     /** The nested scroll connection to place on the list. */
     val connection: NestedScrollConnection = object : NestedScrollConnection {
@@ -224,7 +244,7 @@ internal fun LazyListScope.playlistFindBarItem(
     album: Boolean = false,
     topColor: Color? = null,
 ) {
-    item(key = "playlist-search") {
+    item(key = FIND_ROW) {
         val density = LocalDensity.current
         val statusTop = WindowInsets.statusBars.getTop(density)
         // Whole pixels: a row that ended inside one would let the page behind it show through as a
@@ -235,10 +255,12 @@ internal fun LazyListScope.playlistFindBarItem(
         val typingGap = with(density) { 6.dp.roundToPx() }
         val query = queryState.value
         PlaybackPlaylistUi.enter(queryState, null)
+        // A field with the focus keeps its row in the composition, so the row goes only with the page then.
+        DisposableEffect(reveal) { onDispose { reveal.use.focused = false } }
         Box(
             Modifier
                 .zIndex(1f)
-                .acrossPage()
+                .acrossPage(toEdge = true)
                 .fillMaxWidth()
                 .layout { measurable, constraints ->
                     val open = reveal.shown.coerceIn(0f, reveal.full).roundToInt()
@@ -272,7 +294,7 @@ internal fun LazyListScope.playlistFindBarItem(
                 sort = PlaylistSort(PlaylistSortField.CUSTOM),
                 onSortChange = {},
                 modifier = Modifier
-                    .insidePage()
+                    .insidePage(toEdge = true)
                     .statusBarsPadding()
                     .padding(start = 16.dp, top = FIND_FIELD_TOP, end = 16.dp)
                     .graphicsLayer {
@@ -285,6 +307,7 @@ internal fun LazyListScope.playlistFindBarItem(
                 // Playlists sort from their tool chips and albums from their header, so the row
                 // holds only the field.
                 sortChips = false,
+                onFocusChange = { reveal.use.focused = it },
             )
         }
     }
@@ -299,7 +322,7 @@ internal fun LazyListScope.playlistFindBarItem(
  *
  * While the field is in use a Done button clears the filter and closes the keyboard. The field
  * reports its focus to [PlaybackPlaylistUi], which hides the header while the listener types,
- * and whether it is in use to [onEditingChange] and [PlaylistFindState].
+ * and to [onFocusChange].
  */
 @Composable
 fun PlaylistFindBar(
@@ -308,19 +331,16 @@ fun PlaylistFindBar(
     sort: PlaylistSort,
     onSortChange: (PlaylistSort) -> Unit,
     modifier: Modifier = Modifier,
-    onEditingChange: (Boolean) -> Unit = {},
+    onFocusChange: (Boolean) -> Unit = {},
     album: Boolean = false,
     sortChips: Boolean = true,
+    /** What the empty field says; by itself that it finds songs in a playlist or album. */
+    hint: String = if (album) "Find in album" else "Find in playlist",
 ) {
     var focused by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     val done = PlaybackPlaylistUi.finishEditing()
     val editing = focused || query.isNotEmpty()
-    LaunchedEffect(editing) {
-        PlaylistFindState.set(editing)
-        onEditingChange(editing)
-    }
-    DisposableEffect(Unit) { onDispose { PlaylistFindState.set(false) } }
     Column(modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Row(
@@ -338,7 +358,7 @@ fun PlaylistFindBar(
                 // the typed text and the placeholder sit on the same line.
                 Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.CenterStart) {
                     if (query.isEmpty()) {
-                        Text(if (album) "Find in album" else "Find in playlist", color = Color.White.copy(alpha = 0.9f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text(hint, color = Color.White.copy(alpha = 0.9f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                     BasicTextField(
                         value = query,
@@ -349,7 +369,10 @@ fun PlaylistFindBar(
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
                         modifier = PlaybackPlaylistUi.focusTracked(Modifier.fillMaxWidth())
-                            .onFocusChanged { focused = it.isFocused },
+                            .onFocusChanged {
+                                focused = it.isFocused
+                                onFocusChange(it.isFocused)
+                            },
                     )
                 }
                 if (query.isNotEmpty()) {

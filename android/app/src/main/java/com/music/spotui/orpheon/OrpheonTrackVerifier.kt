@@ -160,8 +160,9 @@ object OrpheonTrackVerifier {
                     }
                     if (!track.pinned) {
                         RecordingIdentity.mismatch(
-                            wanted = RecordingIdentity.Recording(track.title, track.artists, track.isrc),
+                            wanted = RecordingIdentity.Recording(track.title, track.artists, track.isrc, explicit = RecordingIdentity.statedExplicit(track)),
                             found = RecordingIdentity.Recording(head.title, listOf(head.artist), head.isrc),
+                            allowExplicitMismatch = RecordingIdentity.allowsOtherVersion(track),
                         )?.let { return Result.Rejected(it, otherRecording = true) }
                     }
                     val bitrateKbps = if (totalLength > 0L && head.durationMs > 0L) {

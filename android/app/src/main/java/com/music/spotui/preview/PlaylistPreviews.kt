@@ -33,9 +33,20 @@ object PlaylistPreviews {
 
     /**
      * The songs a playlist feed shows, from [startAt], with the playlist's name for its top bar. A feed of
-     * songs [like] another one finds its songs itself.
+     * songs [like] another one finds its songs itself. An artist's feed begins with the songs of [page], the
+     * first answer of its [source]; when the service has none, it shows those of [backup]. [artistId] names
+     * the artist whose page the feed was opened from: it plays there also while it is on the Never play list.
      */
-    data class Request(val title: String, val songs: List<SongsModel>, val startAt: Int = 0, val source: Source? = null, val like: ReelSeed? = null)
+    data class Request(
+        val title: String,
+        val songs: List<SongsModel>,
+        val startAt: Int = 0,
+        val source: Source? = null,
+        val like: ReelSeed? = null,
+        val page: SpotifyWatchFeed.Page? = null,
+        val backup: List<SongsModel> = emptyList(),
+        val artistId: String = "",
+    )
 
     /**
      * Where the details of a feed's songs come from: the feed [kind] of [id] in the preview

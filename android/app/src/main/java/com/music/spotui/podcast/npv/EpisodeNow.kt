@@ -13,6 +13,7 @@ package com.music.spotui.podcast.npv
 import android.content.Context
 import android.util.Log
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.metrolist.spotify.Spotify
@@ -20,6 +21,8 @@ import com.music.spotui.data.api.SpotifyTokenProvider
 import com.music.spotui.podcast.PodcastExtras
 import com.music.spotui.podcast.Podcasts
 import com.music.spotui.podcast.ShowInfo
+import com.music.spotui.stream.Lang
+import com.music.spotui.update.AppNotice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -71,6 +74,18 @@ object EpisodeNow {
     private val kept = LinkedHashMap<String, Extras>()
     private var job: Job? = null
 
+    /** Counts the changes of [kept], so that a page that reads [known] sees each of them. */
+    private var changes by mutableIntStateOf(0)
+
+    /** The episodes whose comments are being read. */
+    private val asking = HashSet<String>()
+
+    /** What is known of [episodeId] at this moment. Read in a composition, it follows every change. */
+    fun known(episodeId: String): Extras? {
+        changes
+        return synchronized(kept) { kept[episodeId] }
+    }
+
     /** The id of the episode in [request] (`episode:<id>`), or null for any other item. */
     fun episodeId(request: String?): String? =
         request?.takeIf { it.startsWith("episode:") }?.removePrefix("episode:")?.substringBefore('?')?.takeIf { it.isNotBlank() }
@@ -86,7 +101,7 @@ object EpisodeNow {
         job = scope.launch {
             // The episode's own page may have read everything but the comments already.
             if (known?.loaded != true) load(app, episodeId)
-            loadComments(app, episodeId)
+            readComments(app, episodeId)
         }
     }
 
@@ -109,6 +124,7 @@ object EpisodeNow {
             kept[next.episodeId] = next
             while (kept.size > KEPT) kept.remove(kept.keys.first())
         }
+        changes++
         if (current?.episodeId == next.episodeId) current = next
     }
 
@@ -117,6 +133,9 @@ object EpisodeNow {
         publish(change(base))
     }
 
+    /** The chapter list of an episode ([body]), the [names] and [pictures] of its chapters, and whether any is [named]. */
+    private class Listed(val body: String?, val names: Map<String, String>, val pictures: Map<String, String>, val named: Boolean)
+
     /** Reads everything but the comments. [onText] receives the description and the show before the slower parts. */
     private suspend fun load(app: Context, episodeId: String, onText: suspend (Extras) -> Unit = {}) {
         val signedIn = withContext(Dispatchers.IO) { SpotifyTokenProvider.ensureToken(app) }
@@ -124,12 +143,23 @@ object EpisodeNow {
         val details = scope.async(Dispatchers.IO) { Podcasts.details(episodeId).getOrNull() }
         val npv = scope.async(Dispatchers.IO) { Spotify.episodeNowPlaying(episodeId).getOrNull() }
         val transcript = scope.async(Dispatchers.IO) {
-            if (!signedIn || !PodcastExtras.showCaptions(app)) null
+            if (!signedIn) null
             // Read here as well: the transcript of a long episode keeps a slow phone busy for some time.
             else EpisodeParsers.transcript(Spotify.episodeTranscript(episodeId).onFailure { Log.d(TAG, "transcript: ${it.message}") }.getOrNull())
         }
         val listed = scope.async(Dispatchers.IO) {
-            if (!signedIn) null else Spotify.episodeChapters(episodeId).onFailure { Log.d(TAG, "chapters: ${it.message}") }.getOrNull()
+            if (!signedIn) return@async null
+            val list = Spotify.episodeChapters(episodeId).onFailure { Log.d(TAG, "chapters: ${it.message}") }.getOrNull()
+            val unnamed = EpisodeParsers.unnamedChapters(list)
+            val addresses = EpisodeParsers.chapterAddresses(list)
+            val pictures = async {
+                if (addresses.isEmpty()) emptyMap()
+                else Spotify.chapterPictures(addresses).onFailure { Log.d(TAG, "chapter pictures: ${it.message}") }.getOrNull().orEmpty()
+            }
+            val names = if (unnamed.isEmpty()) emptyMap()
+            else Spotify.chapterNames(unnamed).onFailure { Log.w(TAG, "chapter names: ${it.message}") }.getOrNull().orEmpty()
+            // Without a single name the times in the description, which have one each, say more.
+            Listed(list, names, pictures.await(), named = unnamed.isEmpty() || names.isNotEmpty())
         }
         val episode = details.await()
         val npvShow = EpisodeParsers.npvShow(npv.await())
@@ -150,9 +180,10 @@ object EpisodeNow {
             show = show,
         )
         onText(text)
-        val fromList = EpisodeParsers.chaptersFromList(listed.await(), durationMs)
+        val list = listed.await()
+        val fromList = EpisodeParsers.chaptersFromList(list?.body, durationMs, list?.names.orEmpty(), list?.pictures.orEmpty())
         val captions = transcript.await()
-        val fromText = if (fromList.isEmpty()) EpisodeParsers.chaptersFromDescription(episode?.description.orEmpty().ifBlank { description }, durationMs) else emptyList()
+        val fromText = if (fromList.isEmpty() || list?.named == false) EpisodeParsers.chaptersFromDescription(episode?.description.orEmpty().ifBlank { description }, durationMs) else emptyList()
         update(episodeId) {
             it.copy(
                 title = text.title,
@@ -162,15 +193,28 @@ object EpisodeNow {
                 durationMs = durationMs,
                 show = show,
                 transcript = captions,
-                chapters = fromList.ifEmpty { fromText },
-                chaptersFromDescription = fromList.isEmpty() && fromText.isNotEmpty(),
+                chapters = fromText.ifEmpty { fromList },
+                chaptersFromDescription = fromText.isNotEmpty(),
                 // Without an answer (no connection) the next page or Now Playing asks again.
                 loaded = episode != null || npvShow != null,
             )
         }
     }
 
-    private suspend fun loadComments(app: Context, episodeId: String) {
+    /** Reads the comments on [episodeId] unless they are known, for its own page. */
+    fun loadComments(context: Context, episodeId: String) {
+        if (synchronized(kept) { kept[episodeId]?.commentsLoaded } == true || !asking.add(episodeId)) return
+        val app = context.applicationContext
+        scope.launch {
+            try {
+                readComments(app, episodeId)
+            } finally {
+                asking.remove(episodeId)
+            }
+        }
+    }
+
+    private suspend fun readComments(app: Context, episodeId: String) {
         val signedIn = withContext(Dispatchers.IO) { SpotifyTokenProvider.ensureToken(app) }
         if (signedIn && PodcastExtras.showComments(app)) {
             val page = withContext(Dispatchers.IO) {
@@ -182,22 +226,20 @@ object EpisodeNow {
         }
     }
 
-    /** Loads the next page of comments of the shown episode, if there is one. */
-    fun moreComments() {
-        val shown = current ?: return
-        val token = shown.comments?.nextToken ?: return
+    /** Loads the next page of comments on [episodeId], if there is one. */
+    fun moreComments(episodeId: String) {
+        val token = synchronized(kept) { kept[episodeId] }?.comments?.nextToken ?: return
         scope.launch {
-            val page = withContext(Dispatchers.IO) { EpisodeParsers.comments(Spotify.episodeComments(shown.episodeId, token).getOrNull()) } ?: return@launch
-            update(shown.episodeId) { now ->
+            val page = withContext(Dispatchers.IO) { EpisodeParsers.comments(Spotify.episodeComments(episodeId, token).getOrNull()) } ?: return@launch
+            update(episodeId) { now ->
                 val before = now.comments ?: return@update now
                 now.copy(comments = before.copy(comments = (before.comments + page.comments).distinctBy { it.uri }, nextToken = page.nextToken))
             }
         }
     }
 
-    /** Loads every reply to [comment] and puts them in its place. */
-    fun loadReplies(comment: EpisodeComment) {
-        val shown = current ?: return
+    /** Loads the replies to [comment] on [episodeId]. Each page is shown as soon as it is there. */
+    fun loadReplies(episodeId: String, comment: EpisodeComment) {
         scope.launch {
             val all = mutableListOf<CommentReply>()
             var token: String? = null
@@ -205,9 +247,10 @@ object EpisodeNow {
                 val page = withContext(Dispatchers.IO) { EpisodeParsers.replies(Spotify.commentReplies(comment.uri, token).getOrNull()) } ?: break
                 all += page.replies
                 token = page.nextToken
+                val shown = all.distinctBy { it.uri }
+                // A later answer may hold fewer replies than are shown already, when both were asked for twice.
+                replaceComment(episodeId, comment.uri) { if (shown.size < it.replies.size) it else it.copy(replies = shown, replyCount = maxOf(it.replyCount, shown.size)) }
             } while (token != null && all.size < 200)
-            if (all.isEmpty()) return@launch
-            replaceComment(shown.episodeId, comment.uri) { it.copy(replies = all.distinctBy { r -> r.uri }, replyCount = maxOf(it.replyCount, all.size)) }
         }
     }
 
@@ -218,35 +261,29 @@ object EpisodeNow {
         }
     }
 
-    /** The reaction Now Playing sets with the heart button. */
-    const val HEART = "❤️"
-
     /**
-     * Adds or removes the account's heart on [comment]. The count changes at once and is put back
-     * when the service refuses the change.
+     * Sets the account's reaction to [comment] to [emoji], or takes it back when null. The count changes at once
+     * and is put back when the service refuses the change.
      */
-    fun toggleHeart(comment: EpisodeComment) {
-        val shown = current ?: return
-        val on = comment.myReaction == null
-        replaceComment(shown.episodeId, comment.uri) {
-            it.copy(myReaction = if (on) HEART else null, reactions = (it.reactions + if (on) 1 else -1).coerceAtLeast(0))
-        }
+    fun react(episodeId: String, comment: EpisodeComment, emoji: String?) {
+        if (comment.myReaction == emoji) return
+        val difference = (if (emoji != null) 1 else 0) - (if (comment.myReaction != null) 1 else 0)
+        replaceComment(episodeId, comment.uri) { it.copy(myReaction = emoji, reactions = (comment.reactions + difference).coerceAtLeast(0)) }
         scope.launch {
-            val ok = withContext(Dispatchers.IO) { Spotify.setCommentReaction(comment.uri, if (on) HEART else null).getOrNull() } == true
+            val ok = withContext(Dispatchers.IO) { Spotify.setCommentReaction(comment.uri, emoji).getOrNull() } == true
             if (!ok) {
-                replaceComment(shown.episodeId, comment.uri) { it.copy(myReaction = comment.myReaction, reactions = comment.reactions) }
-                com.music.spotui.update.AppNotice.error(com.music.spotui.stream.Lang.t("Couldn't update the reaction"))
+                replaceComment(episodeId, comment.uri) { it.copy(myReaction = comment.myReaction, reactions = comment.reactions) }
+                AppNotice.error(Lang.t("Couldn't update the reaction"))
             }
         }
     }
 
     /**
-     * Publishes [text] as a comment on the shown episode, or as a reply to [replyTo], under the
+     * Publishes [text] as a comment on [episodeId], or as a reply to [replyTo], under the
      * signed-in account, then reloads the comments so the new one appears. [done] receives
      * whether it was published. Only called when the listener sends what they wrote.
      */
-    fun send(context: Context, text: String, replyTo: EpisodeComment?, done: (Boolean) -> Unit) {
-        val shown = current ?: return
+    fun send(context: Context, episodeId: String, text: String, replyTo: EpisodeComment?, done: (Boolean) -> Unit) {
         val body = text.trim()
         if (body.isEmpty()) return
         val app = context.applicationContext
@@ -254,19 +291,19 @@ object EpisodeNow {
             val ok = withContext(Dispatchers.IO) {
                 SpotifyTokenProvider.ensureToken(app) && (
                     if (replyTo != null) Spotify.addCommentReply(replyTo.uri, body).getOrNull() == true
-                    else Spotify.addEpisodeComment(shown.episodeId, body).getOrNull() == true
+                    else Spotify.addEpisodeComment(episodeId, body).getOrNull() == true
                     )
             }
             done(ok)
             if (!ok) {
-                com.music.spotui.update.AppNotice.error(com.music.spotui.stream.Lang.t("Couldn't post your comment"))
+                AppNotice.error(Lang.t("Couldn't post your comment"))
                 return@launch
             }
             if (replyTo != null) {
-                loadReplies(replyTo)
+                loadReplies(episodeId, replyTo)
             } else {
-                val page = withContext(Dispatchers.IO) { EpisodeParsers.comments(Spotify.episodeComments(shown.episodeId).getOrNull()) }
-                if (page != null) update(shown.episodeId) { it.copy(comments = page) }
+                val page = withContext(Dispatchers.IO) { EpisodeParsers.comments(Spotify.episodeComments(episodeId).getOrNull()) }
+                if (page != null) update(episodeId) { it.copy(comments = page) }
             }
         }
     }

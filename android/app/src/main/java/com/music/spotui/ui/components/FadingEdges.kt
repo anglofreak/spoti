@@ -12,6 +12,7 @@ package com.music.spotui.ui.components
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.BlendMode
@@ -64,6 +65,13 @@ fun Modifier.horizontalFadingEdges(list: LazyListState, length: Dp = FadingEdgeL
             else -> ((last.offset + last.size - (info.viewportEndOffset - info.afterContentPadding)) / fade).coerceIn(0f, 1f)
         }
         packStrengths(before, after)
+    }
+
+/** [horizontalFadingEdges] for pages: each edge fades while a page waits beyond it. */
+fun Modifier.horizontalFadingEdges(pager: PagerState, length: Dp = FadingEdgeLength): Modifier =
+    horizontalFadingEdges(length) {
+        val at = pager.currentPage + pager.currentPageOffsetFraction
+        packStrengths(at.coerceIn(0f, 1f), (pager.pageCount - 1 - at).coerceIn(0f, 1f))
     }
 
 /**

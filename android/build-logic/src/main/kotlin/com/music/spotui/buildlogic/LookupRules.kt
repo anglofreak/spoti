@@ -86,8 +86,8 @@ internal val String.isAppClass get() = APP_PACKAGES.any(::startsWith)
 
 /** The class files in [input], a jar or a class folder, whose internal name is [wanted]. */
 internal fun classFiles(input: File, wanted: (String) -> Boolean = { true }): List<ByteArray> = if (input.isDirectory) {
-    input.walk().filter { it.extension == "class" && wanted(it.relativeTo(input).invariantSeparatorsPath) }
-        .map(File::readBytes).toList()
+    input.walk().filter { it.extension == "class" && wanted(it.relativeTo(input).invariantSeparatorsPath) }.toList()
+        .parallelStream().map(File::readBytes).toList()
 } else {
     ZipFile(input).use { zip ->
         zip.entries().asSequence()
@@ -98,7 +98,8 @@ internal fun classFiles(input: File, wanted: (String) -> Boolean = { true }): Li
 
 /** Every class that goes into the APK, read from the jars and class folders in [inputs]. */
 internal class Program(inputs: List<File>) {
-    private val classes = inputs.parallelStream().flatMap { input -> classFiles(input).map(::parse).stream() }.toList()
+    // One folder holds most of the app, so the classes are shared out after the files have been read.
+    private val classes = inputs.parallelStream().flatMap { classFiles(it).stream() }.toList().parallelStream().map(::parse).toList()
     private val app = classes.filter { it.name.isAppClass }
 
     private fun parse(bytes: ByteArray): ClassNode {

@@ -69,6 +69,8 @@ class PlaylistFirstRowsTest {
     @Before
     fun setUp() {
         online(context)
+        // Another test's failed sign-in makes the provider pause.
+        SpotifyTokenProvider.retryNow()
         SpotifyTokenProvider.tokenSource = { spDc, _ ->
             Result.success(SpotifyInternalToken("token-for-$spDc", System.currentTimeMillis() + 3_600_000L))
         }

@@ -19,16 +19,17 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.exoplayer.ExoPlayer
 import com.music.spotui.audio.AudioOffloadPolicy
-import com.music.spotui.audio.BitPerfect
 import com.music.spotui.audio.OffloadCheck
 import com.music.spotui.audio.PlaybackVisualizer
 import com.music.spotui.audio.StreamingWakeMode
+import com.music.spotui.audio.dac.DacOutput
 import com.music.spotui.automix.Automix
 import com.music.spotui.automix.Transitions
 import com.music.spotui.data.preferences.getCrossfadeMs
 import com.music.spotui.data.preferences.isCrossfadeDjMode
 import com.music.spotui.lyrics.SpicyPerformance
 import com.music.spotui.play.PlayingBars
+import com.music.spotui.stream.CrossfadeStart
 import com.music.spotui.stream.PlaybackStart
 import com.music.spotui.stream.SoundFx
 import java.util.WeakHashMap
@@ -132,6 +133,8 @@ internal class PlayerOffload(private val scope: CoroutineScope) {
      * blend starts.
      */
     private fun transitionsShapeSound(ctx: Context): Boolean {
+        // Songs that go to a DAC unchanged are not blended.
+        if (DacOutput.needsDecodedAudio()) return false
         val blends = getCrossfadeMs(ctx) > 0 || Automix.metering
         return blends && (isCrossfadeDjMode(ctx) || Transitions.shapesSound())
     }
@@ -199,6 +202,11 @@ internal class PlayerOffload(private val scope: CoroutineScope) {
                 applyTo(context, p, promoting = false)
             }
         }
+    }
+
+    /** Keeps [target] on decoded audio until its next track, because its song plays in a decoded output already. */
+    fun keepDecoded(target: ExoPlayer) {
+        decodedHold = target
     }
 
     /** Ends the decoded-audio hold of [target] when a new track starts on it or it is released. */
@@ -270,8 +278,12 @@ internal class PlayerOffload(private val scope: CoroutineScope) {
         // A music video's sound stays decoded: its picture is held to this player's position, and
         // offloaded playback reports the position in steps of a quarter of a second.
         val videoSound = target === videoPlayer
-        val bitPerfect = BitPerfect.needsDecodedAudio()
-        val playerMay = !standby && !held && chipPlays && !videoSound && !bitPerfect
+        val bitPerfect = DacOutput.needsDecodedAudio()
+        val abLoop = com.music.spotui.abloop.AbLoops.holdsSong()
+        val inRoom = com.music.spotui.room.RoomGate.suppressesOffload()
+        // The audio chip plays one song at a time, and a pause between two of an album is heard.
+        val albumGoesOn = CrossfadeStart.albumGoesOn(context, SongPlayer.requestOf(target))
+        val playerMay = !standby && !held && !abLoop && !inRoom && chipPlays && !videoSound && !bitPerfect && !albumGoesOn
         val enableOffload = playerMay && AudioOffloadPolicy.shouldEnableOffload(
             directOwned = directOwned,
             soundFxActive = soundFxActive,
@@ -289,7 +301,7 @@ internal class PlayerOffload(private val scope: CoroutineScope) {
                         "audio offload allowed=$enableOffload player=${System.identityHashCode(target)} " +
                             "standby=$standby promoting=$promoting held=$held chipPlays=$chipPlays " +
                             "video=$videoSound bitPerfect=$bitPerfect direct=$directOwned fx=$soundFxActive " +
-                            "speed=$speedOrPitchChanged crossfade=$crossfadeActive " +
+                            "speed=$speedOrPitchChanged crossfade=$crossfadeActive album=$albumGoesOn " +
                             "visualizer=$liveVisualizer",
                     )
                     target.trackSelectionParameters = target.trackSelectionParameters

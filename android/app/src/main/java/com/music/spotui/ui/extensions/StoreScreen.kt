@@ -10,16 +10,19 @@
  */
 package com.music.spotui.ui.extensions
 
+import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +33,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -43,6 +47,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -51,7 +56,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -59,27 +66,40 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
+import com.bumptech.glide.integration.compose.GlideImage
 import com.music.spotui.extensions.CatalogStatus
 import com.music.spotui.extensions.ExtensionAccount
-import com.music.spotui.extensions.ExtensionCharts
 import com.music.spotui.extensions.ExtensionFeature
-import com.music.spotui.extensions.ExtensionIssues
 import com.music.spotui.extensions.ExtensionListing
 import com.music.spotui.extensions.ExtensionPhase
 import com.music.spotui.extensions.ExtensionStore
@@ -88,26 +108,31 @@ import com.music.spotui.extensions.ExtensionsState
 import com.music.spotui.extensions.LosslessPrompt
 import com.music.spotui.extensions.LosslessSources
 import com.music.spotui.extensions.OrderRecommendations
-import com.music.spotui.plugin.host.bundle.LocalNetworkAccess
 import com.music.spotui.plugins.SpotishitPlugins
 import com.music.spotui.stream.Lang
+import com.music.spotui.ui.components.CardText
+import com.music.spotui.ui.components.LeanArtwork
 import com.music.spotui.ui.components.horizontalFadingEdges
-import com.music.spotui.ui.components.partOfRow
-import com.music.spotui.ui.components.switchRow
+import com.music.spotui.ui.components.shrinkingFrom
+import com.music.spotui.ui.components.tallestText
 import com.music.spotui.ui.theme.AppSans
 import com.music.spotui.ui.window.acrossPage
+import com.music.spotui.ui.window.backgroundToEdge
 import com.music.spotui.ui.window.insidePage
+import com.music.spotui.ui.window.offWindowEdge
 import com.music.spotui.ui.window.pagePadding
-import com.music.spotui.ui.window.pageSide
+import com.music.spotui.ui.window.toWindowEdge
+import com.music.spotui.ui.window.windowLayout
 import com.music.spotui.update.AppNotice
 import com.music.spotui.update.AppNoticeKind
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * The extension store: Discover, Lossless, Search and Installed tabs over the store's own bottom
- * bar (the app's tab bar and mini player are hidden while it is open). The source orders are
+ * The extension store: Discover, Lossless, Search, Installed and Settings tabs over the store's own
+ * bottom bar (the app's tab bar and mini player are hidden while it is open). The source orders are
  * arranged on the Settings quality pages.
  *
  * [initialTab] opens a tab directly, for example Lossless when the listener chose Lossless
@@ -129,8 +154,8 @@ internal fun ExtensionStoreBody(
     val tab = StoreTab.valueOf(tabName)
     var category by rememberSaveable { mutableStateOf<String?>(null) }
     val dialogs = remember { StoreDialogs() }
-
-    val host = SpotishitPlugins.host
+    // The cards tapped on this visit stay in Discover, where they show the progress and then "Open".
+    val tapped = remember { mutableStateSetOf<String>() }
 
     LaunchedEffect(store) { store.refreshCatalog(force = false) }
 
@@ -143,6 +168,7 @@ internal fun ExtensionStoreBody(
     }
 
     val install: (ExtensionListing) -> Unit = { listing ->
+        tapped += listing.id
         if (listing.hostAccounts.isNotEmpty() && !state.allowHostAccounts) {
             dialogs.hostAccountInstall = listing
         } else {
@@ -176,11 +202,11 @@ internal fun ExtensionStoreBody(
     )
     val updates = state.installed.count { it.phase is ExtensionPhase.UpdateAvailable }
     CompositionLocalProvider(LocalExtensionText provides translations::of) {
-        Column(Modifier.fillMaxSize().background(StorePalette.Background)) {
+        Column(Modifier.fillMaxSize().backgroundToEdge(StorePalette.Background)) {
             StoreStatusScrim(StorePalette.Background, resetKey = tab to category, modifier = Modifier.weight(1f)) {
                 AnimatedContent(
                     targetState = tab to category,
-                    transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
+                    transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) using SizeTransform(clip = false) },
                     label = "store tab",
                 ) { (shown, shownCategory) ->
                     when (shown) {
@@ -188,6 +214,7 @@ internal fun ExtensionStoreBody(
                             StoreCategoryPage(
                                 key = shownCategory,
                                 state = state,
+                                tapped = tapped,
                                 onBack = { category = null },
                                 onOpen = open,
                                 onInstall = install,
@@ -196,6 +223,7 @@ internal fun ExtensionStoreBody(
                         } else {
                             StoreDiscover(
                                 state = state,
+                                tapped = tapped,
                                 losslessActive = losslessActive,
                                 updates = updates,
                                 onBack = onBack,
@@ -229,8 +257,9 @@ internal fun ExtensionStoreBody(
                             onOpenDetail = onOpenDetail,
                             onOpenApproval = onOpenApproval,
                             onOpenDangerousMode = onOpenDangerousMode,
-                            onInstallFromFile = installFromFile,
+                            onDiscover = { tabName = StoreTab.Discover.name },
                         )
+                        StoreTab.Settings -> StoreSettings(store, state, dialogs, installFromFile)
                     }
                 }
             }
@@ -260,37 +289,39 @@ internal suspend fun installWithOffer(context: android.content.Context, store: E
     }
 }
 
-/** Listings of the store, without duplicates: catalog entries first, then installed-only ones. */
-internal fun storeListings(state: ExtensionsState): List<ExtensionListing> {
-    val byId = LinkedHashMap<String, ExtensionListing>()
-    for (listing in state.discover) byId[listing.id] = listing
-    for (listing in state.installed) byId[listing.id] = listing
-    return byId.values.toList()
-}
+/** Listings of the store, without duplicates: the catalog, other developers' extensions, then installed-only ones. */
+internal fun storeListings(state: ExtensionsState): List<ExtensionListing> =
+    (state.discover + state.found + state.installed).associateBy { it.id }.values.toList()
 
-/** Extensions for the featured cards: lossless sources not yet installed first, then the rest. */
-private fun featured(all: List<ExtensionListing>): List<ExtensionListing> =
-    all.filter { it.phase !is ExtensionPhase.Broken }
+/** The [listings] that Discover shows: what is not installed yet, and what was [tapped] on this visit. */
+internal fun toDiscover(listings: List<ExtensionListing>, tapped: Set<String>): List<ExtensionListing> =
+    listings.filter { it.phase is ExtensionPhase.NotInstalled || it.phase is ExtensionPhase.Installing || it.id in tapped }
+
+/**
+ * Extensions for the featured cards: all that play music, lossless ones and the most used first.
+ * The others are only shown when every one that plays music is installed.
+ */
+internal fun featured(all: List<ExtensionListing>): List<ExtensionListing> {
+    val offered = all.filter { it.phase !is ExtensionPhase.Broken }
+    return offered.filter { ExtensionFeature.Play in it.features }.ifEmpty { offered }
         .sortedWith(
-            compareByDescending<ExtensionListing> { it.lossless && it.phase is ExtensionPhase.NotInstalled }
-                .thenByDescending { (it.phase as? ExtensionPhase.NotInstalled)?.available == true }
-                .thenByDescending { it.brandColor != null }
+            // A card that is being installed from here keeps its place.
+            compareByDescending<ExtensionListing> { (it.phase as? ExtensionPhase.NotInstalled)?.available != false }
+                .thenByDescending { it.lossless }
                 .thenByDescending { it.installs },
         )
-        .take(5)
-
-/** A short headline for a featured card. */
-private fun headlineOf(listing: ExtensionListing): String = when {
-    listing.lossless && ExtensionFeature.Download in listing.features -> Lang.t("Play and save songs in lossless FLAC")
-    listing.lossless -> Lang.t("Play songs in lossless FLAC")
-    "radio" in listing.id.lowercase() -> Lang.t("Live radio stations to play")
-    ExtensionFeature.Lyrics in listing.features && ExtensionFeature.Play !in listing.features -> Lang.t("Synced lyrics for your songs")
-    ExtensionFeature.Look in listing.features -> Lang.t("A new look for Spoti")
-    ExtensionFeature.Download in listing.features && ExtensionFeature.Play !in listing.features -> Lang.t("Save songs to listen offline")
-    else -> listing.tagline.ifBlank { listing.name }
 }
 
-private fun brandOf(listing: ExtensionListing): Color =
+/** How long a featured card stays before the next one comes. */
+private const val FEATURED_MS = 5_000L
+
+/** How often the featured cards can come round; the first card lies in the middle, so both ways are open. */
+private const val FEATURED_ROUNDS = 1_000
+
+/** The most dots under the featured cards; with more cards, the row of dots moves along. */
+private const val FEATURED_DOTS = 9
+
+internal fun brandOf(listing: ExtensionListing): Color =
     listing.brandColor?.let { Color(it.toInt()) } ?: StorePalette.Accent
 
 // ---------------------------------------------------------------------------------------------
@@ -300,6 +331,7 @@ private fun brandOf(listing: ExtensionListing): Color =
 @Composable
 private fun StoreDiscover(
     state: ExtensionsState,
+    tapped: Set<String>,
     losslessActive: Boolean,
     updates: Int,
     onBack: () -> Unit,
@@ -310,10 +342,9 @@ private fun StoreDiscover(
     onTab: (StoreTab) -> Unit,
     onRetry: () -> Unit,
 ) {
-    val all = remember(state) { storeListings(state) }
-    val notInstalled = all.filter { it.phase is ExtensionPhase.NotInstalled }
+    val all = toDiscover(state.discover, tapped)
     val hero = remember(all) { featured(all) }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding(bottom = 24.dp)) {
+    LazyColumn(Modifier.toWindowEdge().fillMaxSize(), contentPadding = pagePadding(bottom = 24.dp, toEdge = true)) {
         item(key = "hero") {
             if (hero.isNotEmpty()) {
                 FeaturedHero(hero, updates, onBack, onOpen, onInstall, onUpdate) { onTab(StoreTab.Installed) }
@@ -348,9 +379,11 @@ private fun StoreDiscover(
             }
         }
         if (!losslessActive) {
-            item(key = "lossless_promo") { LosslessPromo { onTab(StoreTab.Lossless) } }
+            item(key = "lossless_promo") {
+                LosslessPromo(all.filter { it.lossless && it.id != hero.firstOrNull()?.id }) { onTab(StoreTab.Lossless) }
+            }
         }
-        val suggested = notInstalled.sortedWith(
+        val suggested = all.sortedWith(
             compareByDescending<ExtensionListing> { it.lossless }.thenByDescending { it.installs },
         )
         if (suggested.isNotEmpty()) {
@@ -397,6 +430,15 @@ private fun StoreDiscover(
             }
             item(key = "extras") { TileRow(extras.take(10), onOpen) }
         }
+        val others = toDiscover(state.found, tapped)
+        if (others.isNotEmpty()) {
+            item(key = "others_header") {
+                StoreSectionHeader(Lang.t("From other developers"), modifier = Modifier.padding(top = 18.dp)) { onCategory(CATEGORY_OTHERS) }
+            }
+            items(others.take(5), key = { "others_" + it.id }) { listing ->
+                StoreListRow(listing, { onOpen(listing) }, { onInstall(listing) }, { onUpdate(listing) })
+            }
+        }
         item(key = "footer") {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp),
@@ -418,19 +460,39 @@ private fun StoreDiscover(
 
 @Composable
 private fun TileRow(listings: List<ExtensionListing>, onOpen: (ExtensionListing) -> Unit) {
+    val textHeight = tallestText(listings, StoreTileWidth) { listOf(CardText(it.name, 14f, 18f), CardText("", 12f)) }
     LazyRow(
         contentPadding = pagePadding(side = 20.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         modifier = Modifier.acrossPage().padding(top = 8.dp),
     ) {
-        items(listings, key = { it.id }) { listing -> StoreAppTile(listing, { onOpen(listing) }) }
+        items(listings, key = { it.id }) { listing -> StoreAppTile(listing, textHeight) { onOpen(listing) } }
     }
 }
 
+/** The picture that an extension's author made for the store, which fades into the card below it. */
+@OptIn(ExperimentalGlideComposeApi::class)
+@Composable
+private fun ExtensionBanner(address: String, modifier: Modifier) {
+    GlideImage(
+        model = address,
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        requestBuilderTransform = LeanArtwork.transform,
+        modifier = modifier
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                drawRect(Brush.verticalGradient(0.55f to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
+            },
+    )
+}
+
 /**
- * The featured card at the top of Discover: a large card in the extension's colour that reaches
- * behind the status bar, with its artwork, a headline and an app row with the action button.
- * Several featured extensions page sideways.
+ * The featured card at the top of Discover, which reaches behind the status bar: the extension's icon
+ * in a haze of its own colours, or the author's own picture, with a headline and the action button.
+ * Several featured extensions page sideways, and by themselves while nobody touches them. After the
+ * last one comes the first.
  */
 @Composable
 private fun FeaturedHero(
@@ -442,90 +504,109 @@ private fun FeaturedHero(
     onUpdate: (ExtensionListing) -> Unit,
     onUpdates: () -> Unit,
 ) {
-    val pager = rememberPagerState(pageCount = { listings.size })
-    Box(Modifier.acrossPage()) {
+    val count = listings.size
+    val pager = key(listings.map { it.id }) {
+        rememberPagerState(initialPage = if (count > 1) count * (FEATURED_ROUNDS / 2) else 0) { if (count > 1) count * FEATURED_ROUNDS else 1 }
+    }
+    val held by pager.interactionSource.collectIsDraggedAsState()
+    val lifecycle = LocalLifecycleOwner.current
+    val context = LocalContext.current
+    LaunchedEffect(pager, held) {
+        // A screen reader would lose the card it reads.
+        val read = context.getSystemService(AccessibilityManager::class.java)?.isTouchExplorationEnabled == true
+        if (held || count < 2 || read) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                delay(FEATURED_MS)
+                pager.animateScrollToPage(pager.currentPage + 1)
+            }
+        }
+    }
+    // The headline and the action fit into a low window together with the picture.
+    val low = windowLayout().lowLandscape
+    Box(Modifier.acrossPage(toEdge = true)) {
         HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth()) { page ->
-            val listing = listings[page]
-            val brand = brandOf(listing)
-            Column(
+            val listing = listings[page % count]
+            val banner = listing.screenshots.firstOrNull()
+            Box(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(bottomStart = 30.dp, bottomEnd = 30.dp))
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(lerp(brand, Color.Black, 0.25f), lerp(brand, Color.Black, 0.62f), lerp(brand, Color.Black, 0.80f)),
-                        ),
-                    )
                     .quietClick(role = Role.Button) { onOpen(listing) },
             ) {
-                Box(Modifier.fillMaxWidth().height(300.dp)) {
-                    FeaturedArtwork(
-                        id = listing.id,
-                        brand = brand,
-                        variant = page % 2,
-                        modifier = Modifier.fillMaxSize().statusBarsPadding().padding(top = 48.dp),
-                    )
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent, lerp(brand, Color.Black, 0.62f)))),
+                ExtensionHaze(listing.iconUrl, brandOf(listing), Modifier.matchParentSize())
+                Box(
+                    Modifier.matchParentSize().background(
+                        Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.16f), 0.3f to Color.Transparent, 0.62f to Color.Black.copy(alpha = 0.5f), 1f to Color.Black.copy(alpha = 0.78f)),
+                    ),
+                )
+                Column {
+                    Box(Modifier.fillMaxWidth().height(if (low) 156.dp else 300.dp)) {
+                        if (banner != null) {
+                            ExtensionBanner(banner, Modifier.fillMaxSize())
+                        } else {
+                            ExtensionIcon(
+                                listing.name, listing.iconUrl, listing.brandColor,
+                                size = if (low) 88.dp else 124.dp,
+                                id = listing.id,
+                                modifier = Modifier
+                                    .statusBarsPadding()
+                                    .align(if (low) Alignment.CenterEnd else Alignment.Center)
+                                    .insidePage(toEdge = true)
+                                    .padding(top = if (low) 0.dp else 20.dp, end = if (low) 72.dp else 0.dp)
+                                    .shadow(28.dp, RoundedCornerShape(percent = 22), clip = false),
+                            )
+                        }
+                        Row(
+                            Modifier.align(Alignment.BottomStart).insidePage(toEdge = true).padding(horizontal = 24.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (listing.lossless) {
+                                LosslessBadge(onDark = false)
+                            } else {
+                                StoreText(
+                                    categoryOf(listing) ?: Lang.t("Extension"),
+                                    13.sp,
+                                    color = Color.White.copy(alpha = 0.8f),
+                                    weight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                    // The same lines for every card, so the page below stays where it is; a longer text gets smaller.
+                    val lines = if (low) 1 else 2
+                    BasicText(
+                        xt(listing.tagline.ifBlank { listing.name }),
+                        style = TextStyle(color = Color.White, fontFamily = AppSans, fontWeight = FontWeight.Bold, lineHeight = 1.2.em),
+                        maxLines = lines,
+                        overflow = TextOverflow.Ellipsis,
+                        autoSize = shrinkingFrom(30.sp, 18.sp),
+                        modifier = Modifier.insidePage(toEdge = true).padding(horizontal = 24.dp).fillMaxWidth().height(with(LocalDensity.current) { (36.5f * lines).sp.toDp() }),
                     )
                     Row(
-                        Modifier.align(Alignment.BottomStart).insidePage().padding(horizontal = 24.dp, vertical = 6.dp),
+                        Modifier.insidePage(toEdge = true).fillMaxWidth().padding(start = 24.dp, end = 20.dp, top = if (low) 12.dp else 18.dp, bottom = 26.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (listing.lossless) {
-                            LosslessBadge(onDark = false)
-                            Spacer(Modifier.width(8.dp))
+                        if (banner != null) {
+                            ExtensionIcon(listing.name, listing.iconUrl, listing.brandColor, size = 52.dp, id = listing.id)
+                            Spacer(Modifier.width(14.dp))
                         }
-                        StoreText(
-                            categoryOf(listing) ?: Lang.t("Extension"),
-                            13.sp,
-                            color = Color.White.copy(alpha = 0.8f),
-                            weight = FontWeight.SemiBold,
-                        )
-                    }
-                }
-                StoreText(
-                    xt(headlineOf(listing)),
-                    30.sp,
-                    color = Color.White,
-                    weight = FontWeight.Bold,
-                    maxLines = 2,
-                    lineHeight = 36.sp,
-                    modifier = Modifier.insidePage().padding(horizontal = 24.dp),
-                )
-                Row(
-                    Modifier.insidePage().fillMaxWidth().padding(start = 24.dp, end = 20.dp, top = 18.dp, bottom = 22.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ExtensionIcon(
-                        id = listing.id,
-                        name = listing.name,
-                        iconUrl = listing.iconUrl,
-                        brandColor = listing.brandColor,
-                        size = 56.dp,
-                    )
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        StoreText(listing.name, 17.sp, color = Color.White, weight = FontWeight.Medium)
-                        StoreText(
-                            listOfNotNull(listing.publisherName, formatExtensionSize(listing.sizeBytes)).joinToString(" · "),
-                            13.sp,
-                            color = Color.White.copy(alpha = 0.72f),
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column(Modifier.weight(1f)) {
+                            StoreText(listing.name, 17.sp, color = Color.White, weight = FontWeight.Medium)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                StoreText(listing.publisherName, 13.sp, Modifier.weight(1f, fill = false), Color.White.copy(alpha = 0.72f))
+                                if (listing.installs > 0) StoreCount(StoreGlyph.Download, Lang.t("Installs"), shortCount(listing.installs))
+                            }
+                        }
+                        Spacer(Modifier.width(10.dp))
                         StoreActionButton(listing, { onInstall(listing) }, { onUpdate(listing) }, { onOpen(listing) })
-                        StoreText(Lang.t("Sandboxed"), 11.sp, color = Color.White.copy(alpha = 0.6f), modifier = Modifier.padding(top = 4.dp))
                     }
                 }
             }
         }
         // Top bar over the card: leave the store on the left, updates on the right.
         Row(
-            Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp),
+            Modifier.offWindowEdge().fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             RoundIconButton(StoreGlyph.Back, Lang.t("Back"), onBack)
@@ -546,17 +627,20 @@ private fun FeaturedHero(
                 }
             }
         }
-        if (listings.size > 1) {
+        if (count > 1) {
+            val shown = pager.currentPage % count
+            val dots = minOf(count, FEATURED_DOTS)
+            val first = (shown - dots / 2).coerceIn(0, count - dots)
             Row(
                 Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                repeat(listings.size) { i ->
+                for (i in first until first + dots) {
                     Box(
                         Modifier
-                            .size(width = if (i == pager.currentPage) 16.dp else 6.dp, height = 6.dp)
+                            .size(width = if (i == shown) 16.dp else 6.dp, height = 6.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = if (i == pager.currentPage) 0.9f else 0.35f)),
+                            .background(Color.White.copy(alpha = if (i == shown) 0.9f else 0.35f)),
                     )
                 }
             }
@@ -579,10 +663,6 @@ private fun RoundIconButton(glyph: StoreGlyph, label: String, onClick: () -> Uni
         StoreIcon(glyph, Color.White, size = 22.dp)
     }
 }
-
-/** How many extensions are installed, the line under the title of the Installed page. */
-internal fun installedCount(count: Int): String =
-    if (count == 1) Lang.t("1 extension on this phone") else Lang.format("{} extensions on this phone", count)
 
 /** The plain top bar of the store's other pages: an optional back arrow and a large title. */
 @Composable
@@ -659,29 +739,41 @@ internal fun StoreNoticeCard(
     }
 }
 
-/** The card that offers lossless extensions while none is installed. */
+/** The card that offers lossless extensions while none is installed, with the icons of the first ones in [offered]. */
 @Composable
-private fun LosslessPromo(onOpen: () -> Unit) {
+private fun LosslessPromo(offered: List<ExtensionListing>, onOpen: () -> Unit) {
     Box(
         Modifier
             .padding(horizontal = 16.dp, vertical = 8.dp)
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
-            .background(Brush.linearGradient(listOf(Color(0xFF0E3B22), Color(0xFF07170E))))
             .quietClick(role = Role.Button, onClick = onOpen),
     ) {
-        FeaturedArtwork(
-            id = "lossless",
-            brand = StorePalette.Accent,
-            variant = 1,
-            modifier = Modifier.matchParentSize().padding(start = if (pageSide() > 0.dp) 340.dp else 120.dp),
-        )
-        Column(Modifier.padding(20.dp)) {
-            LosslessBadge(onDark = false)
-            Spacer(Modifier.height(10.dp))
-            StoreText(Lang.t("Hear songs in lossless FLAC"), 20.sp, color = Color.White, weight = FontWeight.Bold, maxLines = 2)
-            Spacer(Modifier.height(14.dp))
-            StorePill(Lang.t("See lossless extensions"), primary = true, onClick = onOpen)
+        ExtensionHaze(offered.firstOrNull()?.iconUrl, StorePalette.Accent, Modifier.matchParentSize())
+        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.42f)))
+        Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                LosslessBadge(onDark = false)
+                Spacer(Modifier.height(10.dp))
+                StoreText(Lang.t("Hear songs in lossless FLAC"), 20.sp, color = Color.White, weight = FontWeight.Bold, maxLines = 3, lineHeight = 25.sp)
+                Spacer(Modifier.height(14.dp))
+                StorePill(Lang.t("See lossless extensions"), primary = true, onClick = onOpen)
+            }
+            Spacer(Modifier.width(12.dp))
+            // Each icon stands half behind the one before it.
+            Column(verticalArrangement = Arrangement.spacedBy((-22).dp)) {
+                offered.take(3).forEachIndexed { index, listing ->
+                    ExtensionIcon(
+                        listing.name, listing.iconUrl, listing.brandColor,
+                        size = 58.dp,
+                        id = listing.id,
+                        modifier = Modifier
+                            .zIndex(-index.toFloat())
+                            .offset(x = if (index % 2 == 0) (-10).dp else 6.dp)
+                            .rotate(if (index % 2 == 0) -8f else 9f),
+                    )
+                }
+            }
         }
     }
 }
@@ -696,23 +788,26 @@ internal const val CATEGORY_PLAY = "play"
 internal const val CATEGORY_DOWNLOAD = "download"
 internal const val CATEGORY_LYRICS = "lyrics"
 internal const val CATEGORY_LOOK = "look"
+internal const val CATEGORY_OTHERS = "others"
 
 @Composable
 private fun StoreCategoryPage(
     key: String,
     state: ExtensionsState,
+    tapped: Set<String>,
     onBack: () -> Unit,
     onOpen: (ExtensionListing) -> Unit,
     onInstall: (ExtensionListing) -> Unit,
     onUpdate: (ExtensionListing) -> Unit,
 ) {
-    val all = remember(state) { storeListings(state) }
+    val all = toDiscover(storeListings(state), tapped)
     val (title, list) = when (key) {
         CATEGORY_TOP -> Lang.t("Top charts") to all.sortedByDescending { it.installs }
         CATEGORY_PLAY -> Lang.t("Music sources") to all.filter { ExtensionFeature.Play in it.features }
         CATEGORY_DOWNLOAD -> Lang.t("Downloads") to all.filter { ExtensionFeature.Download in it.features }
         CATEGORY_LYRICS -> Lang.t("Lyrics") to all.filter { ExtensionFeature.Lyrics in it.features }
         CATEGORY_LOOK -> Lang.t("Looks") to all.filter { ExtensionFeature.Look in it.features || ExtensionFeature.Blocks in it.features }
+        CATEGORY_OTHERS -> Lang.t("From other developers") to toDiscover(state.found, tapped)
         else -> Lang.t("All extensions") to all.sortedBy { it.name.lowercase() }
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding(bottom = 24.dp)) {
@@ -971,417 +1066,6 @@ private fun StoreSearch(
         items(results, key = { "x_" + it.id }) { listing ->
             StoreListRow(listing, { onOpen(listing) }, { onInstall(listing) }, { onUpdate(listing) }, detail = xt(listing.tagline))
         }
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Installed
-// ---------------------------------------------------------------------------------------------
-
-@Composable
-private fun StoreInstalled(
-    store: ExtensionStore,
-    state: ExtensionsState,
-    dialogs: StoreDialogs,
-    onOpenDetail: (String) -> Unit,
-    onOpenApproval: (String) -> Unit,
-    onOpenDangerousMode: (String) -> Unit,
-    onInstallFromFile: () -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    val host = SpotishitPlugins.host
-    val updates = state.installed.filter { it.phase is ExtensionPhase.UpdateAvailable }
-    // Extensions that cannot work until the listener does something come first, each with the
-    // button that resolves it; the rest follow in the usual list.
-    val quietChecks by ExtensionIssues.quietChecks.collectAsState()
-    val issues = state.installed.mapNotNull { listing -> ExtensionIssues.shown(listing, quietChecks)?.let { listing to it } }
-    val issueIds = issues.map { it.first.id }.toSet()
-    val others = state.installed.filter { it.id !in issueIds }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding(bottom = 24.dp)) {
-        item(key = "top") {
-            StoreTopBar(Lang.t("Installed"), subtitle = installedCount(state.installed.size))
-        }
-        if (updates.isNotEmpty()) {
-            item(key = "updates") {
-                StoreNoticeCard(
-                    title = if (updates.size == 1) Lang.t("1 update ready") else Lang.format("{} updates ready", updates.size),
-                    body = updates.joinToString(", ") { it.name },
-                    action = Lang.t("Update all"),
-                    onAction = { scope.launch { updates.forEach { store.update(it.id) } } },
-                    accent = true,
-                )
-            }
-        }
-        if (issues.isNotEmpty()) {
-            item(key = "attention") {
-                AttentionCard(
-                    issues = issues,
-                    onOpen = { onOpenDetail(it.id) },
-                    onFix = { listing, issue ->
-                        when (issue.fix) {
-                            ExtensionIssues.Fix.SIGN_IN, ExtensionIssues.Fix.RUN_CHECK ->
-                                if (!store.startSignIn(listing.id)) onOpenDetail(listing.id)
-                            else -> onOpenDetail(listing.id)
-                        }
-                    },
-                    onToggle = { listing -> scope.launch { store.setEnabled(listing.id, !listing.enabled) } },
-                )
-            }
-        }
-        item(key = "list") {
-            if (issues.isNotEmpty() && others.isNotEmpty()) {
-                StoreSectionHeader(Lang.t("Working"), modifier = Modifier.padding(top = 22.dp, bottom = 6.dp))
-            } else {
-                Spacer(Modifier.height(8.dp))
-            }
-            if (others.isNotEmpty() || state.installed.isEmpty()) StoreGroup {
-                if (state.installed.isEmpty()) {
-                    StoreText(
-                        Lang.t("No extensions yet. Find some in Discover."),
-                        15.sp,
-                        color = StorePalette.TextSecondary,
-                        modifier = Modifier.padding(16.dp),
-                    )
-                }
-                others.forEachIndexed { index, listing ->
-                    if (index > 0) StoreGroupLine(inset = 76.dp)
-                    InstalledRow(
-                        listing = listing,
-                        onOpen = { onOpenDetail(listing.id) },
-                        onToggle = { on -> scope.launch { store.setEnabled(listing.id, on) } },
-                        onRemove = { dialogs.removeTarget = listing },
-                    )
-                }
-            }
-        }
-        item(key = "settings") {
-            StoreSectionHeader(Lang.t("Settings"), modifier = Modifier.padding(top = 22.dp, bottom = 6.dp))
-            StoreGroup {
-                SwitchRow(Lang.t("Automatic updates"), null, state.autoUpdate) { scope.launch { store.setAutoUpdate(it) } }
-                StoreGroupLine()
-                ChartsSharingRow()
-                StoreGroupLine()
-                TranslateExtensionsRow()
-                StoreGroupLine()
-                LocalNetworkRow()
-                StoreGroupLine()
-                SwitchRow(
-                    Lang.t("Allow extensions account credentials"),
-                    Lang.t("Share your active Spotify session (read-only) with extensions that declare host account access."),
-                    state.allowHostAccounts,
-                ) { scope.launch { store.setAllowHostAccounts(it) } }
-                StoreGroupLine()
-                SwitchRow(
-                    Lang.t("Developer mode"),
-                    Lang.t("Allow installing extensions from unknown sources."),
-                    state.developerMode,
-                ) { on -> if (on) dialogs.confirmDeveloperMode = true else scope.launch { store.setDeveloperMode(false) } }
-                StoreGroupLine()
-                StoreLinkRow(
-                    title = Lang.t("Install from a file"),
-                    subtitle = Lang.t("A .sxt extension or an Orpheon .zip saved on this phone."),
-                    onClick = onInstallFromFile,
-                )
-                StoreGroupLine()
-                StoreLinkRow(
-                    title = Lang.t("Install Orpheon extension"),
-                    subtitle = Lang.t("Install from a GitHub, GitLab, Codeberg or .zip address."),
-                    onClick = { dialogs.orpheonAddress = true },
-                )
-            }
-        }
-        if (state.advanced.isNotEmpty() || state.developerMode) {
-            item(key = "developer") {
-                StoreSectionHeader(Lang.t("Developer extensions"), modifier = Modifier.padding(top = 22.dp, bottom = 6.dp))
-                StoreGroup {
-                    if (state.advanced.isEmpty()) {
-                        StoreText(
-                            Lang.t("No developer APK extensions installed."),
-                            15.sp,
-                            color = StorePalette.TextSecondary,
-                            modifier = Modifier.padding(16.dp),
-                        )
-                    }
-                    state.advanced.forEachIndexed { index, listing ->
-                        if (index > 0) StoreGroupLine(inset = 76.dp)
-                        StoreExtensionRowFrame(
-                            listing = listing,
-                            onOpen = { onOpenDetail(listing.id) },
-                            endPadding = 12.dp,
-                            body = {
-                                StoreText(listing.name, 16.sp)
-                                StoreText(xt(extensionStatusPhrase(listing)), 13.sp, color = extensionStatusColor(listing))
-                                val dangerous = listing.kind == com.music.spotui.extensions.ExtensionKind.Dangerous ||
-                                    host?.catalog?.findById(listing.id)?.dangerousModeRequested == true
-                                if (dangerous) {
-                                    StoreText(
-                                        Lang.t("Dangerous Mode"),
-                                        13.sp,
-                                        color = StorePalette.Warning,
-                                        weight = FontWeight.SemiBold,
-                                        modifier = Modifier.quietClick { onOpenDangerousMode(listing.id) }.padding(top = 4.dp),
-                                    )
-                                }
-                            },
-                            trailing = {
-                                if (listing.statusText == "Needs approval") {
-                                    StorePill(Lang.t("Approve"), primary = true) { onOpenApproval(listing.id) }
-                                } else {
-                                    ExtensionSwitch(
-                                        checked = listing.enabled,
-                                        onCheckedChange = { on -> scope.launch { store.setEnabled(listing.id, on) } },
-                                        modifier = Modifier.semantics { contentDescription = Lang.name(listing.name) },
-                                    )
-                                }
-                            },
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun StoreExtensionRowFrame(
-    listing: ExtensionListing,
-    onOpen: () -> Unit,
-    endPadding: androidx.compose.ui.unit.Dp = 0.dp,
-    body: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
-    trailing: @Composable () -> Unit,
-) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .quietClick(role = Role.Button, onClick = onOpen)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ExtensionIcon(listing.name, listing.iconUrl, listing.brandColor, size = 44.dp, id = listing.id)
-        Spacer(Modifier.width(16.dp))
-        Column(Modifier.weight(1f).padding(end = endPadding), content = body)
-        trailing()
-    }
-}
-
-/** A settings row with a title, a short explanation and a chevron, which runs [onClick]. */
-@Composable
-private fun StoreLinkRow(title: String, subtitle: String, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .quietClick(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            StoreText(title, 16.sp)
-            StoreText(subtitle, 13.sp, color = StorePalette.TextSecondary, maxLines = 2)
-        }
-        Chevron(ChevronDirection.Right, StorePalette.TextSecondary, size = 14.dp)
-    }
-}
-
-/**
- * The extensions that need the listener, on one glass card at the top of the Installed tab. Each
- * entry names the extension and its problem in full, with the button that resolves it
- * ([ExtensionIssues.actionLabel]) and a quieter Turn off pill on a row of their own, so long
- * problems and labels are never squeezed. The card ends with the switch for the yellow
- * warning dots of every extension ([ExtensionIssues.setDotsEnabled]).
- */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-@Composable
-private fun AttentionCard(
-    issues: List<Pair<ExtensionListing, ExtensionIssues.Issue>>,
-    onOpen: (ExtensionListing) -> Unit,
-    onFix: (ExtensionListing, ExtensionIssues.Issue) -> Unit,
-    onToggle: (ExtensionListing) -> Unit,
-) {
-    val context = LocalContext.current
-    val dotsOn by ExtensionIssues.dotsEnabled.collectAsState()
-    StoreGlassCard(StorePalette.Warning, Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            com.music.spotui.ui.components.AttentionDot(size = 9.dp)
-            Spacer(Modifier.width(9.dp))
-            StoreText(Lang.t("Needs your attention"), 14.sp, color = StorePalette.Warning, weight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            if (issues.size > 1) {
-                StoreText(issues.size.toString(), 13.sp, color = StorePalette.Warning, weight = FontWeight.Bold)
-            }
-        }
-        issues.forEachIndexed { index, (listing, issue) ->
-            if (index > 0) {
-                Spacer(Modifier.padding(top = 14.dp).fillMaxWidth().height(0.5.dp).background(Color.White.copy(alpha = 0.10f)))
-            }
-            Row(
-                Modifier
-                    .padding(top = 14.dp)
-                    .fillMaxWidth()
-                    .quietClick(role = Role.Button) { onOpen(listing) },
-                verticalAlignment = Alignment.Top,
-            ) {
-                ExtensionIcon(listing.name, listing.iconUrl, listing.brandColor, size = 44.dp, id = listing.id)
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    StoreText(listing.name, 16.sp, weight = FontWeight.SemiBold)
-                    StoreText(
-                        xt(Lang.t(issue.problem)),
-                        13.5.sp,
-                        color = StorePalette.TextPrimary.copy(alpha = 0.72f),
-                        maxLines = 4,
-                        lineHeight = 18.sp,
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
-                    androidx.compose.foundation.layout.FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(top = 10.dp),
-                    ) {
-                        StorePill(Lang.t(ExtensionIssues.actionLabel(issue.fix)), primary = true) { onFix(listing, issue) }
-                        StoreGlassPill(Lang.t(if (listing.enabled) "Turn off" else "Turn on")) { onToggle(listing) }
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.padding(top = 16.dp).fillMaxWidth().height(0.5.dp).background(Color.White.copy(alpha = 0.10f)))
-        Row(
-            Modifier
-                .padding(top = 12.dp)
-                .fillMaxWidth()
-                .switchRow(dotsOn)
-                .quietClick(role = Role.Switch) { ExtensionIssues.setDotsEnabled(context, !dotsOn) },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            StoreText(Lang.t("Warning dots"), 15.sp, weight = FontWeight.Medium, modifier = Modifier.weight(1f))
-            Spacer(Modifier.width(12.dp))
-            ExtensionSwitch(checked = dotsOn, onCheckedChange = { ExtensionIssues.setDotsEnabled(context, it) }, modifier = Modifier.partOfRow())
-        }
-    }
-}
-
-@Composable
-private fun InstalledRow(
-    listing: ExtensionListing,
-    onOpen: () -> Unit,
-    onToggle: (Boolean) -> Unit,
-    onRemove: () -> Unit,
-) {
-    StoreExtensionRowFrame(
-        listing = listing,
-        onOpen = onOpen,
-        endPadding = 12.dp,
-        body = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                StoreText(listing.name, 16.sp, modifier = Modifier.weight(1f, fill = false))
-                if (listing.lossless) {
-                    Spacer(Modifier.width(6.dp))
-                    LosslessBadge()
-                }
-            }
-            StoreText(xt(extensionStatusPhrase(listing)), 13.sp, color = extensionStatusColor(listing), modifier = Modifier.padding(top = 2.dp))
-            StoreText(
-                Lang.t("Remove"),
-                13.sp,
-                color = StorePalette.TextSecondary,
-                weight = FontWeight.Medium,
-                modifier = Modifier.padding(top = 4.dp).quietClick(role = Role.Button, onClick = onRemove),
-            )
-        },
-        trailing = {
-            val phase = listing.phase
-            if (phase is ExtensionPhase.Installing || phase is ExtensionPhase.Updating) {
-                StoreActionButton(listing, {}, {}, onOpen)
-            } else {
-                ExtensionSwitch(
-                    checked = listing.enabled,
-                    onCheckedChange = onToggle,
-                    modifier = Modifier.semantics { contentDescription = Lang.name(listing.name) },
-                    enabled = phase !is ExtensionPhase.Broken,
-                )
-            }
-        },
-    )
-}
-
-/**
- * Lets the listener choose whether this phone's installed extension ids are counted in Top charts.
- * The choice is stored by [ExtensionCharts] and read again when the row is shown.
- */
-@Composable
-private fun ChartsSharingRow() {
-    val context = LocalContext.current
-    var sharing by remember { mutableStateOf(ExtensionCharts.sharing(context)) }
-    SwitchRow(
-        Lang.t("Count my extensions in Top charts"),
-        Lang.t("Sends the ids of your installed extensions with a random id, so Top charts show what people use."),
-        sharing,
-    ) { on ->
-        sharing = on
-        ExtensionCharts.setSharing(context, on)
-    }
-}
-
-/** Turns the translation of extension-written text ([ExtensionTexts]) on or off. */
-@Composable
-private fun TranslateExtensionsRow() {
-    val context = LocalContext.current
-    val on by ExtensionTexts.on.collectAsState()
-    SwitchRow(
-        Lang.t("Translate extensions"),
-        Lang.format(
-            "Shows text written by extensions in your app language, translated by {}.",
-            ExtensionTexts.SERVICE,
-        ),
-        on,
-    ) {
-        ExtensionTexts.setEnabled(context, it)
-    }
-}
-
-/** Lets the listener choose when extensions may reach devices on the local network ([LocalNetworkAccess]). */
-@Composable
-private fun LocalNetworkRow() {
-    val context = LocalContext.current
-    var mode by remember { mutableStateOf(LocalNetworkAccess.mode(context)) }
-    var choosing by rememberSaveable { mutableStateOf(false) }
-    val names = mapOf(
-        LocalNetworkAccess.Mode.OFF to Lang.t("Off"),
-        LocalNetworkAccess.Mode.VPN to Lang.t("Only over VPN"),
-        LocalNetworkAccess.Mode.ON to Lang.t("On"),
-    )
-    StoreLinkRow(Lang.t("Local network"), names.getValue(mode)) { choosing = true }
-    if (choosing) {
-        ChoiceBottomSheet(
-            title = Lang.t("Local network"),
-            choices = names.map { (value, label) -> value.name to label },
-            chosen = mode.name,
-            onSelect = { picked ->
-                choosing = false
-                mode = LocalNetworkAccess.Mode.valueOf(picked)
-                LocalNetworkAccess.setMode(context, mode)
-            },
-            onDismiss = { choosing = false },
-        )
-    }
-}
-
-@Composable
-private fun SwitchRow(title: String, detail: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .switchRow(checked)
-            .quietClick(role = Role.Switch) { onChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            StoreText(title, 16.sp, maxLines = 2)
-            if (detail != null) {
-                StoreText(detail, 13.sp, color = StorePalette.TextSecondary, maxLines = 4, lineHeight = 17.sp, modifier = Modifier.padding(top = 2.dp))
-            }
-        }
-        Spacer(Modifier.width(12.dp))
-        ExtensionSwitch(checked = checked, onCheckedChange = onChange, modifier = Modifier.partOfRow())
     }
 }
 

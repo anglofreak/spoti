@@ -111,6 +111,7 @@ import com.music.spotui.ui.navigation.bottomChromeInset
 import com.music.spotui.ui.screens.songCount
 import com.music.spotui.ui.theme.AppSans
 import com.music.spotui.ui.window.ThisDevice
+import com.music.spotui.ui.window.backgroundToEdge
 import com.music.spotui.ui.window.insidePage
 import java.time.Instant
 import java.time.LocalDate
@@ -133,7 +134,7 @@ internal fun DriveSettingsPage(onBack: () -> Unit, onSongs: () -> Unit, onBedtim
     val work = rememberDriveWork()
     LaunchedEffect(Unit) { work.look() }
     var opened by remember { mutableStateOf<DriveBackup.Found?>(null) }
-    Box(Modifier.fillMaxSize().background(SettingsLook.Background)) {
+    Box(Modifier.fillMaxSize().backgroundToEdge(SettingsLook.Background)) {
         Column(
             Modifier
                 .fillMaxSize()

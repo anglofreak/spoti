@@ -51,9 +51,8 @@ class PodcastExtrasTest {
     }
 
     @Test
-    fun firstVisitMarksTheLastWeekAndOldEpisodesAreNeverNew() {
-        assertTrue(PodcastExtras.isNew(now - 6 * day, 0L, now, heard = false))
-        assertFalse(PodcastExtras.isNew(now - 8 * day, 0L, now, heard = false))
+    fun aFirstVisitMarksNothingAndOldEpisodesAreNeverNew() {
+        assertFalse(PodcastExtras.isNew(now - 6 * day, 0L, now, heard = false))
         // A visit long ago does not make a two-month-old episode new.
         assertFalse(PodcastExtras.isNew(now - 60 * day, now - 90 * day, now, heard = false))
         // A date far in the future is treated as wrong.

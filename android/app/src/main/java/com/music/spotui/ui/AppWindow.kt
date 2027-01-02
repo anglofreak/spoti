@@ -12,19 +12,21 @@
 package com.music.spotui.ui
 
 import android.app.Activity
+import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Build
 import android.view.Surface
 import androidx.navigation.NavController
 import com.music.spotui.lyrics.SpicyPerformance
+import com.music.spotui.vibes.PageStyles
 import java.lang.ref.WeakReference
 
 /**
  * The phone app's window: the main activity and its navigation controller, for code outside
  * Compose that opens screens (links from other apps, Settings shortcuts), and the orientation
- * rule. Phones stay in portrait; tablets, unfolded foldables, car head units and other large
- * windows rotate freely and use the same screens, laid out for their width.
+ * rule. A phone turns with the system's auto-rotate unless the listener switches that off in
+ * Settings > Appearance; tablets, unfolded foldables, car head units and other large windows always do.
  */
 object AppWindow {
     @Volatile
@@ -54,15 +56,40 @@ object AppWindow {
     }
 
     /**
-     * Keeps phones in portrait and lets other screens rotate: a window whose shorter side is at
-     * least 600 dp, (Android 11 and later) a display at least 480 by 840 dp, a car, and any display
-     * whose natural orientation is landscape, such as a car head unit or a landscape tablet.
+     * Lets the app turn with the device, or keeps a phone upright when the listener chose that.
      * Called on start and after each size change, so a foldable that opens or closes picks the
      * right rule.
      */
     @JvmStatic
     fun orient(activity: Activity) {
-        val free = runCatching {
+        activity.requestedOrientation = if (turns(activity) || !isPhone(activity)) {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+    }
+
+    /** Whether the app turns with a phone, which the listener can switch off. */
+    @JvmStatic
+    fun turns(context: Context): Boolean = PageStyles.prefs(context).getBoolean(TURNS, true)
+
+    /** Stores whether the app turns with a phone, and lets [activity] follow at once. */
+    @JvmStatic
+    fun setTurns(activity: Activity, on: Boolean) {
+        PageStyles.prefs(activity).edit().putBoolean(TURNS, on).apply()
+        orient(activity)
+    }
+
+    private const val TURNS = "turns_with_phone"
+
+    /**
+     * Whether [activity] is shown on a phone, and not on a screen that always turns: a window whose
+     * shorter side is at least 600 dp, (Android 11 and later) a display at least 480 by 840 dp, a car,
+     * and any display whose natural orientation is landscape, such as a car head unit or a landscape tablet.
+     */
+    @JvmStatic
+    fun isPhone(activity: Activity): Boolean {
+        val large = runCatching {
             val configuration = activity.resources.configuration
             var wide = configuration.smallestScreenWidthDp >= 600
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -75,11 +102,7 @@ object AppWindow {
             val car = configuration.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_CAR
             wide || car || naturallyLandscape(activity)
         }.getOrDefault(false)
-        activity.requestedOrientation = if (free) {
-            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        }
+        return !large
     }
 
     /**

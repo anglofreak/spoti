@@ -497,7 +497,14 @@ private fun Browser(
                 items(items.distinctBy { it.id }, key = { it.id }) { item ->
                     if (item.isTrack) {
                         val current = (ServerLibrary.queryOf(pluginId, item.id).hashCode() and 0x7fffffff) == currentId
-                        TrackRow(item, current, current && playing) { vm.play(context, tracks, item) }
+                        TrackRow(item, current, current && playing) {
+                            if (com.music.spotui.ui.components.SongTapAsk.enabled()) {
+                                val song = ServerLibrary.songOf(context, pluginId, item)
+                                com.music.spotui.ui.components.SongTapAsk.handle(song) { vm.play(context, tracks, item) }
+                            } else {
+                                vm.play(context, tracks, item)
+                            }
+                        }
                     } else {
                         FolderRow(pluginId, item) { vm.openFolder(item) }
                     }

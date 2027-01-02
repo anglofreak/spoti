@@ -66,7 +66,20 @@ Files: android/app/src/main/java/com/music/spotui/video/VersionAligner.kt,
 android/app/src/main/java/com/music/spotui/video/MusicVideoEngine.kt, android/app/src/main/java/com/music/spotui/video/MusicVideoActivity.kt,
 android/app/src/main/java/com/music/spotui/video/MusicVideoMode.kt,
 android/app/src/main/java/com/music/spotui/ui/screens/NowVideo.kt, android/app/src/main/java/com/music/spotui/di/SongPlayer.kt (blendRestart)
-Licensed under GPL-3.0.
+Also adapted (commit 84e796cd9145d7e4f3ded092b40fcdda0d31b5b2): bit-perfect output from
+app/.../playback/audio/bitperfect/ and app/src/main/cpp/bitperfect/, with the settings page of its Bit-perfect
+screen: the choice between a direct USB DAC driver, the built-in DAC through exclusive AAudio and Android 14's
+bit-perfect mixer, the sink that sends a song to the DAC or through Android, sample packing, conversion for
+DACs with lower limits, the DAC's own volume and its safety rules. BitChord's Kotlin files are under the Apache
+License 2.0; its USB driver, descriptor, volume, sample packing and exclusive output files are adapted from
+Mornye (https://github.com/mornyeapp/Mornye), Copyright 2026 zarzet, LGPL-3.0-only. Changes: the native code is
+C instead of C++, links libusb and Android's AAudio directly and keeps its packet clock in a header
+with its own test; the driver is chosen per song, a song that leaves the DAC goes on through Android from the
+same sample, and the sink listens for Spotishit's own effects, levelling and karaoke; the page is made of
+Spotishit's settings views.
+Files: android/app/src/main/java/com/music/spotui/audio/dac/**, android/app/src/main/cpp/dac/*,
+android/app/src/main/java/com/music/spotui/stream/BitPerfectPage.java, android/app/src/main/jniLibs/*/libspotdac.so
+Licensed under GPL-3.0; the parts named above under LGPL-3.0-only and Apache-2.0.
 
 Revera AA by hunter-pkg and contributors
 https://github.com/hunter-pkg/Revera-AA
@@ -81,6 +94,18 @@ Files: android/app/src/main/java/com/music/spotui/auto/*.kt,
 android/app/src/main/java/com/music/spotui/ui/notification/PlaybackService.kt,
 android/app/src/main/java/com/music/spotui/play/ListEnd.kt (continueWithRadio)
 Licensed under GPL-3.0.
+
+Spicy EX and HyperGlow by amarinne
+https://github.com/amarinne/spicy-ex
+https://github.com/amarinne/hyperglow
+Reference commits: 84b50d50f10feacf481c0bd61b71509f9282c97a (Spicy EX), c8bd8c5ba23bb02f525053e2b3e230cfe47294d6 (HyperGlow)
+Used as a visual reference only: one large lyric line that lights up word by word over the blurred cover in the
+car, with the controls below it; and a card with the song, its controls and the sung line on the lock screen.
+No code was copied. Both projects change other apps on a rooted phone; Spotishit draws its own pages, on the car
+app library's surface and in a window above the lock screen, with the lyrics drawing it already had.
+Files: android/app/src/main/java/com/music/spotui/auto/CarLyrics*.kt,
+android/app/src/main/java/com/music/spotui/lockscreen/LockPlayer*.kt
+Licensed under AGPL-3.0 (Spicy EX) and GPL-3.0 (HyperGlow).
 
 Laya by impin2rex and contributors
 https://github.com/impin2rex/Laya
@@ -98,7 +123,7 @@ Room, Hall, Plate and Cathedral presets). Spotishit's reverb is its own Freeverb
 Files: android/app/src/main/java/com/music/spotui/stream/LyricsMoreSources.java,
 android/app/src/main/java/com/music/spotui/stream/Reverb.java,
 android/app/src/main/java/com/music/spotui/stream/SoundProcessor.java, android/app/src/main/java/com/music/spotui/stream/TuneUi.java
-Also followed, not copied: the features of its Previews feed, bit-perfect USB output, WebDAV library, AI
+Also followed, not copied: the features of its Previews feed, WebDAV library, AI
 karaoke and Wear OS app, and the request it sends to Shazam's tag service (address, JSON body with the
 fingerprint's data address and length, answer fields). Spotishit's implementations are its own: the karaoke
 runs the Ultimate Vocal Remover MDX-Net model through ONNX Runtime in segments of about 5.8 s ahead of the
@@ -191,3 +216,62 @@ item that is scheduled anyway plays muted at a high playback rate.
 Files: android/app/src/main/java/com/music/spotui/playcount/PageAdFilter.kt,
 android/app/src/main/assets/playcount/page-filter.txt, android/app/src/main/assets/playcount/page.js
 Licensed under GPL-3.0.
+
+PixelPlayer by its contributors
+https://github.com/PixelPlayerHQ/PixelPlayer
+Port source: 0343959003
+Adapted: the A-B repeat of a song from app/.../data/abloop/AbLoop.kt (copied) and AbLoopController.kt (its rules:
+a loop belongs to one song, one check is planned for the moment its end is reached, a seek past the end leaves
+it, a song that is loaded again keeps it), and the fade on pause and resume from
+app/.../data/service/player/FadingPlayer.kt, with the unit tests of all three. Changes: the controller talks to
+Spotishit's player through a small interface and exists only while a point is set; a play within the fade to a
+pause rises from the volume it finds; the running fade can be brought to its end at once, which every other
+change of playback does first; the tests are written for JUnit 4 without a mocking library.
+Files: android/app/src/main/java/com/music/spotui/abloop/AbLoop.kt, AbLoopController.kt,
+android/app/src/main/java/com/music/spotui/audio/FadingPlayer.kt, and their tests
+Also adapted: writing M3U playlists and reading percent-encoded file addresses from
+app/.../data/playlist/M3uManager.kt, with their unit tests. Changes: a song of the catalog is written with its
+open.spotify.com address, and one that only this app knows with its name; the name of the playlist is written as
+#PLAYLIST; percent-encoded names are decoded by code points.
+Files: android/app/src/main/java/com/music/spotui/playlisttools/M3uManager.kt and its test
+Also adapted: the rules of the four ready-made smart playlists (Top Played, Recently Played, Forgotten Favourites,
+New Gems) from app/.../data/playlist/SmartPlaylistBuilder.kt. Changes: they are written as criteria, so they can be
+edited like any other smart playlist; a song counts as played from its first counted play.
+Files: android/app/src/main/java/com/music/spotui/smart/ReadyMade.kt and its test
+Also adapted: the start of music when a Bluetooth device connects from
+app/.../data/service/BluetoothAutoPlayReceiver.kt (waiting until the connected device is an audio output) and
+BluetoothAutoPlayTarget.kt, with its unit tests. Changes: each device has a choice of its own, a list can be chosen,
+and Spotishit's own rules decide whether it is the moment.
+Files: android/app/src/main/java/com/music/spotui/device/AutoplayReceiver.kt, BluetoothAutoPlayTarget.kt and its test
+Licensed under GPL-3.0 (licenses/pixelplayer/LICENSE.txt).
+
+Navidrome by its contributors
+https://github.com/navidrome/navidrome
+Port source: 3e8a534000
+Adapted: the criteria of smart playlists from model/criteria (fields, operators, JSON form, sorting and limits) and
+the meaning of each comparison from persistence/criteria_sql.go, ported from Go to Kotlin with their unit tests.
+Changes: the criteria are compared with songs in memory instead of being translated to a database query; only the
+fields for which Spotishit has values can be chosen, and rules with other fields are kept as they were read.
+Files: android/app/src/main/java/com/music/spotui/smart/Criteria.kt, CriteriaField.kt, CriteriaJson.kt,
+CriteriaMatcher.kt, CriteriaSort.kt, and their tests
+Licensed under GPL-3.0 (licenses/navidrome/LICENSE.txt).
+
+Metrolist by its contributors
+https://github.com/MetrolistGroup/Metrolist
+Port source: 37b42e293d
+Adapted: the playback service is brought to the foreground before music is prepared for a connected device, as
+Android 15 asks for, from app/.../playback/MusicService.kt.
+Files: android/app/src/main/java/com/music/spotui/device/Autoplay.kt
+Also adapted: how the list of AI artists is kept fresh (one request a day at most, a file that replaces the old one
+in one step, the old list stays when a request fails) from shared/.../settings/AiSlopBlocklist.kt. Changes: the list is
+requested only once the listener has turned the setting on, only the ids of the artists are kept, and it is used for
+what the app chooses, not for search or pages.
+Files: android/app/src/main/java/com/music/spotui/library/AiArtists.kt
+Licensed under GPL-3.0 (licenses/metrolist/LICENSE.txt).
+
+RadioDroid by segler-alex and contributors
+https://github.com/segler-alex/RadioDroid
+Reference commit: 691c69c47c
+Followed, not copied: its alarm changes to the phone's alarm sound when the music is not heard. Spotishit's
+implementation is its own (android/app/src/main/java/com/music/spotui/alarm/).
+Licensed under GPL-3.0 (licenses/radiodroid/LICENSE.txt).

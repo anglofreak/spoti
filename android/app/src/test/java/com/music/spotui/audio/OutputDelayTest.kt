@@ -19,6 +19,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.analytics.PlayerId
+import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.SinglePeriodTimeline
 import org.junit.Assert.assertEquals
@@ -98,6 +99,25 @@ class OutputDelayTest {
         delay.written(12_000_000L)
         delay.heard(4_000_000L)
         assertEquals("a compressed output holds many seconds", 0L, delay.us)
+    }
+
+    @Test
+    fun theEndOfTheSoundIsReportedOnceWithWhatIsStillToBeHeard() {
+        val left = ArrayList<Long>()
+        delay.onEnded = left::add
+        delay.configured(pcm)
+        delay.written(35_000_000L)
+        repeat(3) { delay.ended(33_500_000L) }
+        assertEquals("a decoder reports its end again and again", listOf(1_500_000L), left)
+
+        delay.flushed()
+        delay.written(20_000_000L)
+        delay.ended(20_000_000L)
+        assertEquals("after a jump back", listOf(1_500_000L, 0L), left)
+
+        delay.flushed()
+        delay.ended(AudioSink.CURRENT_POSITION_NOT_SET)
+        assertEquals("a jump behind the end writes nothing", listOf(1_500_000L, 0L, 0L), left)
     }
 
     private companion object {

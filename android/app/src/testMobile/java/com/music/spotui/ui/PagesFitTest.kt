@@ -148,6 +148,18 @@ class PagesFitTest {
         assertEquals(emptyList<String>(), notReached(PhoneWindow(300, 520, buttons = 48), all - "Device" - "Share"))
     }
 
+    /** On a phone on its side no control waits below the edge, also with the lyrics line and what plays the song in sight. */
+    @Test
+    fun aPhoneOnItsSideShowsEveryControlAtOnce() {
+        SongPlayer.currentSource = "JioSaavn"
+        SongPlayer.currentQuality = "Hi-Res Lossless"
+        output.value = "Television in the living room of my house"
+        nowPlaying.edit().putString("shown", """["lyricline"]""").commit()
+        val all = listOf("Add", "Previous", "Play", "Next", "Device", "Song meaning", "Share", "Queue")
+        val windows = listOf(PhoneWindow(780, 360, cutout = 40), PhoneWindow(780, 360, 1.3f, cutout = 40), PhoneWindow(914, 411, 1.3f, cutout = 48))
+        assertEquals("", windows.flatMap { window -> show(window) { window.faults(controls().filter { it.name in all }, all) }.map { "$window: $it" } }.joinToString("\n"))
+    }
+
     @Test
     fun nowPlayingReachesEveryControlInOtherLanguages() {
         output.value = "Television in the living room of my house"

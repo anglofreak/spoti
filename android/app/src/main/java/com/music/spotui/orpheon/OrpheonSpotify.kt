@@ -189,6 +189,7 @@ object OrpheonSpotify {
     }
 
     private fun playerState(): Map<String, Any?>? = onMain {
+        if (com.music.spotui.play.PrivateSession.active()) return@onMain null
         val state = SongPlayer.currentState() ?: return@onMain null
         val queue = state.queue.value
         val index = state.songIndex.value
@@ -217,6 +218,7 @@ object OrpheonSpotify {
     }
 
     private fun playerQueue(): Map<String, Any?>? = onMain {
+        if (com.music.spotui.play.PrivateSession.active()) return@onMain null
         val state = SongPlayer.currentState() ?: return@onMain null
         val queue = state.queue.value
         val index = state.songIndex.value

@@ -195,6 +195,15 @@ public final class SearchOverlay {
         requestOpen(false);
     }
 
+    /** Puts the cursor into the search field and shows the keyboard, in answer to a second tap on the Search tab. */
+    public static void typeAgain() {
+        if (page != null && page.isAttached()) {
+            page.typeAgain();
+        } else {
+            openNow();
+        }
+    }
+
     /**
      * Shows the Search page with the results for {@code query}, or as it is when that is empty.
      * Main thread only.

@@ -26,12 +26,30 @@ plugins {
     id("spotishit.lookup-rules")
     // Divides the code into two dex files of about the same size.
     id("spotishit.dex-split")
+    // Keeps Kotlin code from being compiled again after a change inside a Java method (quick build).
+    id("spotishit.java-outlines")
+    // Dexes only the classes that changed, also when a class was added or removed (quick build).
+    id("spotishit.class-changes")
+    // Packs the app's classes for the unit tests with several threads.
+    id("spotishit.class-jars")
+    // Adds the baseline profile to the quick APKs and signs them.
+    id("spotishit.quick-apks")
     // Packages the string tables of assets/lang with their shared keys stored once.
     id("spotishit.language-tables")
     // Packages the fonts to choose from and the bundled extensions as XZ.
     id("spotishit.packed-assets")
     // Translates the texts that Android shows itself, such as the names of the widgets.
     id("spotishit.language-resources")
+    // Gives the memory of the daemons back after a build.
+    id("spotishit.light-builds")
+    // Runs only the unit tests that a change can affect, in a few small processes.
+    id("spotishit.test-runs")
+}
+
+testRuns {
+    variants.put("MobileQuick", listOf("src/test", "src/testMobile"))
+    variants.put("TvQuick", listOf("src/test"))
+    like.put("TvQuick", "MobileQuick")
 }
 
 languageResources {
@@ -40,6 +58,7 @@ languageResources {
         "src/main/res/values/library_strings.xml",
         "src/main/res/values/lock_glow_strings.xml",
         "src/main/res/values/widget_strings.xml",
+        "src/main/res/values/recognize_strings.xml",
     )
 }
 
@@ -152,17 +171,18 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
         // A release build without R8: the same code paths as release, but dexed incrementally, so
-        // a phone build after a small change takes seconds instead of the minute R8 needs. Used by
-        // :app:phone for device tests; :app:phoneTest builds with R8 and is the one that finds
-        // shrinker problems such as members looked up by name.
+        // a build after a small change takes seconds instead of the minute R8 needs. Used by
+        // :app:deploy and :app:phone for device tests; :app:phoneTest builds with R8 and is the one
+        // that finds shrinker problems such as members looked up by name.
         //
         // The Android Gradle plugin merges every dex file of the app again on each change (about
         // 20 s here) and shrinks the desugared library again (about 7 s) for variants that are
         // not debuggable. The quick variant is therefore marked debuggable for the plugin, which
         // makes both steps incremental, and the two visible effects of that flag are reverted
         // below (see "Quick build: release behaviour"): BuildConfig.DEBUG stays false and the
-        // installed app is not debuggable. The remaining differences are internal to the build:
-        // D8 keeps local variable names, and no baseline profile is packaged.
+        // installed app is not debuggable. The plugin also leaves the baseline profile out of a
+        // debuggable variant; spotishit.quick-apks adds it. The remaining difference is that D8
+        // keeps local variable names.
         create("quick") {
             initWith(getByName("release"))
             isMinifyEnabled = false
@@ -254,11 +274,10 @@ composeCompiler {
     includeComposeMappingFile = false
 }
 
-// The quick build type exists for the phone only: no TV variant and no unit tests of its own.
+// The unit tests run with the classes of the quick build type (testChanged and testLocal in the root
+// script), so a change is compiled once for the APK and its tests.
 androidComponents {
     beforeVariants(selector().withBuildType("quick")) { variant ->
-        if (variant.productFlavors.any { it.second == "tv" }) variant.enable = false
-        variant.enableUnitTest = false
         variant.enableAndroidTest = false
     }
     // Quick build: release behaviour. The merged manifest loses the android:debuggable="true"
@@ -293,7 +312,7 @@ abstract class ReleaseManifestFlag : DefaultTask() {
 
 // Quick build: release behaviour. BuildConfig.DEBUG is written as false, as in a release build,
 // so code that checks it (for example the development extension key) behaves as released.
-tasks.named { it == "generateMobileQuickBuildConfig" }.configureEach {
+tasks.named { it == "generateMobileQuickBuildConfig" || it == "generateTvQuickBuildConfig" }.configureEach {
     val generated = outputs.files
     doLast {
         val source = generated.asFileTree.matching { include("**/BuildConfig.java") }.singleFile
@@ -306,8 +325,9 @@ tasks.named { it == "generateMobileQuickBuildConfig" }.configureEach {
 
 // KSP (Hilt) runs only when a file with Hilt, Dagger or javax.inject declarations, or a build file,
 // changed since its last run (see HiltInputStamp in build-logic); otherwise it is skipped and its
-// previous output, which a new run would reproduce, is used.
-tasks.named { it.startsWith("ksp") && it.endsWith("Kotlin") }.configureEach {
+// previous output, which a new run would reproduce, is used. The same holds for the task that reads
+// the classes that KSP generated from them: it searches all classes of the app, which takes a second.
+tasks.named { it.startsWith("ksp") && it.endsWith("Kotlin") || it.startsWith("hiltAggregateDeps") }.configureEach {
     val stamp = com.music.spotui.buildlogic.HiltInputStamp(
         sources = project.fileTree("src") { include("**/*.kt", "**/*.java") } +
             project.fileTree(rootProject.file("wear/shared")) { include("**/*.kt", "**/*.java") },
@@ -323,11 +343,11 @@ tasks.named { it.startsWith("ksp") && it.endsWith("Kotlin") }.configureEach {
     doLast(stamp)
 }
 
-// Unit tests run in several JVMs at once. Each fork starts its own Robolectric runtime, so the
-// count stays well below the number of cores.
+// For the test tasks of the Android Gradle plugin, which run every test (--tests names single ones). The
+// usual runs go through spotishit.test-runs.
 tasks.withType<Test>().configureEach {
-    maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceIn(1, 6)
-    maxHeapSize = "2g"
+    maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceIn(1, 4)
+    maxHeapSize = "1g"
     filter {
         // Waits forever in the plain JVM runner (the store's coroutine gate never opens there);
         // it is left out until the test is rewritten.
@@ -460,8 +480,9 @@ configurations.all {
     }
 }
 
-// Signs an assembled release APK with the update key. The script also compresses the entries of the
-// APK more tightly than the Android Gradle plugin does, which takes about 25 seconds, and aligns it.
+// Signs an assembled release APK with the update key and aligns it. For a published APK the script also
+// compresses the entries more tightly than the Android Gradle plugin does. That takes about 20 seconds
+// after a change in the code, so the test APKs leave it out: they are about 3 % larger, with the same content.
 val directAbis = listOf("arm64-v8a", "armeabi-v7a")
 val directFlavors = listOf("mobile", "tv")
 val workspace = rootProject.projectDir.parentFile
@@ -472,7 +493,7 @@ fun registerSignedRelease(
     packageTask: String,
     apk: File,
     signedApk: File,
-    phoneTest: Boolean = false,
+    test: Boolean = false,
 ): TaskProvider<Exec> {
     // The Android Gradle plugin writes the baseline profile next to the APK as well, once for each
     // format: folder 0 is for Android 12 and later.
@@ -490,11 +511,12 @@ fun registerSignedRelease(
         // The update key exists only on the maintainer's machine (tools/ is not published). With
         // it, every signed APK installs over the official release; without it, a fork's APKs are
         // signed with the local debug key.
-        if (phoneTest || updateKeystore.isFile) {
+        if (test || updateKeystore.isFile) {
             args("--release")
         }
-        if (phoneTest) {
-            inputs.file(workspace.resolve("tools/signing/spotishit-update.keystore"))
+        if (test) {
+            args("--fast")
+            inputs.file(updateKeystore)
         }
         inputs.files(apk, profile)
         inputs.file(rootProject.file("tools/direct/inject.py"))
@@ -541,64 +563,63 @@ fun registerMapping(name: String, flavor: String, file: File): TaskProvider<Stor
         target.set(file)
     }
 
-val phoneTestMapping = registerMapping(
-    "phone-test", "mobile", workspace.resolve("out-share/spotishit-phone-test-arm64-mapping.txt.gz"),
-)
+// The release-identical test builds: phoneTest and tvTest, for a check of what R8 does to the app.
+for ((form, flavor) in listOf("phone" to "mobile", "tv" to "tv")) {
+    val flavorCap = flavor.replaceFirstChar { it.uppercaseChar() }
+    val apk = workspace.resolve("out-share/spotishit-$form-test-arm64.apk")
+    val signed = registerSignedRelease(
+        "$form-test", "package${flavorCap}Release",
+        layout.buildDirectory.file("outputs/apk/$flavor/release/app-$flavor-arm64-v8a-release.apk").get().asFile,
+        apk,
+        test = true,
+    )
 
-val phoneVerification = registerSignedRelease(
-    "phone-test", "packageMobileRelease",
-    layout.buildDirectory.file("outputs/apk/mobile/release/app-mobile-arm64-v8a-release.apk").get().asFile,
-    workspace.resolve("out-share/spotishit-phone-test-arm64.apk"),
-    phoneTest = true,
-)
+    // Writes the dex metadata file (.dm) next to the APK. Installing both together with
+    // `python scripts/dex_metadata.py <apk> --install <serial>` gives the system the baseline profile
+    // directly, so ROMs that refuse app-written profiles still compile the startup and playback code.
+    val dexMetadata = tasks.register("${form}TestDexMetadata", Exec::class) {
+        dependsOn(signed)
+        workingDir = workspace
+        commandLine("python", "scripts/dex_metadata.py", apk.absolutePath)
+        inputs.file(apk)
+        inputs.file(workspace.resolve("scripts/dex_metadata.py"))
+        outputs.file(apk.resolveSibling("${apk.nameWithoutExtension}.dm"))
+    }
 
-// Writes the dex metadata file (.dm) next to the phone test APK. Installing both together with
-// `python scripts/dex_metadata.py <apk> --install <serial>` gives the system the baseline profile
-// directly, so ROMs that refuse app-written profiles still compile the startup and playback code.
-val phoneTestDexMetadata = tasks.register("phoneTestDexMetadata", Exec::class) {
-    dependsOn(phoneVerification)
-    workingDir = workspace
-    val apk = workspace.resolve("out-share/spotishit-phone-test-arm64.apk")
-    commandLine("python", "scripts/dex_metadata.py", apk.absolutePath)
-    inputs.file(apk)
-    inputs.file(workspace.resolve("scripts/dex_metadata.py"))
-    outputs.file(workspace.resolve("out-share/spotishit-phone-test-arm64.dm"))
-}
+    val storedMapping = registerMapping("$form-test", flavor, apk.resolveSibling("${apk.nameWithoutExtension}-mapping.txt.gz"))
 
-tasks.register("phoneTest") {
-    dependsOn(phoneVerification, phoneTestDexMetadata, phoneTestMapping)
-    description = "Builds the R8 release ARM64 phone APK, signed with the update key, its .dm and its mapping file. Unit tests run separately (testLocal)."
-    group = "verification"
-}
-
-// The quick phone build: the release code without R8 (the `quick` build type), for trying a change
-// on a device within seconds. The Android Gradle plugin signs it while packaging (with the update
-// key where that key exists, otherwise with the local debug key), so this task only copies it.
-// Install it with `adb install -r out-share/spotishit-phone-arm64.apk`.
-val phoneQuick = tasks.register<CopyApk>("copyQuickPhoneApk") {
-    dependsOn("packageMobileQuick")
-    apk.set(layout.buildDirectory.file("outputs/apk/mobile/quick/app-mobile-arm64-v8a-quick.apk"))
-    target.set(workspace.resolve("out-share/spotishit-phone-arm64.apk"))
-}
-
-/** Copies one APK to a fixed location outside the build directory. */
-abstract class CopyApk : DefaultTask() {
-    @get:InputFile
-    @get:PathSensitive(PathSensitivity.NONE)
-    abstract val apk: RegularFileProperty
-
-    @get:OutputFile
-    abstract val target: RegularFileProperty
-
-    @TaskAction
-    fun copy() {
-        apk.get().asFile.copyTo(target.get().asFile, overwrite = true)
+    tasks.register("${form}Test") {
+        dependsOn(signed, dexMetadata, storedMapping)
+        description = "Builds the R8 release ARM64 $form APK, signed with the update key, its .dm and its mapping file. Unit tests run separately (testLocal)."
+        group = "verification"
     }
 }
 
+// The quick builds: the release code without R8 (the `quick` build type), for trying a change on a
+// device within seconds. They carry the same baseline profile as a release build and are signed with
+// the update key where that key exists, otherwise with the local debug key. Together
+// with testChanged the related unit tests run at the same time.
+quickApks {
+    folder.set(workspace.resolve("out-share"))
+    keystore.set(updateKeystore.takeIf { it.isFile } ?: File(System.getProperty("user.home"), ".android/debug.keystore"))
+    names.set(
+        mapOf(
+            "mobile-arm64-v8a" to "spotishit-phone-arm64",
+            "tv-arm64-v8a" to "spotishit-tv-arm64",
+            "tv-armeabi-v7a" to "spotishit-tv-armv7",
+        ),
+    )
+}
+
 tasks.register("phone") {
-    dependsOn(phoneQuick)
-    description = "Builds the quick ARM64 phone APK (release code without R8) into out-share/spotishit-phone-arm64.apk."
+    dependsOn("finishMobileQuickApks")
+    description = "Builds the quick ARM64 phone APK (release code without R8) and its .dm into out-share/spotishit-phone-arm64.apk."
+    group = "build"
+}
+
+tasks.register("deploy") {
+    dependsOn("finishMobileQuickApks", "finishTvQuickApks")
+    description = "Builds the quick phone and TV APKs (release code without R8) and their .dm files into out-share."
     group = "build"
 }
 

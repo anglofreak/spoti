@@ -35,17 +35,22 @@ public final class SettingsBackup {
     private static final Set<String> LOOK_NAMES = new HashSet<>(Arrays.asList(
             "Now Playing layout", "Home layout", "Themes", "Looks", "Font", "Seek bar", "Home glow", "Vibes", "Lyrics look"));
 
+    /** The parts of a backup that are about songs and no preference files; they do not belong to the look. */
+    private static final String[] ABOUT_SONGS = {Backup.TAGS, Backup.CHOICES};
+
     private SettingsBackup() { }
 
     /** The settings of one group as the text of a backup file. */
     public static String export(Context context, boolean look) throws Exception {
         JSONObject backup = new JSONObject(Backup.export(context));
+        if (look) for (String name : ABOUT_SONGS) backup.remove(name);
         return backup.put("files", group(backup.getJSONObject("files"), look)).toString();
     }
 
     /** Restores one group from the backup [text]. One that cannot be read changes nothing and throws. */
     public static void restore(Context context, String text, boolean look) throws Exception {
-        JSONObject saved = group(new JSONObject(Backup.decode(text)).getJSONObject("files"), look);
+        JSONObject restored = new JSONObject(Backup.decode(text));
+        JSONObject saved = group(restored.getJSONObject("files"), look);
         JSONObject backup = new JSONObject(Backup.export(context));
         JSONObject files = backup.getJSONObject("files");
         // Where a file holds settings of both groups, the other group keeps the values of this phone.
@@ -60,6 +65,10 @@ public final class SettingsBackup {
             }
             files.put(name, values);
         }
+        for (String name : ABOUT_SONGS) {
+            backup.remove(name);
+            if (!look) backup.putOpt(name, restored.optJSONObject(name));
+        }
         Backup.restore(context, backup.toString());
         ThemeStore.init(context);
         LookUi.init(context);
@@ -67,7 +76,14 @@ public final class SettingsBackup {
 
     /** A digest of one group, which stays the same while none of its settings changes. */
     public static String fingerprint(Context context, boolean look) throws Exception {
-        return AutoBackup.fingerprint(new JSONObject(export(context, look)).getJSONObject("files"));
+        return fingerprint(new JSONObject(export(context, look)));
+    }
+
+    /** The same of a whole backup. One without tags and choices has the digest that earlier versions gave it. */
+    static String fingerprint(JSONObject backup) throws Exception {
+        JSONObject content = backup.getJSONObject("files");
+        for (String name : ABOUT_SONGS) content.putOpt(name, backup.optJSONObject(name));
+        return AutoBackup.fingerprint(content);
     }
 
     /** What one group holds, as the page "What is included" names it. */

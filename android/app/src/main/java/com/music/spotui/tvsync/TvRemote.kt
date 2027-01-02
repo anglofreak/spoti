@@ -18,6 +18,7 @@ import android.os.Looper
 import android.util.Log
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.di.SongPlayer
+import com.music.spotui.room.RoomSession
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.CountDownLatch
@@ -35,7 +36,7 @@ import java.util.concurrent.atomic.AtomicReference
  * Commands (field `cmd`): `toggle`, `play`, `pause`, `next`, `previous`, `seek` (`positionMs`),
  * `seekBy` (`deltaMs`), `volume` (`direction` +1 or -1), `shuffle` (`on`, and `mode`: "off",
  * "shuffle" or "smart_shuffle"), `repeat` (`on`, and `mode`: a TrackRepeat name),
- * `playQueue` (`songs`, `index`, `positionMs`, `context`), `sound` (`prefs`: the phone's sound
+ * `playQueue` (`songs`, `index`, `positionMs`, `context`), `jam` (`code`: the Jam to join), `sound` (`prefs`: the phone's sound
  * settings, applied to this TV's audio pipeline) and `state` (`full`: include the queue).
  * Every command answers with the current [state].
  */
@@ -94,9 +95,9 @@ object TvRemote {
         onMain {
             val c = controller
             when (cmd) {
-                "toggle" -> if (SongPlayer.isPlaying()) SongPlayer.pause() else SongPlayer.play()
-                "play" -> SongPlayer.play()
-                "pause" -> SongPlayer.pause()
+                "toggle" -> if (SongPlayer.isPlaying()) SongPlayer.pauseByListener() else SongPlayer.playByListener()
+                "play" -> SongPlayer.playByListener()
+                "pause" -> SongPlayer.pauseByListener()
                 "next" -> c?.next()
                 "previous" -> c?.previous()
                 "seek" -> SongPlayer.seekTo(command.optLong("positionMs", 0L).coerceAtLeast(0L))
@@ -122,6 +123,10 @@ object TvRemote {
                     else c?.setRepeat(command.optBoolean("on"))
                 }
                 "sound" -> applySound(context, command.optJSONObject("prefs"))
+                "jam" -> {
+                    RoomSession.get(context).joinFromPhone(command.optString("code"))
+                    c?.openNowPlaying()
+                }
                 "playQueue" -> {
                     val songs = parseSongs(command.optJSONArray("songs"))
                     if (songs.isNotEmpty() && c != null) {
@@ -209,9 +214,10 @@ object TvRemote {
             out.put("shuffle", snap?.shuffle ?: false)
             out.put("repeat", snap?.repeat ?: false)
             out.put("shuffleMode", com.music.spotui.play.LocalShuffle.wire())
-            SongPlayer.currentState()?.trackRepeat?.value?.let { out.put("repeatMode", it.name) }
+            SongPlayer.currentState()?.keptRepeat?.let { out.put("repeatMode", it.name) }
             out.put("queueSize", snap?.queueSize ?: 0)
             out.put("positionMs", SongPlayer.getCurrentPosition().coerceAtLeast(0L))
+            out.put("rate", SongPlayer.getPlaybackSpeed().toDouble())
             out.put("durationMs", SongPlayer.getDuration().coerceAtLeast(0L))
             out.put("source", SongPlayer.currentSource)
             out.put("quality", SongPlayer.currentQuality)

@@ -24,6 +24,7 @@ import com.music.spotui.data.entity.ArtistsModel
 import com.music.spotui.data.entity.HomeItem
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.di.SongPlayer
+import com.music.spotui.library.FirstArtists
 import com.music.spotui.local.PlaylistFiles
 import com.music.spotui.podcast.Podcasts
 import java.time.Instant
@@ -55,6 +56,7 @@ private fun isoToEpochMillis(value: String?): Long? {
 internal fun SpotifyTrack.toSongModel(context: Context): SongsModel {
     if (isLocal) localFileSong(context, uri.orEmpty())?.let { return it }
     Podcasts.songOf(this)?.let { return it }
+    FirstArtists.note(context, this)
     val singer = artists.joinToString(", ") { it.name }
     return SongsModel(
         id = stableId("track:$id"),
@@ -67,8 +69,12 @@ internal fun SpotifyTrack.toSongModel(context: Context): SongsModel {
         explicit = explicit,
         durationMs = durationMs,
         spotifyPlayable = isPlayable,
+        albumPlace = albumPlace,
     )
 }
+
+/** The place on the album as [SongsModel.albumPlace] keeps it. */
+internal val SpotifyTrack.albumPlace: Int get() = trackNumber?.let { (discNumber ?: 1) * 1000 + it } ?: 0
 
 /** The row of the local file with the address [uri], with the picture of the copy on this phone. */
 private fun localFileSong(context: Context, uri: String): SongsModel? =

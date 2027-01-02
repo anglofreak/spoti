@@ -21,6 +21,7 @@ import com.music.spotui.plugin.host.binding.PluginBindingManager
 import com.music.spotui.plugin.host.conditions.DeviceConditionsProvider
 import com.music.spotui.plugin.host.discovery.DiscoveredPlugin
 import com.music.spotui.plugin.host.discovery.PluginCatalog
+import com.music.spotui.plugin.host.match.RecordingIdentity
 import com.music.spotui.plugin.host.registry.ProviderCandidate
 import com.music.spotui.plugin.host.registry.ProviderCapability
 import com.music.spotui.plugin.host.registry.ProviderDefaults
@@ -165,10 +166,10 @@ internal class PrefetchOffers(
         urgent: Boolean,
     ) {
         for (builtIn in builtIns) {
-            val wanted = tracks.filterNot { memory.isKnownUnavailable(builtIn.id, it) }
+            val wanted = tracks.filterNot { memory.isKnownUnavailable(builtIn.id, it) || memory.hasOnlyOtherVersion(builtIn.id, it) }
             if (wanted.isEmpty()) continue
             launch {
-                runCatching { builtIn.provider.prefetchHints(wanted, urgent) }
+                runCatching { builtIn.provider.prefetchHints(wanted.map(RecordingIdentity::forSource), urgent) }
             }
         }
     }
@@ -234,10 +235,11 @@ internal class PrefetchOffers(
             val media = session.mediaSource
             // The extension may have taken a while to start.
             if (media != null && providerHint.tracks.isNotEmpty() && hint.epoch > endedEpoch) {
+                val offered = providerHint.copy(tracks = providerHint.tracks.map(RecordingIdentity::forSource))
                 if (session.discovered.apiVersion >= 2 && session.pluginInfo.apiVersion >= 2) {
-                    media.prefetchWithConditions(providerHint, providerHint.extras)
+                    media.prefetchWithConditions(offered, offered.extras)
                 } else {
-                    media.prefetchHints(providerHint)
+                    media.prefetchHints(offered)
                 }
             }
             PluginHostResult.Success(Unit)
@@ -291,7 +293,7 @@ internal class PrefetchOffers(
         val now = clockMs()
         val kept = hint.tracks.filterIndexed { index, track ->
             val position = index + firstPosition(hint, next)
-            if (memory.isKnownUnavailable(pluginId, track)) return@filterIndexed false
+            if (memory.isKnownUnavailable(pluginId, track) || memory.hasOnlyOtherVersion(pluginId, track)) return@filterIndexed false
             val earlier = deliveredHints[deliveredKey(pluginId, hint.sourceContext, track)]
             val repeated = earlier != null &&
                 now - earlier.atMs in 0 until PREFETCH_HINT_REPEAT_MS &&

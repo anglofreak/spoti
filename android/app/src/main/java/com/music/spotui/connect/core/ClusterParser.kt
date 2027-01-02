@@ -59,6 +59,11 @@ data class ClusterPlayer(
     val shuffle: Boolean = false,
     val previous: List<String> = emptyList(),
     val next: List<String> = emptyList(),
+    /** How fast it plays: 1 is the normal speed. */
+    val speed: Float = 1f,
+    /** The entry ids of [previous] and [next] in the device's list, "" where it names none. A jump to one needs its id. */
+    val previousUids: List<String> = emptyList(),
+    val nextUids: List<String> = emptyList(),
 ) {
     /**
      * The same playback with its time in this phone's clock. [serverNowMs] is the service's time of
@@ -70,7 +75,7 @@ data class ClusterPlayer(
 
     /** The position at [nowEpochMs]; a paused song stays where it is. */
     fun positionAt(nowEpochMs: Long): Long {
-        val moved = if (playing && timestampMs > 0L) (nowEpochMs - timestampMs).coerceAtLeast(0L) else 0L
+        val moved = if (playing && timestampMs > 0L) ((nowEpochMs - timestampMs).coerceAtLeast(0L) * speed).toLong() else 0L
         val position = positionMs + moved
         return if (durationMs > 0L) position.coerceAtMost(durationMs) else position
     }
@@ -254,6 +259,8 @@ object ClusterParser {
     private fun parsePlayer(state: JsonValue.Obj?): ClusterPlayer? {
         if (state == null) return null
         val options = state.optObject("options")
+        val previous = tracks(state.optArray("prev_tracks"))
+        val next = tracks(state.optArray("next_tracks"))
         return ClusterPlayer(
             trackUri = state.optObject("track")?.optStringOrNull("uri")?.takeIf { it.isNotEmpty() },
             contextUri = state.optStringOrNull("context_uri")?.takeIf { it.isNotEmpty() },
@@ -263,14 +270,22 @@ object ClusterParser {
             timestampMs = state.optLong("timestamp", 0L).coerceAtLeast(0L),
             durationMs = state.optLong("duration", 0L).coerceAtLeast(0L),
             shuffle = options?.optBoolean("shuffling_context", false) ?: false,
-            previous = trackUris(state.optArray("prev_tracks")),
-            next = trackUris(state.optArray("next_tracks")),
+            previous = previous.map { it.first },
+            next = next.map { it.first },
+            speed = speedOf(state.optDouble("playback_speed")),
+            previousUids = previous.map { it.second },
+            nextUids = next.map { it.second },
         )
     }
 
-    private fun trackUris(tracks: JsonValue.Arr?): List<String> =
+    /** A paused song names 0 as its speed. */
+    private fun speedOf(named: Double): Float = named.toFloat().takeIf { it in 0.1f..10f } ?: 1f
+
+    /** The URI and the entry id of each song or episode in [tracks]. */
+    private fun tracks(tracks: JsonValue.Arr?): List<Pair<String, String>> =
         tracks?.items.orEmpty().mapNotNull { item ->
-            (item as? JsonValue.Obj)?.optStringOrNull("uri")?.takeIf { TrackUri.itemId(it) != null }
+            val track = item as? JsonValue.Obj
+            track?.optStringOrNull("uri")?.takeIf { TrackUri.itemId(it) != null }?.let { it to track.optStringOrNull("uid").orEmpty() }
         }
 
     private fun parseProtoClusterUpdate(proto: ByteArray): ClusterDelta {
@@ -287,6 +302,7 @@ object ClusterParser {
                 is WireField.Varint -> if (field.number == 2) {
                     reason = updateReasonName(field.value)
                 }
+                is WireField.Fixed64 -> Unit
             }
         }
         return parseProtoCluster(clusterFieldBytes, reason, changed)
@@ -339,16 +355,19 @@ object ClusterParser {
     }
 
     /**
-     * `PlayerState`: 1 timestamp, 2 context_uri, 7 track, 10 position_as_of_timestamp, 11 duration,
+     * `PlayerState`: 1 timestamp, 2 context_uri, 7 track, 9 playback_speed, 10 position_as_of_timestamp, 11 duration,
      * 12 is_playing, 13 is_paused, 16 options (1 shuffle), 19 prev_tracks, 20 next_tracks. A track
-     * names its URI in field 1.
+     * names its URI in field 1 and its entry id in field 2.
      */
     private fun parseProtoPlayer(state: ByteArray): ClusterPlayer {
         val fields = ProtoReader.decodeFields(state)
         fun number(n: Int): Long = (fields.firstOrNull { it.number == n && it is WireField.Varint } as? WireField.Varint)?.value ?: 0L
         fun bytes(n: Int): ByteArray? = (fields.firstOrNull { it.number == n && it is WireField.Bytes } as? WireField.Bytes)?.value
-        fun uris(n: Int): List<String> = fields.filterIsInstance<WireField.Bytes>().filter { it.number == n }
-            .mapNotNull { ProtoReader.findString(it.value, 1)?.takeIf { uri -> TrackUri.itemId(uri) != null } }
+        fun tracks(n: Int): List<Pair<String, String>> = fields.filterIsInstance<WireField.Bytes>().filter { it.number == n }.mapNotNull {
+            ProtoReader.findString(it.value, 1)?.takeIf { uri -> TrackUri.itemId(uri) != null }?.let { uri -> uri to ProtoReader.findString(it.value, 2).orEmpty() }
+        }
+        val previous = tracks(19)
+        val next = tracks(20)
         val shuffle = ProtoReader.decodeFields(bytes(16)).any { it is WireField.Varint && it.number == 1 && it.value != 0L }
         return ClusterPlayer(
             trackUri = ProtoReader.findString(bytes(7), 1)?.takeIf { it.isNotEmpty() },
@@ -358,8 +377,11 @@ object ClusterParser {
             timestampMs = number(1).coerceAtLeast(0L),
             durationMs = number(11).coerceAtLeast(0L),
             shuffle = shuffle,
-            previous = uris(19),
-            next = uris(20),
+            previous = previous.map { it.first },
+            next = next.map { it.first },
+            speed = speedOf(fields.firstNotNullOfOrNull { (it as? WireField.Fixed64)?.takeIf { f -> f.number == 9 } }?.let { Double.fromBits(it.bits) } ?: 1.0),
+            previousUids = previous.map { it.second },
+            nextUids = next.map { it.second },
         )
     }
 

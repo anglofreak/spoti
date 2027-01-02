@@ -520,6 +520,11 @@ public final class FeedSnapshotCache {
         }
     }
 
+    /** Whether the stored rows of [playlistId] are its first ones only. */
+    public synchronized boolean isPlaylistIncomplete(String key, String playlistId) {
+        return matches(key) && SnapshotIndex.isIncomplete(index, SnapshotParts.playlistKey(playlistId));
+    }
+
     public synchronized void invalidatePlaylist(String key, String playlistId) {
         savePlaylistMeta(key, playlistId, 0L, "", false);
     }

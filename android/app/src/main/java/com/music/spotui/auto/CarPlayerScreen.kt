@@ -87,13 +87,15 @@ class CarPlayerScreen(carContext: CarContext, link: CarLink) : CarScreen(carCont
         /**
          * Shows the player one step above the tabs. Screens opened from the tabs are closed
          * first, so a pick from a deep list never reaches the car's limit on screens; nothing
-         * changes when the player is already on top.
+         * changes when the player is already on top. The lyrics open above the player when the
+         * listener left them open the last time.
          */
         fun show(carContext: CarContext, link: CarLink) {
             val screens = carContext.getCarService(ScreenManager::class.java)
-            if (screens.top is CarPlayerScreen) return
+            if (screens.top is CarPlayerScreen || screens.top is CarLyricsScreen) return
             screens.popToRoot()
             screens.push(CarPlayerScreen(carContext, link))
+            if (CarLyricsScreen.wanted(carContext)) screens.push(CarLyricsScreen(carContext, link))
         }
     }
 }

@@ -16,9 +16,11 @@ import android.graphics.BitmapFactory;
 import android.os.Handler;
 import android.os.Looper;
 import android.widget.ImageView;
+import com.music.spotui.lyrics.studio.StudioLyricsViewKt;
 import com.music.spotui.threads.Workers;
 import java.lang.ref.WeakReference;
 import java.util.concurrent.ExecutorService;
+import java.util.function.Consumer;
 
 /** Decodes the cover of the song away from the main thread and shows it in the head of the page. */
 final class LyricsCover {
@@ -33,14 +35,17 @@ final class LyricsCover {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ImageView view;
     private final LyricsMeasures measures;
+    private final Consumer<Integer> accent;
     private int generation;
     /** The cover that is shown, or null while the placeholder is. */
     private Decoded shown;
     private String address = "";
 
-    LyricsCover(ImageView view, LyricsMeasures measures) {
+    /** {@code accent} is told the light colour of each cover that is shown, or null when it has none. */
+    LyricsCover(ImageView view, LyricsMeasures measures, Consumer<Integer> accent) {
         this.view = view;
         this.measures = measures;
+        this.accent = accent;
     }
 
     /** Another song is shown, so a cover that is still being decoded comes too late. */
@@ -65,10 +70,11 @@ final class LyricsCover {
         final WeakReference<LyricsCover> ref = new WeakReference<>(this);
         MEDIA_WORK.execute(() -> {
             final Bitmap image = decode(jpeg, side);
+            final Integer colour = image == null ? null : StudioLyricsViewKt.coverAccent(image);
             main.post(() -> {
                 LyricsCover cover = ref.get();
                 if (image == null || cover == null || gen != cover.generation || !cover.view.isAttachedToWindow()) return;
-                Decoded decoded = new Decoded(wanted, image);
+                Decoded decoded = new Decoded(wanted, image, colour);
                 lastDecoded = new WeakReference<>(decoded);
                 cover.show(decoded);
             });
@@ -90,6 +96,7 @@ final class LyricsCover {
     private void show(Decoded cover) {
         shown = cover;
         view.setImageBitmap(cover.image);
+        accent.accept(cover.accent);
     }
 
     /** The picture in {@code jpeg} as a square of {@code side} pixels, or null when it cannot be read. */
@@ -115,10 +122,12 @@ final class LyricsCover {
     private static final class Decoded {
         final String address;
         final Bitmap image;
+        final Integer accent;
 
-        Decoded(String address, Bitmap image) {
+        Decoded(String address, Bitmap image, Integer accent) {
             this.address = address;
             this.image = image;
+            this.accent = accent;
         }
     }
 }

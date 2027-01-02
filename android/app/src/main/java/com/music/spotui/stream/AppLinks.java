@@ -82,6 +82,7 @@ public final class AppLinks {
                     case "liked": nav.navigate(Routes.Liked.INSTANCE.getRoute()); return;
                     case "show": nav.navigate(RoutesKt.showRoute(link.id, "Podcast")); return;
                     case "episode": nav.navigate(RoutesKt.episodeRoute(link.id, "", link.startMs)); return;
+                    case "genre": nav.navigate(RoutesKt.browseRoute("spotify:page:" + link.id, "")); return;
                     case "search": SearchOverlay.openResults(nav, link.id); return;
                     default: break;
                 }

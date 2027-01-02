@@ -15,6 +15,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -125,6 +126,8 @@ internal fun QueueUpcomingRow(
     lifted: Float?,
     handle: Modifier?,
     offlineUnavailable: Boolean,
+    roomNote: String? = null,
+    onMenu: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     Box(
@@ -137,7 +140,9 @@ internal fun QueueUpcomingRow(
             song = song,
             titleColor = Color.White,
             offlineUnavailable = offlineUnavailable,
+            roomNote = roomNote,
             leading = { if (checked != null) CheckCircle(checked) },
+            onMenu = onMenu,
             onClick = onClick,
         ) {
             if (handle != null) {
@@ -163,14 +168,16 @@ internal fun queueMoves(at: Int, size: Int, move: (to: Int) -> Unit): List<Custo
     if (at in 0 until size - 1) add(CustomAccessibilityAction(Lang.t("Move down")) { move(at + 1); true })
 }
 
-/** A song of the queue. [playing] is null for a song that is not the current one. */
+/** A song of the queue. [playing] is null for a song that is not the current one; a long press calls [onMenu]. */
 @Composable
 internal fun QueueTrackRow(
     song: SongsModel,
     titleColor: Color,
     playing: Boolean? = null,
     offlineUnavailable: Boolean = false,
+    roomNote: String? = null,
     leading: @Composable () -> Unit = {},
+    onMenu: (() -> Unit)? = null,
     onClick: (() -> Unit)? = null,
     trailing: @Composable () -> Unit,
 ) {
@@ -180,7 +187,7 @@ internal fun QueueTrackRow(
         modifier = Modifier
             .fillMaxWidth()
             .height(queueRowHeight())
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(if (onClick != null || onMenu != null) Modifier.combinedClickable(onLongClick = onMenu) { onClick?.invoke() } else Modifier)
             .padding(start = 16.dp),
     ) {
         leading()
@@ -205,8 +212,13 @@ internal fun QueueTrackRow(
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 3.dp)) {
                 if (song.explicit) ExplicitMark()
-                if (song.singer.isNotBlank()) {
-                    Text(Lang.name(song.singer), color = QueueMuted, fontSize = 14.sp, lineHeight = ArtistLine, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val subtitle = when {
+                    !roomNote.isNullOrBlank() && song.singer.isNotBlank() -> "${Lang.name(song.singer)} • $roomNote"
+                    !roomNote.isNullOrBlank() -> roomNote
+                    else -> Lang.name(song.singer)
+                }
+                if (subtitle.isNotBlank()) {
+                    Text(subtitle, color = QueueMuted, fontSize = 14.sp, lineHeight = ArtistLine, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

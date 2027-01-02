@@ -264,6 +264,13 @@ internal fun DrawScope.drawPartIcon(part: Part) {
             drawLine(white, Offset(w * 0.1f, w * 0.34f), Offset(w * 0.9f, w * 0.34f), w * 0.2f, StrokeCap.Round)
             drawLine(white.copy(alpha = 0.6f), Offset(w * 0.1f, w * 0.68f), Offset(w * 0.6f, w * 0.68f), w * 0.12f, StrokeCap.Round)
         }
+        Part.LYRICS -> {
+            // One line of words, sung up to its middle, between two shorter ones.
+            drawLine(white.copy(alpha = 0.5f), Offset(w * 0.1f, w * 0.18f), Offset(w * 0.6f, w * 0.18f), w * 0.1f, StrokeCap.Round)
+            drawLine(white.copy(alpha = 0.5f), Offset(w * 0.1f, w * 0.5f), Offset(w * 0.9f, w * 0.5f), w * 0.2f, StrokeCap.Round)
+            drawLine(white, Offset(w * 0.1f, w * 0.5f), Offset(w * 0.5f, w * 0.5f), w * 0.2f, StrokeCap.Round)
+            drawLine(white.copy(alpha = 0.5f), Offset(w * 0.1f, w * 0.82f), Offset(w * 0.7f, w * 0.82f), w * 0.1f, StrokeCap.Round)
+        }
         Part.SHAPES -> drawRoundRect(white, Offset(w * 0.1f, w * 0.1f), Size(w * 0.8f, w * 0.8f), CornerRadius(w * 0.28f), style = stroke)
         Part.MINI -> {
             drawRoundRect(white, Offset(w * 0.04f, w * 0.26f), Size(w * 0.92f, w * 0.48f), CornerRadius(w * 0.14f), style = stroke)

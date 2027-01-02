@@ -91,7 +91,8 @@ internal fun startingBarLevels(elapsedMs: Long): FloatArray = FloatArray(5) { ba
  * indicator uses live playback measurements when they are fresh, the
  * provider beat timeline when there are none, and a deterministic synthetic
  * pattern until that is loaded. The title is a single line by default; a [maxLines]
- * value of zero selects that default, matching the shipped call convention.
+ * value of zero selects that default, matching the shipped call convention. The line of the
+ * song that plays is moved through its place when it is longer than that.
  */
 @Composable
 fun BeatReactiveTrackTitle(
@@ -106,6 +107,7 @@ fun BeatReactiveTrackTitle(
     modifier: Modifier = Modifier,
     playingColor: Color = Color.Unspecified,
     maxLines: Int = 1,
+    lineHeight: TextUnit = TextUnit.Unspecified,
 ) {
     val activeColor = if (playingColor == Color.Unspecified) ZiroRed else playingColor
     // Hardly any row of a list is ever the current one, so the indicator and its motion are built
@@ -115,7 +117,7 @@ fun BeatReactiveTrackTitle(
     if (isCurrent) used[0] = true
     val shownColor = if (isCurrent) activeColor else color
     if (!used[0]) {
-        TitleText(text, modifier.fillMaxWidth(), shownColor, fontSize, fontWeight, maxLines)
+        TitleText(text, modifier.fillMaxWidth(), shownColor, fontSize, fontWeight, maxLines, lineHeight)
         return
     }
     Row(
@@ -139,20 +141,22 @@ fun BeatReactiveTrackTitle(
                 Spacer(modifier = Modifier.width(8.dp))
             }
         }
-        TitleText(text, Modifier.weight(1f), shownColor, fontSize, fontWeight, maxLines)
+        val line = Modifier.weight(1f)
+        TitleText(text, if (maxLines <= 1) line.readWhole(text, isCurrent && isPlaying) else line, shownColor, fontSize, fontWeight, maxLines, lineHeight)
     }
 }
 
 @Composable
-private fun TitleText(text: String, modifier: Modifier, color: Color, fontSize: TextUnit, fontWeight: FontWeight?, maxLines: Int) {
+private fun TitleText(text: String, modifier: Modifier, color: Color, fontSize: TextUnit, fontWeight: FontWeight?, maxLines: Int, lineHeight: TextUnit) {
     Text(
         text = Lang.name(text),
         modifier = modifier,
         color = color,
         fontSize = fontSize,
         fontWeight = fontWeight,
+        lineHeight = lineHeight,
         overflow = TextOverflow.Ellipsis,
-        softWrap = false,
+        softWrap = maxLines > 1,
         minLines = 1,
         maxLines = if (maxLines == 0) 1 else maxLines,
     )

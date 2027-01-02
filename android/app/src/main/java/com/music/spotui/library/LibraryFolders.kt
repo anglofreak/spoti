@@ -23,6 +23,7 @@ import com.music.spotui.data.api.HomeCache
 import com.music.spotui.data.api.SnapshotEdits
 import com.music.spotui.data.api.SpotifyTokenProvider
 import com.music.spotui.data.cache.AccountLists
+import com.music.spotui.smart.SmartPlaylists
 import com.music.spotui.stream.Lang
 import com.music.spotui.update.AppNotice
 import kotlinx.coroutines.CancellationException
@@ -321,11 +322,15 @@ object LibraryFolders {
      */
     fun create(context: Context, name: String, inside: List<String> = emptyList(), into: String? = null): String {
         val id = SpotifyFolders.newId()
-        val uris = inside.map { playlistUri(it) }
-        change(context, { FolderTree.created(it, id, name, uris) }, "Couldn't create the folder") {
+        val (smart, lists) = inside.partition { SmartPlaylists.isSmart(it) }
+        val uris = lists.map { playlistUri(it) }
+        val before = if (smart.isEmpty()) emptyList() else SmartPlaylists.all(context).filter { it.id in smart }
+        val takeBack = { before.forEach { moveSmart(context, listOf(it.id), it.folder) } }
+        change(context, { FolderTree.created(it, id, name, uris) }, "Couldn't create the folder", onFailure = takeBack) {
             apply(SpotifyFolders.create(id, name, uris, System.currentTimeMillis()))
         }
         fresh = fresh + id
+        moveSmart(context, smart, id)
         if (into != null) moveFolder(context, id, into)
         return id
     }
@@ -340,7 +345,10 @@ object LibraryFolders {
 
     /** Deletes the folder [id] and keeps what is in it, at the level the folder was. */
     fun dissolve(context: Context, id: String) {
-        change(context, { FolderTree.dissolved(it, id) }, "Couldn't delete the folder") {
+        val parent = tree.folder(id)?.parent
+        val smart = SmartPlaylists.all(context).filter { it.folder == id }.map { it.id }
+        moveSmart(context, smart, parent)
+        change(context, { FolderTree.dissolved(it, id) }, "Couldn't delete the folder", onFailure = { moveSmart(context, smart, id) }) {
             apply(listOf(SpotifyFolders.remove(listOf(SpotifyFolders.startUri(id), SpotifyFolders.endUri(id)))))
         }
     }
@@ -349,7 +357,8 @@ object LibraryFolders {
     fun deleteAll(context: Context, id: String) {
         val app = context.applicationContext
         val account = HomeCache.scope(app)
-        val inside = tree.playlistsIn(id)
+        val smart = SmartPlaylists.all(app).filter { it.folder.isNotEmpty() && tree.isWithin(it.folder, id) }.map { it.id }
+        val inside = tree.playlistsIn(id) + smart
         leaving = leaving + inside
         change(context, { FolderTree.deleted(it, id) }, "Couldn't delete the folder", onFailure = { leaving = leaving - inside }) {
             // The positions are read just before the change, and the change names the revision they
@@ -359,6 +368,7 @@ object LibraryFolders {
             apply(listOf(SpotifyFolders.removeRange(range.first, range.last - range.first + 1)), list.revision)
             SnapshotEdits.editLibrary(app, account) { entries -> entries.filterNot { it.isPlaylist && it.spotifyId in inside } }
             SnapshotEdits.libraryChanged()
+            smart.forEach { SmartPlaylists.delete(app, it) }
         }
     }
 
@@ -382,9 +392,22 @@ object LibraryFolders {
 
     /** Moves the playlist [playlistId] into the folder [into], or out of its folder when null. */
     fun movePlaylist(context: Context, playlistId: String, into: String?) {
+        if (SmartPlaylists.isSmart(playlistId)) return moveSmart(context, listOf(playlistId), into)
         val uri = tree.uris.firstOrNull { it.endsWith(":playlist:$playlistId") } ?: playlistUri(playlistId)
         change(context, { FolderTree.movedPlaylist(it, uri, into) }, "Couldn't move the playlist") {
             apply(listOf(if (into == null) SpotifyFolders.moveOut(listOf(uri)) else SpotifyFolders.moveInto(into, listOf(uri))))
+        }
+    }
+
+    /** One thread at a time, so that a move that is taken back never overtakes the move itself. */
+    private val smartMoves = Dispatchers.IO.limitedParallelism(1)
+
+    /** Files the smart playlists [ids] under the folder [into]. They lie on this phone only, so the account hears nothing of it. */
+    private fun moveSmart(context: Context, ids: List<String>, into: String?) {
+        if (ids.isEmpty()) return
+        val app = context.applicationContext
+        scope.launch(smartMoves) {
+            for (id in ids) SmartPlaylists.update(app, id) { it.copy(folder = into.orEmpty()) }
         }
     }
 

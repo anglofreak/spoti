@@ -69,9 +69,9 @@ data class AutomixPlan(
  * audible music is cut from the end of the outgoing song, and tempos are compared after folding
  * them into the same octave. Without tempo match neither song changes speed, so a beat-aligned
  * blend is only chosen when the tempos match closely enough that the beats drift apart by at most
- * [MAX_BEAT_DRIFT_MS] over the blend. With tempo match the incoming song may play up to
- * [Transitions.MAX_TEMPO_CHANGE] faster or slower during the blend, so its beats stay on the
- * outgoing song's beats.
+ * [MAX_BEAT_DRIFT_MS] over the blend. With tempo match the incoming song may play a little
+ * faster or slower during the blend ([MixWishes.tempoRange]), so its beats stay on the outgoing
+ * song's beats.
  */
 object AutomixPlanner {
     /** Longest blend when the Crossfade setting is off. */
@@ -105,10 +105,11 @@ object AutomixPlanner {
     /**
      * Plans the blend from [outgoing] (a song of [durationMs]) into [incoming], with blends no
      * longer than [maxFadeMs]. Returns null when the outgoing song's ending is not known yet; the
-     * live rule ([liveFade]) is used then. With [tempoMatch] the incoming song may change speed
-     * by up to [Transitions.MAX_TEMPO_CHANGE] so the two songs blend on the beat.
+     * live rule ([liveFade]) is used then. The [wishes] of the listener decide how much the
+     * incoming song may change speed so the two songs blend on the beat, how long a blend is for
+     * these two edges, and whether abrupt edges get a long blend too.
      */
-    fun plan(outgoing: TrackShape?, incoming: TrackShape?, durationMs: Long, maxFadeMs: Int, tempoMatch: Boolean = false): AutomixPlan? {
+    fun plan(outgoing: TrackShape?, incoming: TrackShape?, durationMs: Long, maxFadeMs: Int, wishes: MixWishes = MixWishes()): AutomixPlan? {
         if (outgoing == null || durationMs <= 0 || maxFadeMs <= 0) return null
         val ending = ending(outgoing, durationMs) ?: return null
         val opening = incoming?.let { opening(it) }
@@ -117,11 +118,13 @@ object AutomixPlanner {
         val outroMs = ending.contentEndMs - ending.outroStartMs
         val introMs = opening?.let { it.introEndMs - it.audibleStartMs } ?: 0L
         var style = AutomixStyle.SMOOTH
-        var fade = maxOf(outroMs, introMs).coerceIn(minFade.toLong(), maxFade.toLong()).toInt()
+        var fade = (maxOf(outroMs, introMs) * wishes.length).toLong().coerceIn(minFade.toLong(), maxFade.toLong()).toInt()
         if (outroMs < SOFT_EDGE_MS && introMs < SOFT_EDGE_MS) {
             style = AutomixStyle.QUICK
-            fade = minOf(maxFade, QUICK_FADE_MS)
+            fade = minOf(maxFade, (QUICK_FADE_MS * wishes.length).toInt())
         }
+        // Two songs that always play together do so for most of the longest blend.
+        if (wishes.always) fade = maxOf(fade, maxFade * 3 / 4)
 
         // A beat-aligned blend when both tempos are clear and close.
         val outBpm = outgoing.bpm.toDouble()
@@ -134,7 +137,7 @@ object AutomixPlanner {
         ) {
             val aligned = AutomixTempo.alignTempoOctave(outBpm, inBpm)
             var ratio = aligned / outBpm
-            if (tempoMatch && abs(1 - ratio) > 0.002 && abs(1 - ratio) <= Transitions.MAX_TEMPO_CHANGE) {
+            if (abs(1 - ratio) > 0.002 && abs(1 - ratio) <= wishes.tempoRange) {
                 // The incoming song plays at the outgoing song's tempo, so the beats do not drift.
                 speed = (outBpm / aligned).toFloat()
                 ratio = 1.0
@@ -142,10 +145,11 @@ object AutomixPlanner {
             val longest = if (abs(1 - ratio) < 1e-6) Double.MAX_VALUE else MAX_BEAT_DRIFT_MS / abs(1 - ratio)
             beatMs = 60_000.0 / outBpm
             if (longest >= minOf(minFade.toDouble(), beatMs * 4)) {
-                val wanted = if (style == AutomixStyle.QUICK) minOf(maxFade.toDouble(), beatMs * 16) else fade.toDouble()
+                val wanted = if (style == AutomixStyle.QUICK) minOf(maxFade.toDouble(), beatMs * 16 * wishes.length) else fade.toDouble()
                 val limit = minOf(wanted, longest, maxFade.toDouble())
                 val beats = floor(limit / beatMs).toInt()
-                if (beats >= 2) {
+                // Songs that always play together do so for the whole blend, on the beat or not.
+                if (beats >= 2 && (!wishes.always || limit >= wanted)) {
                     val whole = if (beats >= 4) beats - beats % 4 else beats
                     fade = (whole * beatMs).roundToLong().toInt()
                     style = AutomixStyle.BEAT

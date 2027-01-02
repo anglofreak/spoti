@@ -17,6 +17,7 @@
 
 package com.music.spotui.video
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
@@ -37,11 +38,16 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
@@ -67,14 +73,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.music.spotui.audio.OutputVolumeNotice
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.stream.Lang
+import com.music.spotui.ui.podcast.EpisodeFullscreen
 import com.music.spotui.ui.screens.MusicVideoSurface
 import com.music.spotui.ui.screens.VideoCornerControls
 import com.music.spotui.ui.screens.VideoQualityDialog
+import com.music.spotui.ui.theme.SpotuiTheme
+import com.music.spotui.ui.window.drawBehindSystemBars
 
 /**
  * The music video on the whole screen, in landscape. It shows the same picture as Now Playing
@@ -88,13 +97,22 @@ class MusicVideoActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        WindowCompat.setDecorFitsSystemWindows(window, false)
+        // The picture stands in the middle of the screen, whichever side the camera is on.
+        window.drawBehindSystemBars()
         WindowInsetsControllerCompat(window, window.decorView).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             hide(WindowInsetsCompat.Type.systemBars())
         }
-        setContent { FullscreenVideo(onExit = { finish() }) }
+        setContent {
+            SpotuiTheme {
+                val episode = MusicVideoMode.active?.takeIf { it.episode != null && it.showsPicture }
+                if (episode != null) EpisodeFullscreen(episode, onExit = { finish() }) else FullscreenVideo(onExit = { finish() })
+            }
+        }
     }
+
+    @SuppressLint("RestrictedApi")
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean = OutputVolumeNotice.onKey(window, event) || super.dispatchKeyEvent(event)
 
     companion object {
         /** Opens the full-screen player for the video that plays now. */
@@ -159,7 +177,8 @@ private fun FullscreenVideo(onExit: () -> Unit) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.65f), Color.Transparent, Color.Black.copy(alpha = 0.7f)))),
+                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.65f), Color.Transparent, Color.Black.copy(alpha = 0.7f))))
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(horizontal = 28.dp, vertical = 18.dp),

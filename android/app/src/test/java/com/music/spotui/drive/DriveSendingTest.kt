@@ -134,15 +134,18 @@ class DriveSendingTest {
     private fun id(name: String) = name.padEnd(22, 'x')
 
     /** The song [name] as the phone holds it in full after it was played, from a source that was slow. */
-    private fun played(name: String, bytes: Int, waitedMs: Long = 5_000L, provider: String = ProviderDefaults.YOUTUBE_ID) {
-        val key = PlaybackCache.extensionKey(provider, "HIGH", "spotify:track:${id(name)}", "asset")
+    private fun played(
+        name: String, bytes: Int, waitedMs: Long = 5_000L, provider: String = ProviderDefaults.YOUTUBE_ID,
+        explicit: Boolean = false, checked: Boolean = explicit,
+    ) {
+        val key = PlaybackCache.extensionKey(provider, "HIGH", "spotify:track:${id(name)}", "asset", explicit = checked)
         val hole = cache.startReadWrite(key, 0L, bytes.toLong())
         val file = cache.startFile(key, 0L, bytes.toLong())
         file.writeBytes(ByteArray(bytes))
         cache.commitFile(file, bytes.toLong())
         cache.releaseHoleSpan(hole)
-        PlaybackCache.recordContentLength(context, key, bytes.toLong())
-        val song = DriveCopies.song(id(name), name, "Ada", "First", "", 180_000, explicit = false)
+        PlaybackCache.recordStreamMetadata(context, key, bytes.toLong())
+        val song = DriveCopies.song(id(name), name, "Ada", "First", "", 180_000, explicit = explicit)
         File(context.filesDir, "cached-songs.json").writeText(JSONArray().put(CachedSongIndex.toJson(song)).toString())
         ReflectionHelpers.setField(CachedSongIndex, "songs", null)
         DriveSongs.waited(context, id(name), provider, waitedMs)
@@ -168,6 +171,20 @@ class DriveSendingTest {
     private fun inDrive() = drive.files.values.filter { it.marks.optString("kind") == "song" }.map { it.marks.getString("track").trimEnd('x') }
 
     private fun send() = DriveSongs.send(context, api) { false }
+
+    /** The unchecked copy of an explicit song on the phone may be the clean version; the checked one takes its place in Drive. */
+    @Test
+    fun onlyTheCheckedCopyOfAnExplicitSongIsSent() {
+        played("new", 1_000, explicit = true, checked = false)
+        send()
+        assertEquals(emptyList<String>(), inDrive())
+        sentByAnotherPhone("new")
+        DriveSongs.refresh(context, api)
+        played("new", 1_000, explicit = true)
+        repeat(2) { send() }
+        assertEquals(listOf("new"), inDrive())
+        assertEquals(PlaybackCache.rulesOf(ProviderDefaults.YOUTUBE_ID, explicit = true), DriveCopies.all(context).single().name.rules)
+    }
 
     @Test
     fun aPlayedSongIsSentOnce() {

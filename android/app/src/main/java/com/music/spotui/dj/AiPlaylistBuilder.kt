@@ -16,6 +16,7 @@ import android.util.Log
 import com.metrolist.spotify.Spotify
 import com.metrolist.spotify.models.SpotifyTrack
 import com.music.spotui.data.api.SpotifyTokenProvider
+import com.music.spotui.library.Offered
 import com.music.spotui.stream.Lang
 import com.music.spotui.update.ShownError
 import java.text.Normalizer
@@ -293,11 +294,11 @@ object AiPlaylistBuilder {
         val seeds = (previous?.picks.orEmpty().take(3).map { it.toTrack() } + hits.take(5) + library.take(4).map { it.track })
             .distinctBy { it.sid }.take(7)
         val searched = async(Dispatchers.IO) {
-            withTimeoutOrNull(15_000) { DjSource.search(app, request) }.orEmpty()
+            Offered.among(app, withTimeoutOrNull(15_000) { DjSource.search(app, request) }.orEmpty()) { it.sid }
                 .filter { it.usable() && taste?.familiar(it.sid) != true }
                 .map { it.toPick(false, "Matches your request") }
         }
-        val related = similar(seeds, emptyList(), taste, settings, 80, newOnly = true, perArtistLimit = 3)
+        val related = similar(app, seeds, emptyList(), taste, settings, 80, newOnly = true, perArtistLimit = 3)
         (searched.await().take(15) + related).distinctBy { it.id }.take(90)
     }
 
@@ -324,7 +325,7 @@ object AiPlaylistBuilder {
         progress("Reading your listening")
         val taste = taste(app)
         val liked = liked(app)
-        val library = libraryEntries(taste, liked)
+        val library = Offered.among(app, libraryEntries(taste, liked)) { it.track.sid }
         val llm = DjLlm(settings)
         return if (llm.usable()) {
             buildWithModel(app, llm, settings, engine, taste, library, request, previous, feedback, target, mix, progress)
@@ -412,7 +413,7 @@ object AiPlaylistBuilder {
             progress("Adding new songs like these")
             val seedIdx = plan.optJSONArray("seeds").ints().filter { it in library.indices }
             val seeds = (seedIdx.map { library[it].track } + picks.map { it.toTrack() }).distinctBy { it.sid }.take(5)
-            val fresh = similar(seeds, picks + spare, taste, settings, target - picks.size, newOnly = true)
+            val fresh = similar(app, seeds, picks + spare, taste, settings, target - picks.size, newOnly = true)
             picks = interleave(picks, fresh)
         }
         if (picks.size < target) picks = picks + spare.take(target - picks.size)
@@ -489,7 +490,8 @@ object AiPlaylistBuilder {
         }.awaitAll()
         val ids = HashSet<String>()
         val perArtist = HashMap<String, Int>()
-        results.filterNotNull().filter { pick ->
+        // A request for nothing but songs of a listed artist gets them.
+        Offered.among(app, results.filterNotNull(), asItIs = true) { it.id }.filter { pick ->
             (settings.explicitOk() || !pick.explicit) &&
                 taste?.banned(pick.id) != true &&
                 ids.add(pick.id) &&
@@ -564,6 +566,7 @@ object AiPlaylistBuilder {
 
     /** Tracks the catalog recommends next to [seeds], ranked by the listener's taste model. */
     private suspend fun similar(
+        app: Context,
         seeds: List<DjTrack>,
         have: List<AiPick>,
         taste: DjTaste?,
@@ -575,7 +578,7 @@ object AiPlaylistBuilder {
         if (needed <= 0 || seeds.isEmpty()) return@coroutineScope emptyList()
         val lists = seeds.map { seed ->
             async(Dispatchers.IO) {
-                seed to (withTimeoutOrNull(12_000) { Spotify.recommendedTracks(seed.sid).getOrNull() }.orEmpty())
+                seed to Offered.of(app, withTimeoutOrNull(12_000) { Spotify.recommendedTracks(seed.sid).getOrNull() }.orEmpty())
             }
         }.awaitAll()
         val taken = have.map { it.id }.toHashSet()
@@ -635,10 +638,10 @@ object AiPlaylistBuilder {
         val searched = withContext(Dispatchers.IO) { DjSource.search(app, request) }
             .filter { it.usable() && (settings.explicitOk() || !it.explicit) }
             .map { it.toPick(taste?.familiar(it.sid) == true, "Matches your request") }
-        val picks = (fromLibrary + searched).distinctBy { it.id }.toMutableList()
+        val picks = Offered.among(app, (fromLibrary + searched).distinctBy { it.id }, asItIs = true) { it.id }.toMutableList()
         if (picks.size < target) {
             progress("Filling gaps from similar songs")
-            picks += similar(picks.take(4).map { it.toTrack() }, picks, taste, settings, target - picks.size)
+            picks += similar(app, picks.take(4).map { it.toTrack() }, picks, taste, settings, target - picks.size)
         }
         val ordered = spaceArtists(picks.take(target))
         if (ordered.isEmpty()) throw ShownError(Lang.t("Nothing matched that request. Connect an AI model in DJ settings for smarter playlists."))

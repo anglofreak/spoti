@@ -107,12 +107,15 @@ internal class CacheWrites {
             .setPosition(0L)
             .setLength(if (target.isWhole) WHOLE_SONG else target.bytes)
             .build()
-        val writer = CacheWriter(source, spec, temporaryBuffer(context), null)
+        // The writer learns where the stream ends when the source tells it or when it has read all of
+        // it. That is the length of the stream, however much of it the cache took.
+        var end = C.LENGTH_UNSET.toLong()
+        val writer = CacheWriter(source, spec, temporaryBuffer(context)) { requestLength, _, _ -> end = requestLength }
         running[writer] = job
         val started = System.nanoTime()
         try {
             writer.cache()
-            written(context, job, target, sourceName, (System.nanoTime() - started) / 1_000_000L)
+            written(context, job, target, end, sourceName, (System.nanoTime() - started) / 1_000_000L)
         } catch (_: InterruptedIOException) {
             // Another song is needed first; what was copied so far stays in the cache.
         } finally {
@@ -121,17 +124,17 @@ internal class CacheWrites {
         }
     }
 
-    private fun written(context: Context, job: PrefetchJob, target: CacheTarget, sourceName: String?, ms: Long) {
+    private fun written(context: Context, job: PrefetchJob, target: CacheTarget, end: Long, sourceName: String?, ms: Long) {
         val cached = PlaybackCache.cachedPrefixBytes(context, target.key)
-        if (target.isWhole && target.length <= 0L && cached > 0L) {
-            PlaybackCache.recordContentLength(context, target.key, cached)
-        }
-        if (PlaybackCache.isFullyCached(context, target.key)) {
+        if (target.isWhole) PlaybackCache.recordReadLength(context, target.key, end)
+        val complete = PlaybackCache.isFullyCached(context, target.key)
+        if (complete) {
             PlaybackCache.evictDuplicateProviders(context, job.trackId, target.key)
             PlaybackCache.notifyCacheUpdated()
         }
         PlaybackCache.scheduleSweep()
-        val what = if (target.isWhole) "whole song" else "intro"
+        // A player that reads the song at the same time keeps the part it writes, so the copy can have a gap.
+        val what = if (!target.isWhole) "intro" else if (complete) "whole song" else "part"
         val via = sourceName?.let { "via $it " }.orEmpty()
         Log.i(PREFETCH_TAG, "cached $what of '${job.song.title}' $via(${job.tier}, ${CacheSettings.format(cached)}) in $ms ms")
     }

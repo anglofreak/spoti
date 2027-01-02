@@ -12,7 +12,7 @@
 package com.music.spotui.podcast
 
 import com.music.spotui.data.entity.SongsModel
-import com.music.spotui.ui.screens.episodeToPlay
+import com.music.spotui.ui.podcast.episodeToPlay
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

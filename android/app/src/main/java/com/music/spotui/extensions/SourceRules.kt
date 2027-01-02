@@ -17,9 +17,10 @@ import com.music.spotui.plugin.host.dispatch.PluginDispatcher
  * The listener's choices for how the source orders are followed, stored in the private
  * preferences `spotishit_source_rules`:
  *
- * - Follow my order exactly: a tap asks the sources strictly one after another
- *   ([PluginDispatcher.strictOrder]). Off by default, so a tap may start a lower source that
- *   already holds the song on the phone, and asks the next source as well after 2 s.
+ * - Follow my order exactly: a tap plays the first source of the order that has the song
+ *   ([PluginDispatcher.strictOrder]); the next one is asked in advance, but waits for its turn. Off
+ *   by default, so a tap may start a lower source that already holds the song on the phone or
+ *   answers sooner.
  * - Find the best quality, for downloads only: every lossless source of the Lossless download
  *   order is asked and the best file is kept (the download search of
  *   [com.music.spotui.stream.PluginProviderBridge]). Off by default, because it takes longer.

@@ -18,6 +18,7 @@ import android.os.Looper;
 import android.util.AtomicFile;
 import android.util.Log;
 import com.music.spotui.data.entity.SongsModel;
+import com.music.spotui.data.preferences.DownloadCacheKt;
 import com.music.spotui.di.SongPlayer;
 import com.music.spotui.lyrics.LyricsImport;
 import com.music.spotui.lyrics.PlayingTrack;
@@ -235,26 +236,29 @@ public final class LyricsEmbed {
         for (Pair<SongsModel, String> entry : DownloadMetadata.savedEntries(context)) {
             try {
                 SongsModel song = entry.getFirst();
-                String id = trackId(song);
-                if (DownloadFolder.isDocument(entry.getSecond())) {
-                    if (id.equals(only) && DownloadFolder.updateLyrics(context, song, entry.getSecond())) updated++;
-                    continue;
-                }
-                File file = new File(entry.getSecond());
-                if (id.isEmpty() || only != null && !only.equals(id) || !file.isFile()) continue;
-                String extension = extension(file, null);
-                if (!AudioLyricsTags.supported(extension)) continue;
+                String id = trackId(song), path = entry.getSecond();
+                boolean document = DownloadFolder.isDocument(path);
+                if (id.isEmpty() || !id.equals(only) && (document || only != null) || !document && !new File(path).isFile()) continue;
                 Payload payload = payload(context, song, id, false);
                 if (payload == null) continue;
                 checked++;
-                String[] existing = AudioLyricsTags.read(file, extension);
-                if (payload.ttml.equals(existing[1]) && payload.lyrics.equals(existing[0])) continue;
-                File saved = MusicFolder.commit(context, song, file, null);
-                if (saved != null) updated++;
+                if (document ? DownloadFolder.updateLyrics(context, song, path) : updateTags(context, song, new File(path), payload)) updated++;
+                // The new file of a song in a chosen folder can have another address.
+                String now = DownloadCacheKt.downloadedPathForQuery(context, song.getUrl());
+                LyricsFile.save(context, now == null ? path : now, payload.lyrics);
             } catch (Throwable error) {
                 Log.w(TAG, "saved lyrics refresh skipped " + error.getClass().getSimpleName());
             }
         }
         if (checked > 0) Log.i(TAG, "saved music lyrics checked=" + checked + " updated=" + updated + (only == null ? "" : " track=" + only));
+    }
+
+    /** Writes the lyrics into the tags of {@code file} when they differ from those in it, and returns whether it was saved again. */
+    private static boolean updateTags(Context context, SongsModel song, File file, Payload payload) throws Exception {
+        String extension = extension(file, null);
+        if (!AudioLyricsTags.supported(extension)) return false;
+        String[] existing = AudioLyricsTags.read(file, extension);
+        if (payload.ttml.equals(existing[1]) && payload.lyrics.equals(existing[0])) return false;
+        return MusicFolder.commit(context, song, file, null) != null;
     }
 }

@@ -67,9 +67,9 @@ object RemoteFollow {
         HELD,
     }
 
-    private data class Shown(val trackId: String, val playing: Boolean, val positionMs: Long, val atMs: Long, val durationMs: Long) {
+    private data class Shown(val trackId: String, val playing: Boolean, val positionMs: Long, val atMs: Long, val durationMs: Long, val speed: Float = 1f) {
         fun position(): Long {
-            val now = positionMs + if (playing) (SystemClock.elapsedRealtime() - atMs).coerceAtLeast(0L) else 0L
+            val now = positionMs + if (playing) ((SystemClock.elapsedRealtime() - atMs).coerceAtLeast(0L) * speed).toLong() else 0L
             return if (durationMs > 0L) now.coerceAtMost(durationMs) else now
         }
     }
@@ -97,7 +97,9 @@ object RemoteFollow {
     private val settle = Runnable { evaluate() }
 
     /** Set while a car shows the session: playback then belongs to the phone. */
-    private var phoneOnly = false
+    @Volatile
+    internal var phoneOnly = false
+        private set
 
     private val _activeName = MutableStateFlow<String?>(null)
 
@@ -159,7 +161,9 @@ object RemoteFollow {
     /** Whether the phone's own playback leaves room to show another device's. */
     private fun phoneIsFree(): Boolean {
         val state = SongPlayer.currentState() ?: return false
-        if (phoneOnly || TvCast.active || com.music.spotui.cast.SpeakerCast.active || phoneBusy()) return false
+        if (phoneOnly || TvCast.active || com.music.spotui.cast.SpeakerCast.active ||
+            com.music.spotui.room.RoomGate.suppressesExternalOutputs() || phoneBusy()
+        ) return false
         // A TV reports its player state to the paired phone, which takes a TV that plays as its output.
         if (SongPlayer.appCtx?.let(TvMode::isTv) == true) return false
         // A radio station, an audiobook or a local file the listener left paused keeps its place;
@@ -222,6 +226,7 @@ object RemoteFollow {
             positionMs = player.positionAt(System.currentTimeMillis()),
             atMs = SystemClock.elapsedRealtime(),
             durationMs = player.durationMs.takeIf { it > 0L } ?: song.durationMs.toLong(),
+            speed = player.speed,
         )
         // Selected without its playing flag, which would enter it in this phone's listening history.
         if (state.songId.value != song.id || state.songIndex.value != row) {
@@ -285,14 +290,31 @@ object RemoteFollow {
         mode = Mode.HELD
         shown = last?.copy(playing = false, positionMs = position)
         Log.i(TAG, "the other device stopped; its song stays here, paused")
-        state ?: return
+        if (state != null) keepPlace(state, position, last?.durationMs ?: 0L)
+    }
+
+    /**
+     * Keeps the selected song as one that an output of the phone ([TvCast]) left here, paused at
+     * [positionMs]: Play then goes on with it on this phone. Main thread.
+     */
+    internal fun holdHere(positionMs: Long, durationMs: Long) {
+        val state = SongPlayer.currentState() ?: return
+        val song = QueueTools.selectedSong() ?: return
+        clearOutput()
+        mode = Mode.HELD
+        shown = Shown(song.connectId, false, positionMs, SystemClock.elapsedRealtime(), durationMs.takeIf { it > 0L } ?: song.durationMs.toLong())
+        keepPlace(state, positionMs, durationMs)
+        evaluate()
+    }
+
+    /** Shows the selected song as paused, and stores its place. */
+    private fun keepPlace(state: CurrentSongState, position: Long, durationMs: Long) {
         state.updatePlayingState(false)
-        QueueTools.selectedSong()?.let { song ->
-            state.persistPosition(song.url, position)
-            val app = SongPlayer.appCtx
-            if (app != null && position > 0L && TrackUri.isEpisode(song.connectId)) {
-                PodcastProgress.save(app, song.connectId.substringAfter(':'), position, last?.durationMs ?: 0L)
-            }
+        val song = QueueTools.selectedSong() ?: return
+        state.persistPosition(song.url, position)
+        val app = SongPlayer.appCtx
+        if (app != null && position > 0L && TrackUri.isEpisode(song.connectId)) {
+            PodcastProgress.save(app, song.connectId.substringAfter(':'), position, durationMs)
         }
     }
 
@@ -401,12 +423,17 @@ object RemoteFollow {
             release()
             return false
         }
-        val context = playback.player.contextUri
-        val next = TrackUri.itemId(playback.player.next.firstOrNull())
+        val player = remote?.player ?: playback.player
+        val context = player.contextUri
+        val next = TrackUri.itemId(player.next.firstOrNull())
+        val later = entry(player.next, player.nextUids, song.connectId, row - from - 1)
+        val earlier = entry(player.previous, player.previousUids, song.connectId, player.previous.size + row - from)
         val arrived: (ClusterPlayer) -> Boolean = { TrackUri.itemId(it.trackUri) == song.connectId }
         when {
+            later != null -> command("skip_next", later, arrived)
             song.connectId == next -> command("skip_next", fits = arrived)
-            context != null && TrackUri.itemId(context) == null -> command(
+            // A list that a desktop made itself (its DJ, a smart playlist, a room) cannot be looked up by its address.
+            context != null && TrackUri.itemId(context) == null && !context.startsWith("spotify:internal:") -> command(
                 "play",
                 mapOf(
                     "context" to com.music.spotui.connect.protocol.JsonCodec.obj("uri" to context, "url" to "context://$context"),
@@ -416,11 +443,31 @@ object RemoteFollow {
                 ),
                 arrived,
             )
-            else -> command("skip_next", mapOf("track" to com.music.spotui.connect.protocol.JsonCodec.obj("uri" to uri)), arrived)
+            earlier != null -> command("skip_prev", earlier, arrived)
+            else -> command(
+                "play",
+                mapOf(
+                    "context" to com.music.spotui.connect.protocol.JsonCodec.obj(
+                        "uri" to (context ?: uri),
+                        "url" to "",
+                        "pages" to listOf(mapOf("tracks" to queue.mapNotNull { TrackUri.itemUri(it.connectId) }.map { mapOf("uri" to it) })),
+                    ),
+                    "options" to com.music.spotui.connect.protocol.JsonCodec.obj(
+                        "skip_to" to com.music.spotui.connect.protocol.JsonCodec.obj("track_uri" to uri),
+                    ),
+                ),
+                arrived,
+            )
         }
-        shown = Shown(song.connectId, true, 0L, SystemClock.elapsedRealtime(), song.durationMs.toLong())
+        shown = Shown(song.connectId, true, 0L, SystemClock.elapsedRealtime(), song.durationMs.toLong(), shown?.speed ?: 1f)
         state.updatePlayingState(true)
         return true
+    }
+
+    /** The entry of the other device's list that plays [id], the one nearest to [at] when it is there more than once. */
+    private fun entry(uris: List<String>, uids: List<String>, id: String, at: Int): Map<String, Any?>? {
+        val found = uris.indices.filter { TrackUri.itemId(uris[it]) == id && !uids.getOrNull(it).isNullOrEmpty() }.minByOrNull { kotlin.math.abs(it - at) } ?: return null
+        return mapOf("track" to com.music.spotui.connect.protocol.JsonCodec.obj("uri" to uris[found], "uid" to uids[found]))
     }
 
     /** Turns shuffle on or off on the followed device, whose new order is then shown. Any thread. */
@@ -437,6 +484,9 @@ object RemoteFollow {
 
     /** The length of the shown song, or null when nothing is followed. */
     fun durationMs(): Long? = if (mode == Mode.NONE) null else shown?.durationMs
+
+    /** How fast the shown song plays, or null when nothing is followed. */
+    fun speed(): Float? = if (mode == Mode.NONE) null else shown?.speed
 
     private fun update(change: (Shown) -> Shown) {
         shown = shown?.let { change(it).copy(atMs = SystemClock.elapsedRealtime()) }

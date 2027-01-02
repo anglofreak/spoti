@@ -49,9 +49,10 @@ internal object OrpheonMatchNote {
         val openCatalogue = note.optString("provider").startsWith(OPEN_CATALOGUE, ignoreCase = true)
         if (!openCatalogue && note.optBoolean("isrcMatched")) return null
         return RecordingIdentity.mismatch(
-            wanted = Recording(track.title, track.artists),
-            found = Recording(title, listOf(artist), album = album),
+            wanted = Recording(track.title, track.artists, track.isrc, explicit = RecordingIdentity.statedExplicit(track)),
+            found = Recording(title, listOf(artist), album = album, explicit = note.opt("explicit") as? Boolean),
             complete = openCatalogue,
+            allowExplicitMismatch = RecordingIdentity.allowsOtherVersion(track),
         )
     }
 }

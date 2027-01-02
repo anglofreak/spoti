@@ -196,8 +196,16 @@ object AppFonts {
     }
 
     /** The font with [id], or Montserrat when there is none, for example after its file was removed. */
-    fun font(id: String): AppFont =
-        BUILT_IN.firstOrNull { it.id == id } ?: addedFonts.firstOrNull { it.id == id } ?: BUILT_IN[0]
+    fun font(id: String): AppFont = known(id) ?: BUILT_IN[0]
+
+    /** Whether [id] names a font of the app itself and not a file that the listener added. */
+    fun isBuiltIn(id: String): Boolean = BUILT_IN.any { it.id == id }
+
+    /** The font with [id], or null when there is none: a part of the app then keeps the font around it. */
+    fun known(id: String): AppFont? = BUILT_IN.firstOrNull { it.id == id } ?: addedFonts.firstOrNull { it.id == id }
+
+    /** How much text in [font] is scaled on a page whose text is already scaled for the app's own font. */
+    fun fitBeside(font: AppFont): Float = font.fit / font(state.text).fit
 
     private fun clean(c: FontChoice): FontChoice {
         val text = font(c.text).id
@@ -206,7 +214,7 @@ object AppFonts {
         return FontChoice(text, titles, Math.round(size * 100f) / 100f)
     }
 
-    private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    internal fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     // ---- Compose -----------------------------------------------------------------------------
 
@@ -378,6 +386,9 @@ object AppFonts {
             .mapNotNull { fromFile(it) }
 
     private val EXTENSIONS = setOf("ttf", "otf")
+
+    /** The kinds of file the file picker offers for [add]; phones name fonts in several ways. */
+    internal val FILE_TYPES = arrayOf("font/*", "application/x-font-ttf", "application/x-font-otf", "application/octet-stream", "application/vnd.ms-opentype")
 
     private fun fromFile(file: File): AppFont? {
         val info = FontFile.read(file) ?: return null

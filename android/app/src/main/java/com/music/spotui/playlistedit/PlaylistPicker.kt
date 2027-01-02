@@ -265,7 +265,7 @@ internal object PlaylistPicker {
     private fun heldIn(trackIds: Set<String>, choices: List<Choice>): Set<String> {
         return choices.mapNotNullTo(HashSet()) { choice ->
             val rows = HomeCache.playlistSongs[choice.id] ?: return@mapNotNullTo null
-            val ids = rows.mapTo(HashSet()) { it.spotifyTrackId }
+            val ids = rows.mapTo(HashSet(), PlaylistEdit::catalogId)
             choice.id.takeIf { ids.containsAll(trackIds) }
         }
     }
@@ -300,14 +300,14 @@ internal object PlaylistPicker {
         quiet: Boolean = false,
     ) {
         val app = context.applicationContext
-        val usable = songs.filter { it.spotifyTrackId.isNotBlank() }.distinctBy { it.spotifyTrackId }
-        val ids = usable.map { it.spotifyTrackId }
+        val usable = songs.filter { PlaylistEdit.catalogId(it).isNotBlank() }.distinctBy(PlaylistEdit::catalogId)
+        val ids = usable.map(PlaylistEdit::catalogId)
         if (ids.isEmpty()) {
             if (addTo.isNotEmpty()) AppNotice.error(Lang.t("Couldn't add to playlist"))
             return
         }
         if (like != null) {
-            usable.filter { isSongLiked(app, it.id.toString()) != like }
+            usable.filter { it.spotifyTrackId.isNotBlank() && isSongLiked(app, it.id.toString()) != like }
                 .forEach { song ->
                     SpotifySync.setLiked(app, song.id, song.spotifyTrackId, like, song) { ok ->
                         if (ok) LikedSongsViewModel.notifySavedState(song, like)

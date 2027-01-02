@@ -27,15 +27,23 @@ import com.music.spotui.additions.additionKey
 import com.music.spotui.codes.SpotifyCodeState
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.downloads.KeptDownloads
+import com.music.spotui.hide.HiddenSongs
+import com.music.spotui.hide.TasteProfile
+import com.music.spotui.play.RadioBuilder
 import com.music.spotui.playlistedit.AddedBy
 import com.music.spotui.playlistedit.PlaylistEdit
 import com.music.spotui.playlistedit.PlaylistEditLogic
 import com.music.spotui.playlistedit.PlaylistVisibility
+import com.music.spotui.playlisttools.PlaylistTools
+import com.music.spotui.playlisttools.ToolList
+import com.music.spotui.playlisttools.VanishedSongsSheet
 import com.music.spotui.stream.Lang
 import com.music.spotui.ui.components.MenuGlyphs
 import com.music.spotui.ui.components.SongOptionsSheet
+import com.music.spotui.drive.DriveSizeEstimate
 import com.music.spotui.ui.drive.DriveMenuGlyph
 import com.music.spotui.ui.drive.rememberDriveList
+import com.music.spotui.ui.radio.AddToRadio
 import com.music.spotui.ui.theme.ZiroRed
 import com.music.spotui.ui.theme.ZiroSurfaceRaised
 import com.music.spotui.ui.theme.ZiroTextPrimary
@@ -53,15 +61,20 @@ internal class PlaylistSongMenus {
 }
 
 @Composable
-internal fun PlaylistSongMenus(menus: PlaylistSongMenus, id: String, rows: PlaylistRows, navController: NavController) {
+internal fun PlaylistSongMenus(menus: PlaylistSongMenus, id: String, name: String, rows: PlaylistRows, navController: NavController) {
     val context = LocalContext.current
     menus.recommended?.let { SongOptionsSheet(song = it, navController = navController, context = context, onDismiss = { menus.recommended = null }) }
     menus.song?.let { song ->
         val role = PlaylistEdit.knownRole(id)
         val mayRemove = song.additionKey in rows.addedKeys ||
             (role?.canEdit == true || role?.canAdd == true) && PlaylistEdit.listedId(song).isNotBlank()
+        // Listeners remove songs from a playlist of their own; a song hidden there earlier can be shown again.
+        val list = HiddenSongs.playlist(id)
+        val hideIn = list.takeIf { role?.canEdit != true && song.additionKey !in rows.addedKeys || HiddenSongs.isHidden(it, song) }.orEmpty()
         SongOptionsSheet(
             song = song,
+            hideIn = hideIn,
+            listName = name,
             navController = navController,
             context = context,
             onDismiss = { menus.song = null },
@@ -84,6 +97,9 @@ internal class PlaylistSheets {
     var options by mutableStateOf(false)
     var people by mutableStateOf(false)
     var deleting by mutableStateOf(false)
+
+    /** The songs that Spotify no longer plays. */
+    var vanished by mutableStateOf(false)
 
     /** The songs offered to the Add to playlist sheet. */
     var adding by mutableStateOf<List<SongsModel>?>(null)
@@ -115,6 +131,7 @@ internal fun OpenPlaylistSheets(
     onSort: () -> Unit,
     onAdded: () -> Unit,
 ) {
+    val context = LocalContext.current
     if (sheets.options) {
         PlaylistOptionsSheet(
             cover = playlist.details.coverUri,
@@ -153,6 +170,17 @@ internal fun OpenPlaylistSheets(
             },
         )
     }
+    if (sheets.vanished) {
+        VanishedSongsSheet(
+            songs = playlist.songs,
+            replace = { gone, song -> PlaylistEdit.setAdded(context, actions.target(gone), song, wanted = true) {} },
+            onFind = { gone ->
+                sheets.vanished = false
+                PlaylistEdit.openAdd(actions.target(gone))
+            },
+            onDismiss = { sheets.vanished = false },
+        )
+    }
     if (sheets.deleting) DeleteQuestion(playlist.title, onDelete = actions::delete, onClose = { sheets.deleting = false })
 }
 
@@ -166,9 +194,11 @@ private fun playlistOptions(
     downloaded: Boolean,
     onSort: () -> Unit,
 ): List<PlaylistOption> {
+    val context = LocalContext.current
     val songs = playlist.songs
     val inLibrary = PlaylistEdit.inLibrary(playlist.id)
     val drive = rememberDriveList(songs, playlist.title, playlist.storedCover, KeptDownloads.PLAYLIST, playlist.id, playlist.rows.everyRow)
+    val excluded = TasteProfile.excludes(HiddenSongs.playlist(playlist.id))
     return buildList {
         add(PlaylistOption(PlaylistGlyphs.Share, Lang.t("Share"), onClick = actions::share))
         add(
@@ -179,7 +209,16 @@ private fun playlistOptions(
                 onClick = actions::download,
             ),
         )
-        if (drive != null) add(PlaylistOption(DriveMenuGlyph, Lang.t("Download playlist"), tint = if (drive.held) ZiroRed else null, onClick = drive.onClick))
+        if (drive != null) add(
+            PlaylistOption(
+                DriveMenuGlyph,
+                Lang.t("Download playlist"),
+                tint = if (drive.held) ZiroRed else null,
+                value = if (drive.held) "" else DriveSizeEstimate.shortLabel(drive.estimate).orEmpty(),
+                onClick = drive.onClick,
+            ),
+        )
+        if (RadioBuilder.canAddTo(context, playlist.id)) add(PlaylistOption(MenuGlyphs.Radio, Lang.t("Add to this radio")) { AddToRadio.open(playlist.id) })
         if ((rights.canAdd || rights.keepsHere) && !playlist.weekly) add(PlaylistOption(PlaylistGlyphs.PlusCircle, Lang.t("Add to this playlist"), onClick = actions::add))
         if (rights.canEdit && !playlist.weekly) {
             if (songs.isNotEmpty()) add(PlaylistOption(PlaylistGlyphs.Lines, Lang.t("Edit playlist"), onClick = actions::reorder))
@@ -197,7 +236,12 @@ private fun playlistOptions(
         }
         if (songs.isNotEmpty()) {
             add(PlaylistOption(PlaylistGlyphs.AddToList, Lang.t("Add to other playlist")) { sheets.add(songs, all = true) })
-            add(PlaylistOption(PlaylistGlyphs.Queue, Lang.t("Add to queue")) { actions.queueAll(songs) })
+            add(PlaylistOption(PlaylistGlyphs.Queue, Lang.t("Add to Queue")) { actions.queueAll(songs) })
+            val list = ToolList(playlist.id, playlist.title, playlist.details.coverUri, playlist.details.artists)
+            add(PlaylistTools.mergeOption(list))
+            if (rights.canEdit && !playlist.weekly) add(PlaylistTools.duplicatesOption(list))
+            if (songs.any(PlaylistTools::hasVanished)) add(PlaylistOption(MenuGlyphs.Vanished, Lang.t("Unavailable songs")) { sheets.vanished = true })
+            add(PlaylistTools.exportOption(list))
         }
         if (rights.canEdit && !playlist.weekly) {
             add(PlaylistOption(PlaylistGlyphs.PersonPlus, Lang.t("Invite collaborators"), onClick = actions::invite))
@@ -214,7 +258,16 @@ private fun playlistOptions(
                 ) { actions.setPublic(makePublic) },
             )
         }
+        add(PlaylistOption(MenuGlyphs.Jam, Lang.t("Listen together")) { com.music.spotui.room.RoomUi.show(context) })
         add(PlaylistOption(PlaylistGlyphs.Sort, Lang.t("Sort"), onClick = onSort))
+        HiddenSongs.playlist(playlist.id).ifEmpty { null }?.let { address ->
+            add(
+                PlaylistOption(
+                    if (excluded) MenuGlyphs.PlusCircle else MenuGlyphs.CrossCircle,
+                    Lang.t(if (excluded) "Include playlist in your taste profile" else "Exclude playlist from your taste profile"),
+                ) { actions.excludeFromTaste(!excluded) },
+            )
+        }
         add(PlaylistOption(MenuGlyphs.Code, Lang.t("Show Spotify Code")) {
             SpotifyCodeState.show("spotify:playlist:${playlist.id}", playlist.title, playlist.details.artists, playlist.storedCover)
         })

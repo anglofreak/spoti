@@ -51,7 +51,7 @@ object Customize {
     /**
      * Opens the editor over the app. [part] opens one part's panel straight away: "designs",
      * "colours", "font", "style", "shapes", "glow", "mini", "seek-bar", "decorations", "buttons",
-     * "cover", "home-layout", "chips" or "library".
+     * "cover", "title", "lyrics", "home-layout", "chips" or "library".
      */
     @JvmStatic
     @JvmOverloads
@@ -83,6 +83,8 @@ object Customize {
         "decorations" -> Part.DECOR
         "buttons" -> Part.BUTTONS
         "cover" -> Part.COVER
+        "title" -> Part.TITLE
+        "lyrics" -> Part.LYRICS
         "home-layout" -> Part.LAYOUT
         "chips" -> Part.CHIPS
         "library" -> Part.LIBRARY_LAYOUT
@@ -160,6 +162,7 @@ internal class CustomizeHost(private val activity: ComponentActivity, private va
         CustomizeMode.regions.clear()
         CustomizeMode.playingDemo = null
         ThemeStore.draft(activity, null)
+        PageStyles.draft(null)
     }
 }
 

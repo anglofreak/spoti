@@ -26,6 +26,8 @@
     <issue id="NewApi">
         <ignore path="src/main/java/com/music/spotui/stream/ProtectedNativeComparison.java" />
     </issue>
+    <!-- A rule for the authors of lint checks. It resolves the arguments of every call, and nothing here uses lint's types. -->
+    <issue id="UElementAsPsi" severity="ignore" />
     <!-- Written by each computer for itself and not part of the repository. -->
     <issue id="PropertyEscape" severity="ignore" />
 </lint>

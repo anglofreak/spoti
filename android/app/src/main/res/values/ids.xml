@@ -12,4 +12,6 @@
 <resources>
     <!-- The view of the Customize editor. Its own id keeps the state it saves apart from the app's. -->
     <item name="customize_editor" type="id" />
+    <!-- On the outermost view of a window that opens again where it was (HiddenUiRelease). -->
+    <item name="opens_again" type="id" />
 </resources>

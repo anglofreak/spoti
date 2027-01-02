@@ -36,6 +36,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.Switch;
 import android.widget.TextView;
+import com.music.spotui.audio.PauseFade;
 import com.music.spotui.automix.Automix;
 import com.music.spotui.automix.TransitionStyle;
 import com.music.spotui.automix.Transitions;
@@ -76,7 +77,8 @@ final class TransitionsPage {
     /** The views that only matter with a crossfade or Automix. */
     private final List<View> dependents = new ArrayList<>();
 
-    private Switch tempo;
+    /** The views that only matter with Automix. */
+    private final List<View> automixOnly = new ArrayList<>();
 
     TransitionsPage(Context context, LinearLayout content) {
         this.context = context;
@@ -104,15 +106,21 @@ final class TransitionsPage {
                     prefs.edit().putBoolean("trim", on).apply();
                     SoundFx.changed();
                 });
+        group(context, content, "Pause");
+        switchRow(
+                context, content, SoundIcons.CROSSFADE, "Fade on pause and resume", null,
+                prefs.getBoolean(PauseFade.PREF, false),
+                (button, on) -> {
+                    prefs.edit().putBoolean(PauseFade.PREF, on).apply();
+                    PauseFade.load(context);
+                });
     }
 
     private void dim() {
         boolean automix = Automix.enabled(context);
         boolean on = settings.getInt("crossfade_duration_ms", 0) > 0 || automix;
         for (View view : dependents) view.setAlpha(on ? 1f : 0.5f);
-        // Tempo match needs the tempo Automix measures.
-        View tempoRow = (View) tempo.getParent();
-        if (tempoRow != null) tempoRow.setAlpha(on && automix ? 1f : 0.5f);
+        for (View view : automixOnly) view.setAlpha(automix ? 1f : 0.5f);
     }
 
     private void addLength() {
@@ -137,9 +145,53 @@ final class TransitionsPage {
                     SoundFx.changed();
                     dim();
                 });
+        int first = content.getChildCount();
+        picks("Mix length", new String[] {"Short", "Medium", "Long"}, Transitions.length(),
+                choice -> Transitions.setLength(context, choice));
+        int[] ranges = Transitions.TEMPO_RANGES;
+        String[] names = new String[ranges.length];
+        int range = 0;
+        for (int i = 0; i < ranges.length; i++) {
+            names[i] = ranges[i] == 0 ? "Off" : "±" + ranges[i] + " %";
+            if (ranges[i] == Transitions.tempoRange()) range = i;
+        }
+        picks("Match tempo", names, range, choice -> Transitions.setTempoRange(context, ranges[choice]));
+        switchRow(
+                context, content, SoundIcons.CROSSFADE, "Always mix",
+                "Songs overlap even when their beats don't match", Transitions.alwaysMix(),
+                (button, on) -> {
+                    Transitions.setAlwaysMix(context, on);
+                    SoundFx.changed();
+                });
+        switchRow(
+                context, content, SoundIcons.SPARK, "DJ tricks",
+                "Spin backs, tape stops and drops", Transitions.djTricks(),
+                (button, on) -> {
+                    Transitions.setDjTricks(context, on);
+                    SoundFx.changed();
+                });
+        for (int i = first; i < content.getChildCount(); i++) automixOnly.add(content.getChildAt(i));
         hint(
                 context, content,
                 "Automix learns how each song starts and ends while it plays, so blends get better once a song has played. Crossfade sets the longest blend, or 8 seconds when it is off. Automix listens to the decoded audio, which uses a little more battery.");
+    }
+
+    /** A setting with a few choices, each of them a chip below its name. */
+    private void picks(String title, String[] names, int selected, SettingsRows.Pick store) {
+        LinearLayout holder = new LinearLayout(context);
+        holder.setOrientation(LinearLayout.VERTICAL);
+        TextView name = label(context, title, 16, 0, text());
+        name.setPadding(dp(context, 16), dp(context, 12), dp(context, 16), 0);
+        holder.addView(name);
+        LinearLayout[] row = new LinearLayout[1];
+        SettingsRows.Pick[] pick = new SettingsRows.Pick[1];
+        pick[0] = choice -> {
+            store.pick(choice);
+            SoundFx.changed();
+            SettingsRows.fillChips(context, row[0], names, choice, pick[0], null);
+        };
+        row[0] = SettingsRows.chips(context, holder, names, selected, pick[0], null);
+        content.addView(holder, new LinearLayout.LayoutParams(-1, -2));
     }
 
     private void addStyles() {
@@ -148,16 +200,6 @@ final class TransitionsPage {
         TransitionCards.styles(context, content, () -> showStyle(note[0]));
         note[0] = hint(context, content, "");
         showStyle(note[0]);
-        tempo = switchRow(
-                context, content, SoundIcons.SPARK, "Match tempo",
-                "Lines up the beats, up to 8 % faster or slower", Transitions.tempoMatch(),
-                (button, on) -> {
-                    Transitions.setTempoMatch(context, on);
-                    SoundFx.changed();
-                });
-        hint(
-                context, content,
-                "Needs Automix. After the blend the song eases back to its own speed.");
         TransitionCards.next(context, content);
     }
 

@@ -33,6 +33,7 @@ import com.music.spotui.R
 import com.music.spotui.data.api.HomeCache
 import com.music.spotui.data.api.SpotifySession
 import com.music.spotui.data.api.SpotifyTokenProvider
+import com.music.spotui.podcast.EpisodeNews
 import com.music.spotui.stream.Lang
 import java.time.LocalDate
 import java.util.concurrent.TimeUnit
@@ -175,12 +176,12 @@ object NewReleases {
     }
 
     /**
-     * Whether a background check can tell the listener anything: the feature is on, an account is
-     * signed in and Android shows the notifications. Every check starts the app's process, so none
-     * is scheduled without that.
+     * Whether a background check is of use: an account is signed in, and either new releases are
+     * announced and Android shows the notifications, or podcasts are watched for new episodes. Every
+     * check starts the app's process, so none is scheduled without that.
      */
     internal fun useful(context: Context): Boolean =
-        enabled(context) && !BuildConfig.IS_TV && SpotifySession.spDc(context).isNotBlank() && canNotify(context)
+        !BuildConfig.IS_TV && SpotifySession.spDc(context).isNotBlank() && (enabled(context) && canNotify(context) || EpisodeNews.wanted(context))
 
     /** Schedules the periodic check while it is [useful], and cancels it otherwise. */
     @JvmStatic

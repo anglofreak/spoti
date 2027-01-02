@@ -29,7 +29,13 @@ import com.music.spotui.data.entity.SongsModel;
 import com.music.spotui.data.preferences.DownloadCacheKt;
 
 import com.music.spotui.threads.Workers;
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -627,6 +633,7 @@ public final class DownloadRecognition {
     }
 
     private static List<DownloadRecognitionRules.AudioCandidate> scanInternal(Context context) {
+        loadTags(context);
         Set<File> targetDirs = managedDirectories(context);
         Map<String, Pair<SongsModel, String>> indexByPath = loadIndexByPath(context);
         Map<String, MediaRow> mediaByPath = queryMediaStore(context, targetDirs, indexByPath.keySet());
@@ -667,6 +674,7 @@ public final class DownloadRecognition {
             }
         }
 
+        saveTags(context, byPath.keySet());
         List<DownloadRecognitionRules.AudioCandidate> found = new ArrayList<>(byPath.values());
         found.addAll(DownloadFolder.candidates(context));
         return Collections.unmodifiableList(found);
@@ -967,7 +975,80 @@ public final class DownloadRecognition {
         }
         AudioTagReader.TagInfo fresh = AudioTagReader.read(file);
         TAG_CACHE.put(key, new CachedFileTags(len, mod, fresh));
+        tagsChanged = true;
         return fresh;
+    }
+
+    /** Raise it when AudioTagReader finds more than before, so that every file is read again. */
+    private static final int TAGS_VERSION = 1;
+    private static boolean tagsLoaded;
+    private static volatile boolean tagsChanged;
+
+    private static File tagsFile(Context context) {
+        return new File(context.getFilesDir(), "download-tags");
+    }
+
+    /** Reads the tags that earlier runs found, so that a start does not open every song again. */
+    private static synchronized void loadTags(Context context) {
+        if (tagsLoaded) return;
+        tagsLoaded = true;
+        File file = tagsFile(context);
+        if (!file.isFile()) return;
+        try (DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(file)))) {
+            if (in.readInt() != TAGS_VERSION) return;
+            for (int left = in.readInt(); left > 0; left--) {
+                String path = in.readUTF();
+                long length = in.readLong();
+                long modified = in.readLong();
+                TAG_CACHE.putIfAbsent(path, new CachedFileTags(length, modified, new AudioTagReader.TagInfo(
+                        in.readUTF(), in.readUTF(), in.readUTF(), in.readUTF(), in.readUTF(), in.readLong(),
+                        in.readInt(), in.readInt(), in.readInt(), in.readBoolean(), in.readBoolean(), in.readBoolean())));
+            }
+        } catch (IOException error) {
+            Log.w(TAG, "saved tags not read: " + error.getMessage());
+        }
+    }
+
+    /** Keeps the tags of the songs at [paths] for the next start. */
+    private static synchronized void saveTags(Context context, Set<String> paths) {
+        if (!tagsChanged) return;
+        tagsChanged = false;
+        Map<String, CachedFileTags> kept = new HashMap<>();
+        for (String path : paths) {
+            CachedFileTags tags = TAG_CACHE.get(path);
+            // A file that told nothing may not have been readable; the next start tries it again.
+            if (tags != null && (tags.info.durationMs > 0 || !tags.info.title.isEmpty())) kept.put(path, tags);
+        }
+        File file = tagsFile(context);
+        File next = new File(file.getPath() + ".tmp");
+        try {
+            try (DataOutputStream out = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(next)))) {
+                out.writeInt(TAGS_VERSION);
+                out.writeInt(kept.size());
+                for (Map.Entry<String, CachedFileTags> entry : kept.entrySet()) {
+                    AudioTagReader.TagInfo info = entry.getValue().info;
+                    out.writeUTF(entry.getKey());
+                    out.writeLong(entry.getValue().length);
+                    out.writeLong(entry.getValue().lastModified);
+                    out.writeUTF(info.title);
+                    out.writeUTF(info.artist);
+                    out.writeUTF(info.album);
+                    out.writeUTF(info.isrc);
+                    out.writeUTF(info.spotifyTrackId);
+                    out.writeLong(info.durationMs);
+                    out.writeInt(info.bitrateBps);
+                    out.writeInt(info.sampleRateHz);
+                    out.writeInt(info.bitDepth);
+                    out.writeBoolean(info.lossless);
+                    out.writeBoolean(info.hasArtwork);
+                    out.writeBoolean(info.hasLyrics);
+                }
+            }
+            if (!next.renameTo(file)) Log.w(TAG, "tags not saved");
+        } catch (IOException error) {
+            next.delete();
+            Log.w(TAG, "tags not saved: " + error.getMessage());
+        }
     }
 
     private static DownloadRecognitionRules.TrackQuery toQuery(

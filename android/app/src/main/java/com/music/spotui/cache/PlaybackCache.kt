@@ -24,6 +24,7 @@ import androidx.media3.datasource.cache.SimpleCache
 import com.music.spotui.data.preferences.getSpotifyCachedInfo
 import com.music.spotui.data.preferences.isSpotifyPlaybackCacheEnabled
 import com.music.spotui.plugin.api.v1.TrackDescriptor
+import com.music.spotui.drive.DriveSongs
 import com.music.spotui.threads.Workers
 import com.music.spotui.update.NetworkNoticeStore
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -57,6 +58,9 @@ object PlaybackCache {
 
     /** Size of each file the media cache writes; also the granularity of tail trimming. */
     const val FRAGMENT_BYTES: Long = 256L * 1024L
+
+    /** The size of those files up to version 2.2.0; every later size is a multiple of it (see [isCutShort]). */
+    private const val EARLIER_FRAGMENT_BYTES: Long = 128L * 1024L
 
     /** Bytes from the start of a song that eviction keeps the longest, for instant starts. */
     const val INTRO_KEEP_BYTES: Long = 512L * 1024L
@@ -181,17 +185,47 @@ object PlaybackCache {
                 val started = android.os.SystemClock.elapsedRealtime()
                 runCatching {
                     // Waits for the index on this worker thread.
-                    val keys = cache.keys.size
+                    val keys = cache.keys.toList()
                     Log.i(
                         TAG,
-                        "media cache ready: ${CacheSettings.format(cache.cacheSpace)} in $keys songs " +
+                        "media cache ready: ${CacheSettings.format(cache.cacheSpace)} in ${keys.size} songs " +
                             "(waited ${android.os.SystemClock.elapsedRealtime() - started} ms)",
                     )
-                    val (kept, unusable) = cache.keys.filter(::isOutdated)
+                    val explicitIds = runCatching {
+                        CachedSongIndex.all(app).filter { it.explicit }.mapTo(HashSet()) { it.spotifyTrackId }
+                    }.getOrDefault(emptySet())
+                    explicitIds.forEach(::noteExplicit)
+                    keys.filter { nameOf(it)?.explicit == true }.mapNotNull(::spotifyIdOf).forEach(::noteExplicit)
+                    val currentExplicitSongs = keys.mapNotNullTo(HashSet()) { key ->
+                        val parts = key.split('|', limit = 5)
+                        if (parts.size == 5 && parts[0] == "extension" &&
+                            explicitCanBeWrong(parts[1]) &&
+                            parts[4].startsWith(copyVersion(parts[1], explicit = true)) &&
+                            isFullyCached(app, key)
+                        ) songPart(key) else null
+                    }
+                    val (kept, unusable) = keys.filter(::isOutdated)
                         .partition { isEarlierCopy(it) && isFullyCached(app, it) }
                     kept.forEach(::playOfflineOnly)
                     unusable.forEach { removeCopy(app, it) }
-                    if (kept.isNotEmpty()) Log.i(TAG, "${kept.size} songs stored under earlier rules play offline only")
+                    // Explicit songs kept from catalogue-matching sources under earlier rules stay
+                    // playable offline and are looked up once when online; non-explicit copies stay untouched.
+                    var keptExplicit = 0
+                    for (key in keys) {
+                        if (isOutdated(key) || !isOutdated(key, explicit = true)) continue
+                        if (!isEarlierExplicitCopy(key)) continue
+                        if (songPart(key) in currentExplicitSongs) continue
+                        if (isFullyCached(app, key)) {
+                            playOfflineOnlyExplicit(key)
+                            keptExplicit++
+                        } else if (spotifyIdOf(key) in explicitIds) {
+                            removeCopy(app, key)
+                        }
+                    }
+                    removeCutCopies(app)
+                    if (kept.isNotEmpty() || keptExplicit > 0) {
+                        Log.i(TAG, "${kept.size + keptExplicit} songs stored under earlier rules play offline only")
+                    }
                 }
             }
             return wrapped
@@ -209,15 +243,63 @@ object PlaybackCache {
     /**
      * The media cache key of an extension stream. It matches the key playback uses, so bytes
      * warmed ahead are read when the song is played.
+     *
+     * Explicit tracks from sources whose matching can return a clean version carry an extra
+     * version prefix so cached copies from before explicit matching are refreshed once when online
+     * while remaining playable offline. A track that is [known][noteExplicit] to be explicit has that
+     * key also when the song was described without the flag. The bytes of a copy in Google Drive have
+     * one key whatever the flag says, because their [asset] names the file itself.
      */
-    fun extensionKey(providerId: String, tier: String, canonicalTrack: String, asset: String): String {
+    fun extensionKey(
+        providerId: String,
+        tier: String,
+        canonicalTrack: String,
+        asset: String,
+        explicit: Boolean = false,
+    ): String {
         val song = "extension|$providerId|$tier|$canonicalTrack|"
-        val earlier = song in earlierCopies && NetworkNoticeStore.state.value.offline
-        return song + (if (earlier) earlierVersion(providerId) else copyVersion(providerId)) + asset
+        if (asset.startsWith(DriveSongs.OWN_ASSET)) return song + baseCopyVersion(providerId) + asset
+        val wantsExplicit = isExplicit(canonicalTrack.removePrefix("spotify:track:"), explicit)
+        val version = if (NetworkNoticeStore.state.value.offline) {
+            when {
+                wantsExplicit && explicitCanBeWrong(providerId) && song in earlierExplicitCopies ->
+                    baseCopyVersion(providerId)
+                song in earlierCopies ->
+                    earlierVersion(providerId) ?: copyVersion(providerId, wantsExplicit)
+                else -> copyVersion(providerId, wantsExplicit)
+            }
+        } else {
+            copyVersion(providerId, wantsExplicit)
+        }
+        return song + version + asset
     }
 
-    /** The version that copies of [providerId]'s streams carry in their key, or an empty text. */
-    private fun copyVersion(providerId: String): String = when {
+    /** The tracks known to be explicit, so a song that was described without the flag keeps its copy. */
+    private val explicitTracks: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** Notes that the catalogue calls the track [trackId] explicit. */
+    fun noteExplicit(trackId: String) {
+        if (trackId.isNotBlank()) explicitTracks += trackId
+    }
+
+    /** Whether the track [trackId] is explicit: [stated] by its song, or known from elsewhere. */
+    internal fun isExplicit(trackId: String, stated: Boolean): Boolean = stated || trackId in explicitTracks
+
+    /** Prefix added for explicit songs from catalogue-matching sources so pre-fix copies re-lookup once online. */
+    private const val EXPLICIT_VERSION = "exp-v1:"
+
+    /**
+     * True for sources that resolve songs by title/artist or catalogue search and could have stored
+     * a clean recording for an explicit Spotify track before explicit-aware matching.
+     * Sources that resolve directly by Spotify track ID or read the listener's own files return false.
+     */
+    internal fun explicitCanBeWrong(providerId: String): Boolean =
+        providerId in ProviderDefaults.KNOWN_LOSSLESS ||
+            providerId.startsWith("orpheon.") ||
+            providerId == ProviderDefaults.JIOSAAVN_ID ||
+            providerId == ProviderDefaults.YOUTUBE_ID
+
+    private fun baseCopyVersion(providerId: String): String = when {
         // Earlier YouTube and package answers may hold another recording of the song.
         providerId == ProviderDefaults.YOUTUBE_ID -> "match-v3:"
         providerId.startsWith("orpheon.") -> "match-v2:"
@@ -226,28 +308,55 @@ object PlaybackCache {
         else -> ""
     }
 
-    /** What the key of an extension stream says of its copy. [rules] is the [copyVersion] it was stored under. */
-    internal class CopyName(val provider: String, val tier: String, val trackId: String, val rules: String, val asset: String) {
-        val key: String get() = extensionKey(provider, tier, "spotify:track:$trackId", asset)
+    /** The version that copies of [providerId]'s streams carry in their key, or an empty text. */
+    private fun copyVersion(providerId: String, explicit: Boolean = false): String {
+        val base = baseCopyVersion(providerId)
+        return if (explicit && explicitCanBeWrong(providerId)) EXPLICIT_VERSION + base else base
     }
 
-    /** The parts of [key], or null for other keys and for copies stored under earlier rules. */
-    internal fun nameOf(key: String): CopyName? {
+    /** What the key of an extension stream says of its copy. [rules] is the [copyVersion] it was stored under. */
+    internal class CopyName(val provider: String, val tier: String, val trackId: String, val rules: String, val asset: String) {
+        /** Whether the copy was looked up as an explicit song. */
+        val explicit: Boolean get() = rules.startsWith(EXPLICIT_VERSION)
+
+        val key: String
+            get() {
+                val version = copyVersion(provider, explicit && !asset.startsWith(DriveSongs.OWN_ASSET))
+                return "extension|$provider|$tier|spotify:track:$trackId|$version$asset"
+            }
+    }
+
+    /**
+     * The parts of [key], or null for other keys and for copies stored under earlier rules. For a
+     * song that is [explicit], only a copy that was looked up as such counts; for one that is not
+     * known to be, any copy does.
+     */
+    internal fun nameOf(key: String, explicit: Boolean? = null): CopyName? {
         val parts = key.split('|', limit = 5)
         val trackId = spotifyIdOf(key)
         if (parts.size != 5 || parts[0] != "extension" || trackId == null) return null
-        val rules = copyVersion(parts[1])
-        if (!parts[4].startsWith(rules)) return null
-        return CopyName(parts[1], parts[2], trackId, rules, parts[4].removePrefix(rules))
+        val provider = parts[1]
+        val payload = parts[4]
+        val explicitRules = copyVersion(provider, explicit = true)
+        val baseRules = baseCopyVersion(provider)
+        val rules = when {
+            payload.startsWith(explicitRules) -> explicitRules
+            explicit != null && isExplicit(trackId, explicit) -> return null
+            payload.startsWith(baseRules) -> baseRules
+            else -> return null
+        }
+        return CopyName(provider, parts[2], trackId, rules, payload.removePrefix(rules))
     }
 
     /** The rules under which copies of [provider]'s streams are stored now. */
-    internal fun rulesOf(provider: String): String = copyVersion(provider)
+    internal fun rulesOf(provider: String, explicit: Boolean = false): String = copyVersion(provider, explicit)
 
-    /** Whether copies of [provider]'s streams are still stored under [rules]. */
-    internal fun isCurrent(provider: String, rules: String): Boolean = copyVersion(provider) == rules
+    /** Whether copies of [provider]'s streams are still stored under [rules], or were looked up as explicit without need. */
+    internal fun isCurrent(provider: String, rules: String, explicit: Boolean = false): Boolean =
+        copyVersion(provider, explicit) == rules ||
+            (!explicit && copyVersion(provider, explicit = true) == rules)
 
-    /** The version before [copyVersion] where such copies are still played offline, or null. */
+    /** The version before [baseCopyVersion] where such copies are still played offline, or null. */
     private fun earlierVersion(providerId: String): String? = when {
         providerId == ProviderDefaults.YOUTUBE_ID -> "match-v2:"
         providerId.startsWith("orpheon.") -> ""
@@ -261,30 +370,74 @@ object PlaybackCache {
      */
     private val earlierCopies: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
+    /**
+     * Complete copies stored under [baseCopyVersion] for providers where an explicit song can need
+     * a fresh lookup. Played while offline for explicit songs; replaced once online lookup completes.
+     */
+    private val earlierExplicitCopies: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
     /** Adds the copy stored under [key] to [earlierCopies]. */
     @androidx.annotation.VisibleForTesting
     internal fun playOfflineOnly(key: String) {
         earlierCopies += songPart(key)
     }
 
+    /** Adds the copy stored under [key] to [earlierExplicitCopies] for offline playback of explicit songs. */
+    @androidx.annotation.VisibleForTesting
+    internal fun playOfflineOnlyExplicit(key: String) {
+        earlierExplicitCopies += songPart(key)
+    }
+
     /** Ends the use of the copy stored under [key], which was removed or shortened, as an earlier one. */
     private fun forgetEarlierCopy(key: String) {
         if (earlierCopies.isNotEmpty() && isOutdated(key)) earlierCopies -= songPart(key)
+        if (earlierExplicitCopies.isNotEmpty() && isOutdated(key, explicit = true)) earlierExplicitCopies -= songPart(key)
     }
 
     /** The part of an extension stream's key that names its provider, quality and track. */
     private fun songPart(key: String): String = key.split('|').take(4).joinToString("|", postfix = "|")
 
-    /** True for the key of an extension stream that was stored before the current [copyVersion]. */
-    internal fun isOutdated(key: String): Boolean {
+    /**
+     * True for the key of an extension stream that was stored before the current [copyVersion]. A copy
+     * that was looked up as an explicit song is current for a song that is not known to be one too.
+     */
+    internal fun isOutdated(key: String, explicit: Boolean = false): Boolean {
         val parts = key.split('|', limit = 5)
-        return parts.size == 5 && parts[0] == "extension" && !parts[4].startsWith(copyVersion(parts[1]))
+        return parts.size == 5 && parts[0] == "extension" && !parts[4].startsWith(copyVersion(parts[1], explicit)) &&
+            (explicit || !parts[4].startsWith(copyVersion(parts[1], explicit = true)))
+    }
+
+    /** True when the copy under [key] is current for [explicit], or usable offline under earlier rules. */
+    internal fun isUsableCopy(key: String, explicit: Boolean = false): Boolean {
+        val wantsExplicit = isExplicit(spotifyIdOf(key).orEmpty(), explicit)
+        if (!isOutdated(key, wantsExplicit)) return true
+        if (!NetworkNoticeStore.state.value.offline) return false
+        val parts = key.split('|', limit = 5)
+        if (parts.size != 5 || parts[0] != "extension") return false
+        val song = songPart(key)
+        if (wantsExplicit && explicitCanBeWrong(parts[1]) && song in earlierExplicitCopies &&
+            parts[4].startsWith(baseCopyVersion(parts[1])) && !parts[4].startsWith(EXPLICIT_VERSION)
+        ) {
+            return true
+        }
+        return song in earlierCopies && earlierVersion(parts[1])?.let(parts[4]::startsWith) == true
     }
 
     /** True when the outdated [key] was stored under [earlierVersion]. */
     private fun isEarlierCopy(key: String): Boolean {
         val (provider, asset) = key.split('|', limit = 5).let { it[1] to it[4] }
         return earlierVersion(provider)?.let(asset::startsWith) == true
+    }
+
+    /** True when [key] was stored under [baseCopyVersion] for a provider where explicit songs re-lookup. */
+    private fun isEarlierExplicitCopy(key: String): Boolean {
+        val parts = key.split('|', limit = 5)
+        if (parts.size != 5 || parts[0] != "extension") return false
+        return explicitCanBeWrong(parts[1]) &&
+            parts[4].startsWith(baseCopyVersion(parts[1])) &&
+            !parts[4].startsWith(EXPLICIT_VERSION) &&
+            // Whether a copy in Google Drive is the right one is noted there.
+            !DriveSongs.owns(key)
     }
 
     /** Deterministic asset tag for a seekable-FD stream served by an external extension. */
@@ -357,7 +510,7 @@ object PlaybackCache {
         val id = track.spotifyTrackId?.takeIf { it.length == 22 } ?: return false
         if (!isSpotifyPlaybackCacheEnabled(context)) return false
         val tier = track.preferredQuality
-        val key = extensionKey(providerId, tier, "spotify:track:$id", externalAssetKey(providerId, tier, id))
+        val key = extensionKey(providerId, tier, "spotify:track:$id", externalAssetKey(providerId, tier, id), explicit = track.explicitTrack)
         if (!hasInstantStart(context, key)) return false
         val length = contentLength(context, key)
         return length > 0L && track.durationMs > 0L &&
@@ -379,9 +532,32 @@ object PlaybackCache {
         return out
     }
 
-    /** Records the total length of [key] when it was learned outside the cache. */
-    fun recordContentLength(context: Context, key: String, length: Long) {
-        recordStreamMetadata(context, key, length)
+    /**
+     * Records the [length] of the stream of [key] after all of it was read, unless a length is known.
+     * It is never the number of cached bytes: a player that plays the stream meanwhile keeps the
+     * part it writes to itself, so the cache can hold less than was read, and a player that is told
+     * a shorter length plays the song only up to there.
+     */
+    fun recordReadLength(context: Context, key: String, length: Long) {
+        if (length > 0L && contentLength(context, key) <= 0L) recordStreamMetadata(context, key, length)
+    }
+
+    /**
+     * True for a copy whose recorded length is a whole number of cache files. Versions up to 2.3.0
+     * could record the cached part of a stream as its length, and that part always ended with a
+     * file of [EARLIER_FRAGMENT_BYTES] or a multiple of it. A song has such a length by chance once
+     * in 131,072 times; its copy is then only read again.
+     */
+    internal fun isCutShort(context: Context, key: String): Boolean {
+        val length = contentLength(context, key)
+        return key.startsWith("extension|") && length > 0L && length % EARLIER_FRAGMENT_BYTES == 0L
+    }
+
+    /** Removes the copies that [isCutShort] finds, so their songs are read whole again. */
+    internal fun removeCutCopies(context: Context) {
+        val keys = runCatching { cache(context).keys.toList() }.getOrDefault(emptyList())
+        val removed = keys.count { isCutShort(context, it) && removeCopy(context, it) }
+        if (removed > 0) Log.i(TAG, "removed $removed copies that ended before their song")
     }
 
     /**
@@ -467,6 +643,12 @@ object PlaybackCache {
         if (removed > 0) {
             Log.i(TAG, "removed $removed duplicate cached copies for track=$id")
         }
+    }
+
+    /** Removes the copies of extension streams of the song [spotifyTrackId] that no player reads. */
+    fun removeCopiesOf(context: Context, spotifyTrackId: String) {
+        val keys = runCatching { cache(context).keys.toList() }.getOrDefault(emptyList())
+        for (key in keys) if (key.startsWith("extension|") && spotifyIdOf(key) == spotifyTrackId) removeCopy(context, key)
     }
 
     /**

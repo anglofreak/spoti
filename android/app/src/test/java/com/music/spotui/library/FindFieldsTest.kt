@@ -19,10 +19,10 @@ import com.music.spotui.podcast.ShowInfo
 import com.music.spotui.queue.QueueTools
 import com.music.spotui.ui.screens.LibraryFilter
 import com.music.spotui.ui.screens.LibrarySortOrder
+import com.music.spotui.ui.screens.LibraryUiItem
 import com.music.spotui.ui.screens.LocalEntry
 import com.music.spotui.ui.screens.buildLibraryUiItems
 import com.music.spotui.ui.screens.filterLocalEntries
-import com.music.spotui.ui.screens.matches
 import com.music.spotui.ui.screens.offered
 import com.music.spotui.update.AppNotice
 import org.junit.Assert.assertEquals
@@ -60,7 +60,8 @@ class FindFieldsTest {
         val entries = listOf(LibraryEntry("p", "Été 2026", "Playlist • Ana", "", isPlaylist = true, artists = ""))
         val found = buildLibraryUiItems(entries, emptyList(), LibraryFilter.PLAYLISTS, "ete", LibrarySortOrder.RECENTS)
         assertEquals(listOf("Été 2026"), found.map { it.title })
-        assertTrue(ShowInfo("s", "Café con Ana", "Señal", "", "", followed = true).matches("senal"))
+        val show = LibraryUiItem.Show(ShowInfo("s", "Café con Ana", "Señal", "", "", followed = true), "Podcast • Señal")
+        assertEquals(listOf("Café con Ana"), buildLibraryUiItems(emptyList(), emptyList(), LibraryFilter.PODCASTS, "senal", LibrarySortOrder.RECENTS, podcasts = listOf(show)).map { it.title })
     }
 
     @Test

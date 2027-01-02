@@ -12,6 +12,8 @@
 package com.music.spotui.dj;
 
 import android.content.Context;
+import com.music.spotui.hide.TasteProfile;
+import com.music.spotui.play.PlayHistory;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
@@ -123,19 +125,19 @@ final class DjStore {
 
     List<DjPlay> plays() {
         List<DjPlay> out = new ArrayList<DjPlay>();
+        Set<String> seen = new HashSet<String>();
         for (String line : read(history)) {
             DjPlay p = DjPlay.parseHistory(line);
             if (p != null) {
-                out.add(p);
+                seen.add(p.ts / 1000 + p.sid);
+                if (!PlayHistory.leftOut(line) && !TasteProfile.songExcluded(p.sid)) {
+                    out.add(p);
+                }
             }
-        }
-        Set<String> seen = new HashSet<String>();
-        for (DjPlay p : out) {
-            seen.add(p.ts / 1000 + p.sid);
         }
         for (String line : read(file("djplays.tsv"))) {
             DjPlay p = DjPlay.parseDj(line);
-            if (p != null && !seen.contains(p.ts / 1000 + p.sid)) {
+            if (p != null && !seen.contains(p.ts / 1000 + p.sid) && !TasteProfile.songExcluded(p.sid)) {
                 out.add(p);
             }
         }
@@ -155,6 +157,9 @@ final class DjStore {
     }
 
     void recordDjPlay(DjPlay play) {
+        if (com.music.spotui.play.PrivateSession.active()) {
+            return;
+        }
         File f = file("djplays.tsv");
         append(f, play.line());
         if (f.length() > 600000) {

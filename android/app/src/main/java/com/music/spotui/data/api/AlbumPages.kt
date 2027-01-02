@@ -20,8 +20,12 @@ import com.metrolist.spotify.models.SpotifyArtist
 import com.music.spotui.data.entity.AlbumArtist
 import com.music.spotui.data.entity.AlbumDetails
 import com.music.spotui.data.entity.AlbumPage
+import com.music.spotui.downloads.DownloadedAlbums
+import com.music.spotui.stream.PlaybackOfflineNetwork
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.withContext
 
 /** The page of an album; see [Api.getAlbumPage]. */
 internal fun albumPage(context: Context, albumName: String, artist: String, id: String): Flow<Response<AlbumPage>> = flow {
@@ -30,6 +34,13 @@ internal fun albumPage(context: Context, albumName: String, artist: String, id: 
         return@flow
     }
     emit(Response.Loading())
+    if (id.isNotBlank() && PlaybackOfflineNetwork.offline()) {
+        val saved = withContext(Dispatchers.IO) { DownloadedAlbums.songs(context, id) }
+        if (saved.isNotEmpty()) {
+            emit(Response.Success(AlbumPage(saved, AlbumDetails(id = id))))
+            return@flow
+        }
+    }
     if (albumName.isBlank()) {
         emit(Response.Success(AlbumPage(emptyList(), AlbumDetails())))
         return@flow

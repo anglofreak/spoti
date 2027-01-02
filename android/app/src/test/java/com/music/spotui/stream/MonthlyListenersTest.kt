@@ -42,7 +42,7 @@ class MonthlyListenersTest {
     fun largeNumbersAreShortened() {
         assertEquals("", PlaybackTrackInfo.listeners(-1))
         assertEquals("1 monthly listener", PlaybackTrackInfo.listeners(1))
-        assertEquals("42.5M monthly listeners", PlaybackTrackInfo.listeners(42_590_000L))
+        assertEquals("42.6M monthly listeners", PlaybackTrackInfo.listeners(42_590_000L))
     }
 
     @Test

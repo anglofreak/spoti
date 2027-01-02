@@ -25,11 +25,13 @@ data class SpotifyHomeFeed(
 
 /**
  * One filter chip of the home feed. [id] is the value the `home` operation takes as its facet
- * to return only that kind of content; [label] is the chip's display text.
+ * to return only that kind of content; [label] is the chip's display text. A chip that appears beside
+ * another one once that is chosen, such as "Following" beside "Music", names it as its [parent].
  */
 data class SpotifyHomeChip(
     val id: String,
     val label: String,
+    val parent: String = "",
 )
 
 data class SpotifyHomeFeedSection(

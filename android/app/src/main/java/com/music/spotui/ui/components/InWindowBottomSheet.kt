@@ -125,12 +125,12 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-// The sheet opens on a short decelerating curve and leaves on a shorter accelerating one, with
-// the scrim fading over about the same time, measured frame by frame from the official app's
-// option sheets (most of the travel lands in the first 100 ms). Material 3's sheet takes 300 ms.
-private val SheetOpenSpec: AnimationSpec<Float> = tween(durationMillis = 210, easing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f))
+// The sheet opens on a decelerating curve and leaves on a shorter accelerating one, while the scrim
+// fades evenly, as measured frame by frame from the menus of the official app (9.2.10). QuickMotion
+// runs all of it in half of these times.
+private val SheetOpenSpec: AnimationSpec<Float> = tween(durationMillis = 290, easing = CubicBezierEasing(0.215f, 0.61f, 0.355f, 1f))
 private val SheetCloseSpec: AnimationSpec<Float> = tween(durationMillis = 170, easing = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f))
-private val ScrimSpec: AnimationSpec<Float> = tween(durationMillis = 190, easing = LinearEasing)
+private val ScrimSpec: AnimationSpec<Float> = tween(durationMillis = 260, easing = LinearEasing)
 private val SheetMaxWidth = 640.dp
 
 /** The space between a sheet and each side of the window, which is written while the sheet is laid out. */
@@ -155,6 +155,9 @@ private val VelocityThreshold = 125.dp
 
 // The space between a notice and the sheet or bar beneath it, as on the pages.
 private val NoticeGap = 8.dp
+
+// A tall sheet stops below the status bar, unless the keyboard leaves it less than this.
+private val LowestCapped = 240.dp
 
 // Material 3's predictive Back motion for sheets (ModalBottomSheet.kt and PredictiveBack.kt): the
 // sheet shrinks by up to 48 dp in width and 24 dp in height while a Back gesture is in progress.
@@ -795,6 +798,8 @@ fun InWindowBottomSheet(
     // A sheet at its low place has no field in use. A keyboard still on screen belongs to the page
     // beneath and is on its way out, so the sheet takes its place over it at once.
     val keepsClear = peek == null || motion.raised
+    // Sheets that open low stay clear of the status bar by themselves.
+    val ceiling = if (peek == null) WindowInsets.statusBars.getTop(density) else 0
     val beside = remember { SpaceBesideSheet() }
     val contentInsets = if (keepsClear) WindowInsets.safeDrawing else WindowInsets.systemBars.union(WindowInsets.displayCutout)
     Box(
@@ -836,7 +841,8 @@ fun InWindowBottomSheet(
                 .semantics { this.paneTitle = paneTitle }
                 .nestedScroll(connection)
                 .layout { measurable, constraints ->
-                    val placeable = measurable.measure(constraints)
+                    val capped = if (constraints.maxHeight > LowestCapped.roundToPx()) constraints.maxHeight - ceiling else constraints.maxHeight
+                    val placeable = measurable.measure(constraints.copy(minHeight = 0, maxHeight = capped))
                     val full = constraints.maxHeight.toFloat()
                     val open = max(0f, full - placeable.height)
                     val low = full - (peek?.heightPx ?: 0f)

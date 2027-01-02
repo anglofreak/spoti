@@ -12,6 +12,32 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Lets the lock screen player open when the display goes off. The listener gives it in the
+         system settings, and nothing else uses it. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
+    <!-- The music alarm rings at the minute. Android 13 and later give this to an alarm clock by
+         themselves; on Android 12 the listener can take the older permission away. -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <!-- Opens the page of the ringing alarm over a locked phone. -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+
+    <!-- Music that starts when a chosen Bluetooth device connects. Since Android 12 the listener is
+         asked for it with the first such device. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-feature
+        android:name="android.hardware.bluetooth"
+        android:required="false" />
+
+    <!-- Only for "Identify a song", which asks for it when it is used for the first time. A device
+         without a microphone runs the app as well. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature
+        android:name="android.hardware.microphone"
+        android:required="false" />
+
     <!-- A search by voice reaches the media session, which answers it; no activity takes it. -->
     <application tools:ignore="MissingIntentFilterForMediaSearch">
         <!--
@@ -30,6 +56,88 @@
                 <data android:scheme="wear" android:host="*" android:pathPrefix="/spotishit" />
             </intent-filter>
         </service>
+
+        <!--
+          The music alarm (see com.music.spotui.alarm). It rings in a process of its own, also after a
+          restart in the night, before anybody has unlocked the phone. The receiver is enabled only
+          while an alarm is set.
+        -->
+        <receiver
+            android:name="com.music.spotui.alarm.AlarmReceiver"
+            android:directBootAware="true"
+            android:enabled="false"
+            android:exported="false"
+            android:process=":alarm">
+            <intent-filter>
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+        <service
+            android:name="com.music.spotui.alarm.AlarmService"
+            android:directBootAware="true"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback"
+            android:process=":alarm" />
+        <activity
+            android:name="com.music.spotui.alarm.AlarmPage"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|fontScale|density"
+            android:directBootAware="true"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:process=":alarm"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Spotui"
+            android:turnScreenOn="true"
+            tools:targetApi="27" />
+        <!-- Gives the ringing alarm its songs, from the app's own process. -->
+        <service
+            android:name="com.music.spotui.alarm.AlarmMusicService"
+            android:exported="false" />
+
+        <!-- Hears that a Bluetooth device connected. Enabled only while music is chosen for one. The
+             system sends these actions, and no other app can. -->
+        <receiver
+            android:name="com.music.spotui.device.AutoplayReceiver"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+                <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- The Quick Settings tile that opens "Identify a song". Only the system user interface can
+             bind it. -->
+        <service
+            android:name="com.music.spotui.qs.RecognizeTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_recognize_tile"
+            android:label="@string/tile_recognize"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- The lock screen player. It has a task of its own, so closing it leaves the app and
+             whatever was open before as they were. -->
+        <activity
+            android:name="com.music.spotui.lockscreen.LockPlayerActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Spotui"
+            tools:targetApi="27" />
 
         <!--
           Parts of the Google sign-in library for its earlier interface. Google Drive is connected

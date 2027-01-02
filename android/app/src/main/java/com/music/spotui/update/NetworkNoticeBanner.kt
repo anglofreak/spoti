@@ -80,10 +80,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.music.spotui.data.api.SpotifyTokenProvider
 import com.music.spotui.di.SongPlayer.ConnectionWait
 import com.music.spotui.extensions.ExtensionEvent
 import com.music.spotui.extensions.ExtensionEvents
 import com.music.spotui.stream.Lang
+import com.music.spotui.ui.SpotifyAgain
 import com.music.spotui.ui.components.LocalSheetCover
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -155,6 +157,9 @@ internal fun resolveNetworkNoticeSpec(banner: NetworkBannerState): NetworkNotice
     if (banner.state == NetworkState.ONLINE) return null
     // Offline mode was chosen by the listener and is shown on Home; no notice is needed.
     if (banner.reason == "offline_mode") return null
+    // The phone's own estimate makes the app load less ahead. It is only a guess, so nothing is said
+    // before a request or a song was slow.
+    if (banner.reason.startsWith(NetworkQualityEngine.LOW_ESTIMATE)) return null
     val recovering = banner.state == NetworkState.OFFLINE && !banner.offline && banner.reason != "forced_test"
     return when {
         recovering -> NetworkNoticeSpec("Back online", NetworkNoticeTone.RECOVERED)
@@ -325,10 +330,18 @@ internal fun RefreshCatalogOnConnectionChange(onRefresh: () -> Unit) {
 @Composable
 internal fun CatalogUnavailable(title: String, modifier: Modifier = Modifier, onRetry: () -> Unit) {
     val network by NetworkNoticeStore.state.collectAsState()
+    // Nothing of the account loads until the listener logs in again, so the page says that instead.
+    val signedOut = SpotifyTokenProvider.sessionRefused.collectAsState().value && !network.offline
     Box(modifier.padding(24.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(Lang.t(title), color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
-            if (network.offline) {
+            Text(
+                Lang.t(if (signedOut) SpotifyAgain.SIGNED_OUT else title),
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.SemiBold,
+            )
+            if (signedOut) {
+                TextButton(onClick = { SpotifyAgain.logIn() }) { Text(Lang.t("Log in")) }
+            } else if (network.offline) {
                 Text(
                     Lang.t("Connect to the internet to load this page"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -76,7 +76,8 @@ public final class TtmlLyrics {
 
     /**
      * Reads {@code xml} and refuses it when it belongs to another track than {@code id} or to
-     * another length.
+     * another length. A song that the catalog does not have has an empty {@code id}; the listener
+     * says that the file is its own.
      */
     public static Parsed verify(String id, long duration, String xml) throws IOException {
         Parsed parsed;
@@ -87,7 +88,7 @@ public final class TtmlLyrics {
         } catch (Exception error) {
             throw new IOException("This file isn't valid TTML");
         }
-        if (!parsed.spotifyIds.isEmpty() && !parsed.spotifyIds.contains(id)) {
+        if (!id.isEmpty() && !parsed.spotifyIds.isEmpty() && !parsed.spotifyIds.contains(id)) {
             throw new IOException(
                     "This TTML is tagged for a different Spotify track ("
                             + parsed.spotifyIds.iterator().next()

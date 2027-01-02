@@ -19,6 +19,7 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsAnimation;
 import androidx.annotation.RequiresApi;
 import com.music.spotui.stream.LookUi;
+import com.music.spotui.ui.navigation.PageSides;
 import com.music.spotui.ui.nowplaying.NowPlayingPane;
 import java.util.List;
 
@@ -102,14 +103,19 @@ final class SearchInsets {
         header.setStatusBarHeight(status);
     }
 
-    /** Keeps the search beside Now Playing while that is a pane of a wide window. */
+    /**
+     * Keeps the search beside Now Playing while that is a pane of a wide window, and beside the tabs
+     * at the side of a low one.
+     */
     private void leaveRoomForPane() {
         if (!(root.getLayoutParams() instanceof ViewGroup.MarginLayoutParams place)) {
             return;
         }
-        int pane = NowPlayingPane.besidePage(root.getContext());
-        if (place.getMarginEnd() != pane) {
-            place.setMarginEnd(pane);
+        int start = PageSides.startOf(root.getContext());
+        int end = NowPlayingPane.besidePage(root.getContext()) + PageSides.endOf(root.getContext());
+        if (place.getMarginEnd() != end || place.getMarginStart() != start) {
+            place.setMarginStart(start);
+            place.setMarginEnd(end);
             root.setLayoutParams(place);
         }
     }

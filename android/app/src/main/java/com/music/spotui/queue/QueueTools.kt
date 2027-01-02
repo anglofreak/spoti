@@ -11,14 +11,29 @@
 package com.music.spotui.queue
 
 import android.content.Context
+import com.metrolist.spotify.SpotifyLocalFile
+import com.music.spotui.additions.Addition
+import com.music.spotui.additions.Additions
+import com.music.spotui.additions.EngineCovers
+import com.music.spotui.additions.EngineSongs
+import com.music.spotui.audiobook.FreeAudiobooks
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.di.PlaybackTransitionGuard
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.library.FindText
+import com.music.spotui.playlistedit.PlaylistEdit
+import com.music.spotui.playlistedit.PlaylistPicker
+import com.music.spotui.playlistedit.PrivatePlaylist
+import com.music.spotui.podcast.npv.EpisodeNow
+import com.music.spotui.radio.RadioDirectory
+import com.music.spotui.library.ServerLibrary
 import com.music.spotui.stream.Lang
 import com.music.spotui.stream.PlaybackQueue
+import com.music.spotui.ui.create.CreateFlow
 import com.music.spotui.ui.viewmodel.PlayerViewModel
 import com.music.spotui.update.AppNotice
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Queue actions that work on many songs at once: Play next and Add to queue for a whole
@@ -120,6 +135,102 @@ object QueueTools {
     /** The same for a search over many songs. */
     internal fun matches(song: SongsModel, search: FindText): Boolean =
         search.wordsIn(song.title + " " + song.singer + " " + song.album)
+
+    /**
+     * Songs of a queue ready to save into a playlist: [catalog] tracks are sent to the Spotify
+     * playlist service and [outside] songs (local files on this phone or extension tracks) are
+     * kept on this phone via [Additions], the same way playlist editing handles them.
+     */
+    data class SaveableQueue(val catalog: List<SongsModel>, val outside: List<SongsModel>) {
+        val isEmpty: Boolean get() = catalog.isEmpty() && outside.isEmpty()
+        val size: Int get() = catalog.size + outside.size
+    }
+
+    /**
+     * Splits [songs] into catalog tracks and local/extension songs that can be saved to a
+     * playlist, preserving order and deduplicating each kind. Episodes, audiobook chapters,
+     * live radio stations and DJ voice clips are skipped. With [episodes] the catalog's episodes stay
+     * at their places, because playlists that are merged can hold them.
+     */
+    fun saveableForPlaylist(songs: List<SongsModel>, episodes: Boolean = false): SaveableQueue {
+        val catalog = ArrayList<SongsModel>()
+        val outside = ArrayList<SongsModel>()
+        val seenCatalog = HashSet<String>()
+        val seenOutside = HashSet<String>()
+        for (song in songs) {
+            if (episodes && EpisodeNow.episodeId(song.url) != null) {
+                if (seenCatalog.add(PlaylistEdit.catalogId(song))) catalog += song
+                continue
+            }
+            if (!canBeSaved(song)) continue
+            val trackId = trackIdOf(song)
+            if (trackId == null) {
+                if (seenOutside.add(song.url)) outside += song
+            } else if (seenCatalog.add(trackId)) {
+                catalog += if (song.spotifyTrackId == trackId) song else song.copy(spotifyTrackId = trackId)
+            }
+        }
+        return SaveableQueue(catalog, outside)
+    }
+
+    /** Whether [song] is music that a playlist can hold: not an episode, a chapter, a station or the DJ's voice. */
+    fun canBeSaved(song: SongsModel): Boolean {
+        val url = song.url
+        if (song.title.isBlank() || url.isBlank()) return false
+        if (EpisodeNow.episodeId(url) != null || FreeAudiobooks.isChapter(url)) return false
+        if (url.startsWith(RadioDirectory.PREFIX) || url.startsWith("dj:")) return false
+        return trackIdOf(song) != null || isOutsideMusicAddress(url)
+    }
+
+    /** True when [url] names a music file on this phone or a song from an extension. */
+    internal fun isOutsideMusicAddress(url: String): Boolean =
+        SpotifyLocalFile.isAddress(url) ||
+            EngineSongs.engineOf(url) != null ||
+            ServerLibrary.parse(url) != null ||
+            url.startsWith("file://") ||
+            url.startsWith("content://") ||
+            url.startsWith("local:")
+
+    /**
+     * Fills a newly created playlist ([playlistId], [playlistName]) with [saveable] songs:
+     * catalog tracks go to Spotify and phone/extension songs are stored in [Additions]. With [own]
+     * the playlist was made private, and it is checked that the songs have not opened it again.
+     */
+    fun fillNewPlaylist(context: Context, saveable: SaveableQueue, playlistId: String, playlistName: String, own: Boolean = false) {
+        if (saveable.isEmpty || playlistId.isBlank()) return
+        val app = context.applicationContext
+        PlaylistPicker.outdated()
+        CreateFlow.revision++
+        PlaylistEdit.inBackground {
+            val catalogIds = saveable.catalog.map(PlaylistEdit::catalogId)
+            val catalogAdded = if (catalogIds.isNotEmpty()) {
+                PlaylistEdit.addSongs(app, playlistId, catalogIds, saveable.catalog)
+            } else {
+                0
+            }
+            if (own && !PrivatePlaylist.keep(app, playlistId)) {
+                AppNotice.error(Lang.t("Couldn't save the playlist"))
+                return@inBackground
+            }
+            if (saveable.outside.isNotEmpty()) {
+                val now = System.currentTimeMillis()
+                withContext(Dispatchers.IO) {
+                    Additions.add(app, playlistId, saveable.outside.map { Addition(it.copy(addedAt = now)) })
+                    for (song in saveable.outside) {
+                        val picture = EngineCovers.keep(app, song.url)
+                        if (picture.isNotEmpty()) {
+                            Additions.cover(app, playlistId, song.url, picture)
+                        }
+                    }
+                }
+            }
+            if (catalogAdded < catalogIds.size) {
+                AppNotice.error(Lang.t("Couldn't add to playlist"))
+            } else {
+                AppNotice.successNamed(Lang.format("Added to {}", playlistName), Lang.t("Added to playlist"))
+            }
+        }
+    }
 
     /** The catalog track id of [song], or null for a file or a song without one. */
     fun trackIdOf(song: SongsModel): String? =

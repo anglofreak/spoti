@@ -34,6 +34,7 @@ import com.music.spotui.data.preferences.savedPlaybackPath
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.stream.DownloadFolder
 import com.music.spotui.stream.DownloadRecognition
+import com.music.spotui.stream.LyricsFile
 import com.music.spotui.stream.PublicFiles
 import com.music.spotui.threads.Workers
 import java.io.File
@@ -218,6 +219,8 @@ object DownloadDeletion {
     /** Clears every record of a removed download and asks the media library to drop its row. */
     private fun forget(app: Context, target: Target) {
         runCatching { removeDownload(app, target.song.id.toString()) }
+        // A file that was found on the phone is not in the download list.
+        LyricsFile.remove(app, target.path)
         DownloadSources.remove(app, target.song.url)
         KeptDownloads.removed(app, target.song.url)
         main.post {

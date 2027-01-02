@@ -77,6 +77,18 @@ class CountScenarioTest {
     @Test
     fun aLongerRecordingThatRepeatsStandsThereOncePerListen() = assertRepeats(2_000L..7_000L)
 
+    /** The phone does not know yet that its connection is gone, so each load of the page fails at once. */
+    @Test
+    fun aPageThatDoesNotLoadIsNotLoadedAgainAtOnce() = Script(11L).run {
+        spotify.setOnline(false)
+        play(songs(2))
+        pass(25.0)
+        check("${spotify.loads} loads in 25 seconds", spotify.loads in 1..3)
+        spotify.setOnline(true)
+        pass(20.0)
+        check("the page loads once it can", spotify.page.ready)
+    }
+
     @Test
     fun aSongThatFollowsItselfInTheQueueIsTwoListens() = history(plays = 3) {
         val (one, two) = songs(2)
@@ -323,6 +335,50 @@ class CountScenarioTest {
         }
     }
 
+    /**
+     * Some accounts are refused every song that is asked for without a list (log of 2026-12-27), so
+     * Spotify Catchup names a list with each song.
+     */
+    @Test
+    fun catchupSendsItsPlaysOnAnAccountThatIsRefusedSongsWithoutAList() = (1L..10L).forEach { seed ->
+        history(plays = 4, seed) {
+            spotify.refusals = Int.MAX_VALUE
+            play(songs(5))
+            repeat(4) {
+                pass(60.0)
+                player.skip(true)
+            }
+            pass(5.0)
+            check("${phone.queued.size} kept for later", phone.queued.size == 4)
+            spotify.refusals = 0
+            spotify.refusesAlone = true
+        }
+    }
+
+    /** A song that Spotify does not have waits for a few tries only, since the songs around it play. */
+    @Test
+    fun aSongThatSpotifyDoesNotHaveIsGivenUpOnceOthersPlay() = Script(11L).run {
+        val list = songs(8)
+        spotify.missing += list[0].uri
+        play(list)
+        pass(60.0)
+        player.skip(true)
+        pass(40.0)
+        val left = ArrayList<Int>()
+        repeat(3) {
+            player.pause()
+            pass(12 * 60.0)
+            left += phone.store.state.pending.size
+            player.play()
+            pass(5.0)
+            player.skip(true)
+            pass(40.0)
+        }
+        check("$left waited", left == listOf(1, 1, 1))
+        check("${phone.store.state.pending.map { it.attempts }} still wait", phone.store.state.pending.isEmpty())
+        check("${phone.store.state.recent.map { it.outcome }}", phone.store.state.recent.single().outcome == SpotifyCatchup.UNAVAILABLE)
+    }
+
     /** Catchup asks less and less often, and gives no play up for a fault of the phone. */
     @Test
     fun nightsWithoutLicencesGiveNoPlayUp() = history(plays = 4) {
@@ -360,6 +416,120 @@ class CountScenarioTest {
             pass(50.0)
             check("other settings", player.repeat == ConnectRepeatMode.OFF && !player.shuffle && spotify.repeat == 0 && !spotify.shuffle)
         }
+    }
+
+    /**
+     * When Spotify places a 36-second advertisement break before a started track and emits a
+     * `replace_state` at the pre-ad position once the break ends, Spotishit is not rewound,
+     * Connect stays with the mirror page, and the counted track is not queued in Spotify Catchup.
+     */
+    @Test
+    fun aLongAdvertisementBeforeASongDoesNotRewindSpotishitOrQueueCatchup() = history(plays = 2) {
+        val list = songs(3).filter { it.pageMs >= 140_000L }.ifEmpty { songs(3) }
+        play(list)
+        pass(50.0)
+        spotify.adMs = 36_000L
+        spotify.tellAfterAd = true
+        spotify.keepSongAfterAd = true
+        weather.ads = 1.0
+        phone.usedHere()
+        player.skip(true)
+        player.seek(20_000L)
+        pass(10.0)
+        check("mirror released Connect during advertisement", phone.mirror.holds && spotify.onAd)
+        weather.ads = 0.0
+        pass(30.0)
+        check("Spoti was rewound by post-ad state (${player.position()})", player.position() > 54_000L)
+        pass(45.0)
+        check("counted song was queued for Catchup replay: ${phone.queued}", phone.queued.isEmpty())
+    }
+
+    /**
+     * Skipping tracks in Spotishit while an advertisement holds the page neither sends starts into
+     * the active advertisement nor follows Spotify's post-ad transition back to the pre-skip track.
+     */
+    @Test
+    fun skipsDuringALongAdvertisementStartTheChosenSongAfterwards() = history(plays = 2) {
+        val list = songs(7)
+        play(list)
+        pass(50.0)
+        spotify.adMs = 40_000L
+        spotify.tellAfterAd = true
+        spotify.keepSongAfterAd = true
+        weather.ads = 1.0
+        phone.usedHere()
+        player.skip(true)
+        pass(4.0)
+        check("expected an advertisement on the page", spotify.onAd)
+        weather.ads = 0.0
+        repeat(4) {
+            phone.usedHere()
+            player.skip(true)
+            pass(4.0)
+        }
+        check("Spoti left the chosen track", player.song === list[5])
+        pass(70.0)
+        check("Spoti followed post-ad transition to an earlier track", player.song === list[5])
+        check("page did not count the chosen track", spotify.uri == list[5].uri && !spotify.paused)
+        check("unexpected Catchup entries: ${phone.queued}", phone.queued.isEmpty())
+    }
+
+    /**
+     * A track heard for 35 seconds exclusively while an advertisement held the page was never
+     * counted on Spotify and must still be queued in Spotify Catchup, while the track that plays
+     * after the advertisement ends is counted live and not queued.
+     */
+    @Test
+    fun aSongHeardOnlyDuringAnAdvertisementIsStillQueuedForCatchup() = history(plays = 3) {
+        val list = songs(4)
+        play(list)
+        pass(50.0)
+        spotify.adMs = 45_000L
+        spotify.tellAfterAd = true
+        spotify.keepSongAfterAd = true
+        weather.ads = 1.0
+        phone.usedHere()
+        player.skip(true)
+        pass(35.0)
+        check("advertisement ended too early", spotify.onAd)
+        weather.ads = 0.0
+        phone.usedHere()
+        player.skip(true)
+        pass(55.0)
+        check(
+            "uncounted song during advertisement must be queued and counted song after must not: ${phone.queued.map { it.trackId }}",
+            phone.queued.map { it.trackId } == listOf(list[1].id),
+        )
+    }
+
+    /**
+     * Pausing Spotishit while an advertisement runs on the hidden page lets the muted advertisement
+     * finish instead of leaving it stuck paused on Connect, and pauses the song as soon as it lands.
+     */
+    @Test
+    fun pausingSpotishitDuringAnAdvertisementLetsItFinishAndPausesTheSong() = history(plays = 2) {
+        val list = songs(3)
+        play(list)
+        pass(50.0)
+        spotify.adMs = 20_000L
+        spotify.tellAfterAd = true
+        spotify.keepSongAfterAd = true
+        weather.ads = 1.0
+        phone.usedHere()
+        player.skip(true)
+        pass(3.0)
+        check("expected an advertisement on the page", spotify.onAd && !spotify.paused)
+        weather.ads = 0.0
+        phone.usedHere()
+        player.pause()
+        pass(2.0)
+        check("muted advertisement was paused on the page", spotify.onAd && !spotify.paused)
+        pass(20.0)
+        check("page kept playing the song while Spoti was paused", !spotify.onAd && spotify.paused)
+        phone.usedHere()
+        player.play()
+        pass(50.0)
+        check("counted song was queued for Catchup replay: ${phone.queued}", phone.queued.isEmpty())
     }
 
     private companion object {

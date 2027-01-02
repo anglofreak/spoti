@@ -55,6 +55,9 @@ class OrpheonPackageStore(context: Context) {
         installEntries(entries, source)
     }
 
+    /** The manifest of the package in [zip], without installing it. Throws when there is none. */
+    fun manifestOf(zip: File): OrpheonManifest = manifestIn(readEntries(zip)).second
+
     /** Removes the package and its private storage. Settings are kept for a later reinstall. */
     fun remove(id: String) {
         root.resolve(id).deleteRecursively()
@@ -105,7 +108,8 @@ class OrpheonPackageStore(context: Context) {
         return OrpheonPackage(manifest, folder)
     }
 
-    private fun installEntries(entries: Map<String, ByteArray>, source: String): OrpheonPackage {
+    /** The folder that holds the package in [entries], with its closing slash, and the manifest in it. */
+    private fun manifestIn(entries: Map<String, ByteArray>): Pair<String, OrpheonManifest> {
         require(entries.isNotEmpty()) { "The archive is empty" }
         val manifestPath = entries.keys
             .filter { it == "manifest.json" || it.endsWith("/manifest.json") }
@@ -114,6 +118,11 @@ class OrpheonPackageStore(context: Context) {
         val prefix = manifestPath.removeSuffix("manifest.json")
         val manifest = OrpheonManifest.parse(entries.getValue(manifestPath).toString(Charsets.UTF_8))
             ?: error("manifest.json is not a valid Orpheon manifest")
+        return prefix to manifest
+    }
+
+    private fun installEntries(entries: Map<String, ByteArray>, source: String): OrpheonPackage {
+        val (prefix, manifest) = manifestIn(entries)
         val mainPath = prefix + manifest.main
         require(entries.containsKey(mainPath)) { "The package has no ${manifest.main}" }
         // The files are written to a folder of their own, which takes the place of the earlier

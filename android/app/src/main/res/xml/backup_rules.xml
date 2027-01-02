@@ -4,5 +4,10 @@
 <full-backup-content>
     <exclude domain="root" path="app_webview/" />
     <exclude domain="sharedpref" path="spotify_playback_secrets.xml" />
+    <exclude domain="sharedpref" path="spotishit_room_private.xml" />
     <exclude domain="root" path="app_webview_spotify_playback/" />
+    <!-- What became of the alarm belongs to this phone; the alarm itself is among the settings. -->
+    <exclude domain="device_file" path="alarm-plan.json" />
+    <exclude domain="device_file" path="alarm-plan-2.json" />
+    <exclude domain="device_file" path="alarm-state.json" />
 </full-backup-content>

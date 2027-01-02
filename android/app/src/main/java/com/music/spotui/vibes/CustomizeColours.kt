@@ -211,7 +211,14 @@ internal fun ColourChoices(editor: Editor) {
  * [key] names what is being coloured, so the picker starts again from [colour] when it changes.
  */
 @Composable
-private fun ColourPicker(colour: Int, key: Int, onMove: (Int) -> Unit, onPick: (Int) -> Unit) {
+internal fun ColourPicker(
+    colour: Int,
+    key: Int,
+    onMove: (Int) -> Unit,
+    onPick: (Int) -> Unit,
+    /** Added to the field of the hex code. */
+    typing: Modifier = Modifier.roomForKeyboard(),
+) {
     var hue by remember(key) { mutableFloatStateOf(ThemeStore.hsv(colour)[0]) }
     var strength by remember(key) { mutableFloatStateOf(ThemeStore.hsv(colour)[1]) }
     var light by remember(key) { mutableFloatStateOf(ThemeStore.hsv(colour)[2]) }
@@ -232,7 +239,7 @@ private fun ColourPicker(colour: Int, key: Int, onMove: (Int) -> Unit, onPick: (
             Modifier
                 .fillMaxWidth()
                 .height(128.dp)
-                .semantics { contentDescription = Lang.t("Colour") }
+                .semantics { contentDescription = Lang.t("Color") }
                 .touches({ x, y ->
                     strength = x
                     light = 1f - y
@@ -272,7 +279,7 @@ private fun ColourPicker(colour: Int, key: Int, onMove: (Int) -> Unit, onPick: (
             drawCircle(Color(ThemeStore.color(hue % 360f, 1f, 1f)), r - 4.dp.toPx(), at)
         }
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            HexField(here) { pick(it) }
+            HexField(here, typing) { pick(it) }
             Row(Modifier.weight(1f).padding(start = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                 rememberCoverSwatches().forEach { swatch ->
                     Box(
@@ -318,7 +325,7 @@ internal fun Modifier.touches(at: (Float, Float) -> Unit, done: () -> Unit): Mod
 
 /** The hex code of [colour] in a box; typing a whole code picks it. */
 @Composable
-private fun HexField(colour: Int, onPick: (Int) -> Unit) {
+private fun HexField(colour: Int, typing: Modifier, onPick: (Int) -> Unit) {
     val focus = LocalFocusManager.current
     // The text while the field is in use; the code of the colour otherwise.
     var typed by remember { mutableStateOf<TextFieldValue?>(null) }
@@ -368,12 +375,12 @@ private fun HexField(colour: Int, onPick: (Int) -> Unit) {
             }),
             modifier = Modifier
                 .weight(1f)
-                .roomForKeyboard()
+                .then(typing)
                 .onFocusChanged {
                     used = it.isFocused
                     typed = if (it.isFocused) TextFieldValue(code, TextRange(0, code.length)) else null
                 }
-                .semantics { contentDescription = Lang.t("Colour code") },
+                .semantics { contentDescription = Lang.t("Color code") },
         )
     }
 }
@@ -436,7 +443,7 @@ private fun ColourSharing(editor: Editor) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         ShareButton(copyLabel.text, Modifier.weight(1f)) {
             val code = ThemeStore.share(ThemeStore.currentName(context), ThemeStore.palette(ThemeStore.current(context)))
-            clipboard.setPrimaryClip(ClipData.newPlainText("Spoti colours", code))
+            clipboard.setPrimaryClip(ClipData.newPlainText("Spoti colors", code))
             copyLabel.confirm()
         }
         ShareButton("Paste", Modifier.weight(1f)) {
@@ -448,7 +455,7 @@ private fun ColourSharing(editor: Editor) {
                 colours != null -> editor.colours(name[0].ifBlank { "Imported theme" }, ThemeStore.encode(colours))
                 // A plain hex code works too.
                 one != null -> editor.colours(Appearance.OWN_COLOURS, Appearance.grow(one)).also { ui.seed = one }
-                else -> ui.notice = Lang.t("No colours copied")
+                else -> ui.notice = Lang.t("No colors copied")
             }
         }
         ShareButton("Save", Modifier.weight(1f)) {

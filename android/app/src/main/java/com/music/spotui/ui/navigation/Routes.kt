@@ -14,6 +14,8 @@ package com.music.spotui.ui.navigation
 import androidx.annotation.DrawableRes
 import androidx.navigation.NavController
 import com.music.spotui.R
+import com.music.spotui.desk.DeskCode
+import com.music.spotui.desk.DeskPairing
 import com.music.spotui.local.LocalFolder
 import com.music.spotui.local.LocalGroup
 import com.music.spotui.local.key
@@ -33,10 +35,21 @@ sealed class Routes(
     object Artist : Routes(0, "Artist", "artist")
     object LocalMusic : Routes(0, "Local", "local")
     object ArtistReleases : Routes(0, "ArtistReleases", "artistreleases")
+    object ArtistAbout : Routes(0, "ArtistAbout", "artistabout")
+    object ArtistEvents : Routes(0, "ArtistEvents", "artistevents")
     object Playlist : Routes(0, "Playlist", "playlist")
     object Folder : Routes(0, "Folder", "folder")
+    object Smart : Routes(0, "Smart playlist", "smart")
     object Show : Routes(0, "Show", "show")
+    object ShowSettings : Routes(0, "Show settings", "show-settings")
+    object NewEpisodes : Routes(0, "New Episodes", "new-episodes")
+    object ChoosePodcasts : Routes(0, "Choose podcasts", "choose-podcasts")
+    object Browse : Routes(0, "Browse", "browse")
+    object PodcastCharts : Routes(0, "Podcast charts", "podcast-charts")
+    object EpisodesSettings : Routes(0, "Your Episodes settings", "your-episodes-settings")
     object Episode : Routes(0, "Episode", "episode")
+    object EpisodeChapters : Routes(0, "Chapters", "episode-chapters")
+    object EpisodeTranscript : Routes(0, "Episode transcript", "episode-transcript")
     object Audiobook : Routes(0, "Audiobook", "audiobook")
     object Liked : Routes(R.drawable.spotishit_tab_liked, "Liked", "liked", R.drawable.spotishit_tab_liked_on)
     object Downloads : Routes(R.drawable.spotishit_tab_downloads, "Downloads", "downloads")
@@ -60,12 +73,20 @@ sealed class Routes(
     object Previews : Routes(0, "Previews", "previews")
     object Extensions : Routes(0, "Extensions", "extensions")
     object TvCompanion : Routes(0, "Spoti TV", "tv_companion")
+    object Computer : Routes(0, "Computer", "computer")
+    object DebugLog : Routes(0, "Debug log", "debug-log")
 }
 
 /** Builds a Spotishit TV companion route, optionally carrying a scanned `spotishit://tv-pair` URI. */
 fun tvCompanionRoute(pairUri: String = ""): String =
     if (pairUri.isBlank()) Routes.TvCompanion.route
     else "${Routes.TvCompanion.route}?pairUri=${android.net.Uri.encode(pairUri)}"
+
+/** Waits for the computer that shows [code] on the page for computers. */
+fun NavController.openComputerCode(code: DeskCode) {
+    DeskPairing.invite(context, code)
+    navigate(Routes.Computer.route) { launchSingleTop = true }
+}
 
 /** Builds an Extension detail route. */
 fun extensionDetailRoute(id: String): String =
@@ -131,12 +152,31 @@ fun localFolderRoute(folder: LocalFolder): String = localGroupRoute(LocalGroup.K
 fun playlistRoute(id: String, name: String = ""): String =
     "${Routes.Playlist.route}/${android.net.Uri.encode(id)}?name=${android.net.Uri.encode(name)}"
 
+/** Builds the route of a smart playlist's page. */
+fun smartRoute(id: String): String = "${Routes.Smart.route}/$id"
+
 /** Builds the route of a Library folder's page. */
 fun folderRoute(id: String): String = "${Routes.Folder.route}/${android.net.Uri.encode(id)}"
 
 /** Builds a podcast-show route carrying the Spotify show id (and a display name). */
 fun showRoute(id: String, name: String = ""): String =
     "${Routes.Show.route}/${android.net.Uri.encode(id)}?name=${android.net.Uri.encode(name)}"
+
+/** Builds the route of the page [uri] of the catalog's "Browse", which is named [title] until it is read. */
+fun browseRoute(uri: String, title: String): String =
+    "${Routes.Browse.route}/${android.net.Uri.encode(uri)}?title=${android.net.Uri.encode(title)}"
+
+/** Builds the route of the page [uri] of the podcast charts. */
+fun podcastChartsRoute(uri: String): String = "${Routes.PodcastCharts.route}/${android.net.Uri.encode(uri)}"
+
+/** Builds the route of the settings of one podcast. */
+fun showSettingsRoute(id: String): String = "${Routes.ShowSettings.route}/${android.net.Uri.encode(id)}"
+
+/** Builds the route of the page with every chapter of the episode [id]. */
+fun chaptersRoute(id: String): String = "${Routes.EpisodeChapters.route}/${android.net.Uri.encode(id)}"
+
+/** Builds the route of the page with the transcript of the episode [id]. */
+fun transcriptRoute(id: String): String = "${Routes.EpisodeTranscript.route}/${android.net.Uri.encode(id)}"
 
 /**
  * Builds the route of an episode's page, carrying the episode id, its title and the moment
@@ -172,10 +212,18 @@ fun serverRoute(place: String): String = "${Routes.Servers.route}?place=${androi
  * Builds the route of an artist's full discography. The Spotify artist id is passed when known,
  * so the list belongs to the artist whose page was open and not to the first name match.
  */
-fun artistReleasesRoute(artistName: String, artistId: String = ""): String {
+fun artistReleasesRoute(artistName: String, artistId: String = "", songs: Boolean = false): String {
     val base = "${Routes.ArtistReleases.route}/${namePart(artistName)}"
-    return if (artistId.isBlank()) base else "$base?id=${android.net.Uri.encode(artistId)}"
+    return if (artistId.isBlank()) base else "$base?id=${android.net.Uri.encode(artistId)}" + if (songs) "&songs=true" else ""
 }
+
+/** The route of the page behind the card "About" of an artist. */
+fun artistAboutRoute(artistName: String, artistId: String): String =
+    "${Routes.ArtistAbout.route}/${namePart(artistName)}?id=${android.net.Uri.encode(artistId)}"
+
+/** The route of the list of an artist's concerts. */
+fun artistEventsRoute(artistName: String, artistId: String): String =
+    "${Routes.ArtistEvents.route}/${namePart(artistName)}?id=${android.net.Uri.encode(artistId)}"
 
 /**
  * Builds an album route, optionally carrying the artist so same-named albums by

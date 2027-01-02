@@ -11,6 +11,8 @@
 package com.music.spotui.connect.protocol
 
 import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
 
 /**
@@ -79,6 +81,9 @@ class ProtoWriter {
 sealed class WireField(val number: Int) {
     class Varint(number: Int, val value: Long) : WireField(number)
 
+    /** Eight bytes, such as a floating point number. */
+    class Fixed64(number: Int, val bits: Long) : WireField(number)
+
     class Bytes(number: Int, val value: ByteArray) : WireField(number) {
         fun utf8(): String = String(value, StandardCharsets.UTF_8)
     }
@@ -113,6 +118,7 @@ object ProtoReader {
                 }
                 ProtoWriter.WIRE_FIXED64 -> {
                     if (at + 8 > data.size) break
+                    out.add(WireField.Fixed64(number, ByteBuffer.wrap(data, at, 8).order(ByteOrder.LITTLE_ENDIAN).long))
                     at += 8
                 }
                 ProtoWriter.WIRE_FIXED32 -> {

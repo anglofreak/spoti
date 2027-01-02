@@ -15,6 +15,7 @@ import com.music.spotui.cache.ListeningSignals
 import com.music.spotui.cache.PlaybackCache
 import com.music.spotui.data.AtomicFiles
 import com.music.spotui.data.entity.SongsModel
+import com.music.spotui.desk.DeskLink
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.downloads.DownloadSources
 import com.music.spotui.downloads.DownloadSources.Source
@@ -64,6 +65,14 @@ internal class DriveCopy(
      * their source finds songs were improved since; one that the listener chose stays.
      */
     val usable: Boolean get() = chosen || PlaybackCache.isCurrent(name.provider, name.rules)
+
+    /**
+     * Whether the copy may be the clean version of an explicit song, because it was sent before its
+     * source was asked for the explicit one. The sources are asked first then; the copy plays when none
+     * of them has the song, and without a connection.
+     */
+    val unchecked: Boolean
+        get() = !chosen && !PlaybackCache.isCurrent(name.provider, name.rules, PlaybackCache.isExplicit(name.trackId, song.explicit))
 
     /** The source the copy came from. */
     val source: String get() = DownloadSources.nameOf(name.provider)
@@ -235,6 +244,7 @@ internal object DriveCopies {
     fun forget(context: Context) {
         copies = ConcurrentHashMap()
         file(context).delete()
+        DeskLink.driveChanged()
     }
 
     private fun held(context: Context): ConcurrentHashMap<String, List<DriveCopy>> = copies ?: runCatching {
@@ -249,6 +259,7 @@ internal object DriveCopies {
         DriveStore.update(context) {
             it.copy(songs = all.size, songBytes = bytes, used = (it.used + bytes - it.songBytes).coerceAtLeast(0L))
         }
+        DeskLink.driveChanged()
     }
 
     private fun file(context: Context) = File(context.applicationContext.filesDir, FILE)

@@ -176,7 +176,7 @@ internal class AnswerReader private constructor(private val bytes: ByteArray) {
          * them is named anywhere else in the sources.
          */
         val UNUSED = setOf(
-            "itemV3", "associationsV3", "squareCoverImage", "videoPreviewThumbnail", "relatedMusicVideos", "sharingInfo",
+            "itemV3", "associationsV3", "squareCoverImage", "relatedMusicVideos", "sharingInfo",
         )
 
         private const val NAMES = 256

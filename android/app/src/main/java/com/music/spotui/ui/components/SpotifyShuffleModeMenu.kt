@@ -28,12 +28,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.music.spotui.R
 import com.music.spotui.di.SpotifyShuffleMode
+import com.music.spotui.stream.Lang
 import com.music.spotui.ui.theme.AppPalette
 import com.music.spotui.ui.theme.ZiroSurfaceRaised
 import com.music.spotui.ui.theme.ZiroTextPrimary
@@ -43,12 +45,13 @@ import com.music.spotui.ui.theme.ZiroTextSecondary
 internal val SpotifyShuffleMode.label: String
     get() = when (this) {
         SpotifyShuffleMode.SMART_SHUFFLE -> "Smart Shuffle"
+        SpotifyShuffleMode.ALBUM_SHUFFLE -> "Album Shuffle"
         SpotifyShuffleMode.SHUFFLE -> "Shuffle"
         else -> "Off"
     }
 
 /**
- * Shuffle button with a dropdown menu to select Off, Shuffle, or Smart Shuffle.
+ * Shuffle button with a dropdown menu to select Off, Shuffle, Smart Shuffle, or Album shuffle.
  */
 @Composable
 fun SpotifyShuffleModeMenu(
@@ -57,6 +60,7 @@ fun SpotifyShuffleModeMenu(
     modifier: Modifier = Modifier,
     size: Dp = 29.dp,
     color: Color = Color.Unspecified,
+    showAlbumShuffle: Boolean = true,
 ) {
     val inactiveColor = if (color == Color.Unspecified) ZiroTextPrimary else color
     var expanded by remember { mutableStateOf(false) }
@@ -86,11 +90,11 @@ fun SpotifyShuffleModeMenu(
             modifier = Modifier.themedBackground(ZiroSurfaceRaised),
         ) {
             val context = LocalContext.current
-            SpotifyShuffleMode.offered(context).forEach { selected ->
+            SpotifyShuffleMode.listChoices(context, includeAlbum = showAlbumShuffle).forEach { selected ->
                 DropdownMenuItem(
                     text = {
                         Text(
-                            text = selected.label,
+                            text = Lang.t(selected.label),
                             color = ZiroTextPrimary,
                         )
                     },
@@ -100,13 +104,11 @@ fun SpotifyShuffleModeMenu(
                     },
                     leadingIcon = {
                         Icon(
-                            painter = painterResource(
-                                if (selected == SpotifyShuffleMode.SMART_SHUFFLE) {
-                                    R.drawable.ic_player_smart_shuffle
-                                } else {
-                                    R.drawable.ic_player_shuffle
-                                },
-                            ),
+                            painter = when (selected) {
+                                SpotifyShuffleMode.SMART_SHUFFLE -> painterResource(R.drawable.ic_player_smart_shuffle)
+                                SpotifyShuffleMode.ALBUM_SHUFFLE -> rememberVectorPainter(MenuGlyphs.Album)
+                                else -> painterResource(R.drawable.ic_player_shuffle)
+                            },
                             contentDescription = null,
                             modifier = Modifier.size(20.dp),
                             tint = if (selected.isEnabled()) AppPalette else ZiroTextSecondary,

@@ -311,9 +311,8 @@ public final class SpicyData {
      * read on the lookup worker, not on the thread that asked.
      */
     private static JSONObject imported(LyricsLookup.Request request) {
-        if (request.spotifyId.isEmpty()) return null;
         try {
-            return sources.imported(request.context, request.spotifyId);
+            return sources.imported(request.context, LyricsImport.name(request.spotifyId, request.title, request.artist));
         } catch (Throwable error) {
             warn("Imported lyrics skipped", error);
             return null;

@@ -79,6 +79,8 @@ internal class DriveWish(
     val losslessOnly: Boolean = false,
     /** How long the listener once waited for the song. */
     val waitedMs: Long = 0L,
+    /** The recording that the listener picked for the song, or null for the song itself. */
+    val match: SongsModel? = null,
 )
 
 /**
@@ -134,7 +136,8 @@ internal object DriveDownloads : DownloadPlace {
         copyOf(context, song, tier) != null
 
     private fun copyOf(context: Context, song: SongsModel, tier: String): DriveCopy? =
-        DriveCopies.of(context, song.spotifyTrackId).run { firstOrNull { it.chosen } ?: firstOrNull { it.meets(tier) } }
+        DriveCopies.of(context, song.spotifyTrackId).sortedBy(DriveCopy::unchecked)
+            .run { firstOrNull { it.chosen } ?: firstOrNull { it.meets(tier) } }
 
     override fun saved(context: Context, songs: List<SongsModel>): Set<Int> {
         val tier = PluginRoutes.downloadTier(context)
@@ -180,6 +183,9 @@ internal object DriveDownloads : DownloadPlace {
         val wish = DriveWish(PluginRoutes.downloadTier(context), chosen = true, followed = true, again = true, only = providerId)
         SongSources.downloadFrom(context, song, providerId, start = { ended -> bring(context, song, wish, ended) }, done = done)
     }
+
+    override fun saveMatch(context: Context, song: SongsModel, match: SongsModel, done: (Boolean) -> Unit) =
+        bring(context, song, DriveWish(PluginRoutes.downloadTier(context), chosen = true, followed = true, again = true, match = match), done)
 
     override fun upgrade(context: Context, song: SongsModel, done: (Boolean, String?) -> Unit) {
         val wish = DriveWish(PluginRoutes.downloadTier(context), chosen = true, followed = true, again = true, losslessOnly = true)
@@ -317,7 +323,8 @@ internal object DriveDownloads : DownloadPlace {
         val askedAt = System.currentTimeMillis()
         val job = currentCoroutineContext()
         val stopped = { !job.isActive }
-        val held = if (wish.again) null else copyOf(context, song, tier) ?: if (wish.followed) null else sentByAnotherPhone(context, song, tier)
+        val inDrive = if (wish.again) null else copyOf(context, song, tier) ?: if (wish.followed) null else sentByAnotherPhone(context, song, tier)
+        val held = inDrive?.takeUnless(DriveCopy::unchecked)
         if (held != null) {
             if (!chosen) return null
             return sending(context) { api -> held.also { DriveSongs.choose(context, api, it) } }
@@ -344,7 +351,7 @@ internal object DriveDownloads : DownloadPlace {
             if (!chosen && !DriveCopy.meets(tier, file.container, DriveCopy.kbpsOf(file.file.length(), song.durationMs))) {
                 return missing(context, song, NobodyHasSong())
             }
-            val name = PlaybackCache.CopyName(found.provider, tier, song.spotifyTrackId, PlaybackCache.rulesOf(found.provider), "")
+            val name = PlaybackCache.CopyName(found.provider, tier, song.spotifyTrackId, PlaybackCache.rulesOf(found.provider, song.explicit), "")
             val order = DriveOrder(name, song, found.quality, wish.waitedMs, chosen, askedAt)
             val bytes = file.file.length()
             sending(context) { api -> DriveSongs.put(context, api, order, file, stopped) { progress(half + it * (1f - half)) } }
@@ -490,7 +497,7 @@ internal object DriveDownloads : DownloadPlace {
         val earlier = EarlierAnswers()
         suspend fun fetch() = bridge.fetchFile(
             context, song, wish.tier, losslessOnly, accepts, wish.only, waits = wish.followed, step, earlier,
-            alone = wish.followed && !board.inList(song.url),
+            alone = wish.followed && !board.inList(song.url), match = wish.match,
         ) { came, all -> if (all > 0L) progress(came.toFloat() / all) }
         val outcome: DownloadOutcome = (if (wish.followed) fetch() else betweenStarts(::fetch)).getOrThrow()
         val came = outcome.stagingFile ?: throw IOException("The download didn't finish.")

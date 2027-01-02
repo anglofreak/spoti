@@ -10,6 +10,7 @@
  */
 package com.music.spotui.ui
 
+import android.animation.ValueAnimator
 import android.app.Application
 import android.content.Context
 import android.os.Bundle
@@ -38,6 +39,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.util.ReflectionHelpers
 
 /** The bedtime with its dial in the windows of phones, with large text and in Arabic. */
 @RunWith(RobolectricTestRunner::class)
@@ -48,6 +50,8 @@ class BedtimePageTest {
 
     @Before
     fun prepare() {
+        // The page is looked at as it is once everything has risen into place.
+        animate(0f)
         // What Google Play services look for in the manifest, which unit tests do not have.
         shadowOf(app.packageManager).getInternalMutablePackageInfo(app.packageName).applicationInfo!!.metaData =
             Bundle().apply { putInt("com.google.android.gms.version", 12_451_000) }
@@ -58,6 +62,11 @@ class BedtimePageTest {
         app.getSharedPreferences(Bedtime.PREFS, 0).edit().clear().commit()
         Bedtime.resetForTest()
         RuntimeEnvironment.setFontScale(1f)
+        animate(1f)
+    }
+
+    private fun animate(scale: Float) {
+        ReflectionHelpers.callStaticMethod<Any?>(ValueAnimator::class.java, "setDurationScale", ReflectionHelpers.ClassParameter.from(Float::class.javaPrimitiveType, scale))
     }
 
     @Test
@@ -67,7 +76,18 @@ class BedtimePageTest {
             PhoneWindow(300, 520, 2f, buttons = 48), PhoneWindow(360, 400), PhoneWindow(640, 360, buttons = 48), PhoneWindow(830, 411, 1.3f),
         )
         val faults = windows.flatMap { window ->
-            val page = window.open({ BedtimeScreen {} }) { window.faults(controls(), listOf("Back", "Bedtime", "Wake up", "Turn on"), least = 20f) }
+            val page = window.open({ BedtimeScreen {} }) {
+                // The rows between the title and the button scroll in small windows.
+                val (rows, fixed) = controls().partition { "Alarm" in it.name }
+                val hidden = rows.map { it.name }.toMutableSet()
+                repeat(20) {
+                    val seen = controls().filter { it.name in hidden && !it.cut && it.seen.height >= 20f }
+                    hidden -= seen.mapTo(HashSet()) { it.name }
+                    if (hidden.isNotEmpty()) scroll(30f)
+                }
+                window.faults(fixed, listOf("Back", "Bedtime", "Wake up", "Turn on"), least = 20f) +
+                    hidden.map { "$it is never seen as a whole" } + listOf("no alarm").filter { rows.size < 2 }
+            }
             val first = window.open({ BedtimeSetup {} }) { window.faults(controls(), listOf("Bedtime", "Wake up", "Turn on", "Not now"), least = 20f) }
             page.map { "page, $window: $it" } + first.map { "first start, $window: $it" }
         }

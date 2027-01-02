@@ -9,7 +9,7 @@
   the project root. Spotishit is not affiliated with, endorsed by, or
   sponsored by any music streaming service.
 -->
-<!-- Repeat the current track. -->
+<!-- Repeat the current track until repeat is changed: a loop with a 1. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"

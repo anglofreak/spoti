@@ -1,0 +1,28 @@
+# Spotishit - an open music player framework.
+# Copyright (C) 2026 Spotishit contributors. Portions are derived from the
+# upstream projects listed in NOTICE.md, whose authors retain their copyright.
+#
+# This file is part of Spotishit and is distributed under the terms of the
+# GNU Affero General Public License version 3. See LICENSE and NOTICE.md in
+# the project root. Spotishit is not affiliated with, endorsed by, or
+# sponsored by any music streaming service.
+
+# The port, opened by systemd and handed to the container, which therefore needs no network.
+# Copy to ~/.config/systemd/user/together.socket and choose a free port.
+[Unit]
+Description=Listen together, port
+
+[Socket]
+# Only this computer, where the tunnel runs. Never 0.0.0.0: the server believes the address that a
+# neighbour on this computer names in CF-Connecting-IP.
+ListenStream=127.0.0.1:7780
+# Without these, the system keeps megabytes for every client that does not read, and for every one
+# that sends faster than the server reads, in memory that all connections of this computer share.
+SendBuffer=16K
+ReceiveBuffer=32K
+# Otherwise a server that fails 20 times within two seconds closes the port until somebody opens it
+# by hand.
+TriggerLimitIntervalSec=0
+
+[Install]
+WantedBy=sockets.target

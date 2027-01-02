@@ -28,10 +28,11 @@ enum class SpotifyShuffleMode(
     UNKNOWN("unknown"),
     OFF("off"),
     SHUFFLE("shuffle"),
-    SMART_SHUFFLE("smart_shuffle");
+    SMART_SHUFFLE("smart_shuffle"),
+    ALBUM_SHUFFLE("album_shuffle");
 
-    /** True when shuffle is active, either plain or smart. */
-    fun isEnabled(): Boolean = this == SHUFFLE || this == SMART_SHUFFLE
+    /** True when any shuffle mode is active. */
+    fun isEnabled(): Boolean = this == SHUFFLE || this == SMART_SHUFFLE || this == ALBUM_SHUFFLE
 
     /** The mode that follows this one where a single button steps through them. */
     fun next(context: Context): SpotifyShuffleMode {
@@ -51,8 +52,17 @@ enum class SpotifyShuffleMode(
             if (AppModes.spotifyEnabled(context)) listOf(OFF, SHUFFLE, SMART_SHUFFLE) else listOf(OFF, SHUFFLE)
 
         /**
+         * The modes shown in the shuffle menu of a list. Includes [ALBUM_SHUFFLE] when the list
+         * can contain more than one album.
+         */
+        @JvmStatic
+        fun listChoices(context: Context, includeAlbum: Boolean = true): List<SpotifyShuffleMode> =
+            if (includeAlbum) offered(context) + ALBUM_SHUFFLE else offered(context)
+
+        /**
          * Maps a player value to a mode. The input is trimmed and compared case-insensitively.
-         * `smart-shuffle` and `smart shuffle` are accepted as aliases for [SMART_SHUFFLE].
+         * `smart-shuffle` and `smart shuffle` are accepted as aliases for [SMART_SHUFFLE], and
+         * `album-shuffle` / `album shuffle` for [ALBUM_SHUFFLE].
          * A null or unrecognised value returns [UNKNOWN].
          */
         fun fromWireValue(value: String?): SpotifyShuffleMode {
@@ -61,6 +71,7 @@ enum class SpotifyShuffleMode(
                 OFF.wireValue -> OFF
                 SHUFFLE.wireValue -> SHUFFLE
                 SMART_SHUFFLE.wireValue, "smart-shuffle", "smart shuffle" -> SMART_SHUFFLE
+                ALBUM_SHUFFLE.wireValue, "album-shuffle", "album shuffle" -> ALBUM_SHUFFLE
                 else -> UNKNOWN
             }
         }

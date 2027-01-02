@@ -37,6 +37,17 @@ class SignInMemoryTest {
         assertNull(restarted.lastKnown("never"))
     }
 
+    /** Songs refused for want of a session are asked for again then, so it is told once and only for a new sign-in. */
+    @Test
+    fun tellsWhichExtensionsHaveJustSignedIn() {
+        val memory = SignInMemory(folder.root.resolve("plugin-signed-in.txt"))
+        assertEquals("never signed out before", emptyList<String>(), memory.update(mapOf("flac" to status(true))))
+        assertEquals(emptyList<String>(), memory.update(mapOf("flac" to status(false))))
+        assertEquals(emptyList<String>(), memory.update(emptyMap()))
+        assertEquals(listOf("flac"), memory.update(mapOf("flac" to status(true), "other" to status(false))))
+        assertEquals(emptyList<String>(), memory.update(mapOf("flac" to status(true))))
+    }
+
     @Test
     fun aDroppedStatusKeepsTheRecordAndASignOutReplacesIt() {
         val file = folder.root.resolve("plugin-signed-in.txt")

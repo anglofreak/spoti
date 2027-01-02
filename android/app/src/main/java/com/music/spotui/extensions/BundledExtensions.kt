@@ -69,15 +69,15 @@ object BundledExtensions {
     val JIOSAAVN: Spec = Spec(
         id = ProviderDefaults.JIOSAAVN_ID,
         name = "JioSaavn",
-        version = "1.1.1",
+        version = "1.1.3",
         fileName = "com.music.spotui.plugin.jiosaavn.sxt",
-        sha256 = "583cf12da3c1bcac54a698b627cc59089c798f7fe9a54283878e177572f25077",
-        sizeBytes = 59_433L,
+        sha256 = "037c414794c7cfb6bdd00e78dd7c8e353ea6de45a4a31e44cb37a3a50dbaef61",
+        sizeBytes = 64_347L,
         brandColor = 0xFF1CA08CL,
-        tagline = "AAC audio up to 320 kbps from the JioSaavn catalogue",
-        description = "Matches each song in the JioSaavn catalogue through saavn.squid.wtf by title, artist and " +
+        tagline = "AAC audio up to 320 kbps from the JioSaavn catalog",
+        description = "Matches each song in the JioSaavn catalog through saavn.squid.wtf by title, artist and " +
             "length and plays the same recording. Songs without an exact match go to the next source in the " +
-            "play order. The catalogue offered depends on your region.",
+            "play order. The catalog offered depends on your region.",
         features = setOf(ExtensionFeature.Play, ExtensionFeature.Download),
         sites = listOf("zeus.squid.wtf", "saavn.squid.wtf", "saavncdn.com"),
         minHostApi = 7,
@@ -113,13 +113,13 @@ object BundledExtensions {
     val TIDAL: Spec = Spec(
         id = "com.music.spotui.plugin.tidal",
         name = "Tidal",
-        version = "1.1.0",
+        version = "1.1.2",
         fileName = "com.music.spotui.plugin.tidal.sxt",
-        sha256 = "8c63febc850f5d3cf8cac9e3a4d7316e95f45013a5507215d2e3aa40468f3237",
-        sizeBytes = 76_795L,
+        sha256 = "46f651fc7e104c984af1614fdc59bee04a799b60061635728adc1e53411d7800",
+        sizeBytes = 82_796L,
         brandColor = 0xFF2B2F3AL,
         tagline = "Lossless FLAC from your Tidal subscription",
-        description = "Matches each song in Tidal's catalogue by ISRC, or by title, artist and length, and plays " +
+        description = "Matches each song in Tidal's catalog by ISRC, or by title, artist and length, and plays " +
             "the same recording from your own Tidal subscription: FLAC (16-bit, 44.1 kHz) at Lossless quality or " +
             "higher, AAC otherwise. A paid Tidal subscription is needed; you sign in on Tidal's page with a code.",
         features = setOf(ExtensionFeature.Play),
@@ -134,13 +134,13 @@ object BundledExtensions {
     val QOBUZ: Spec = Spec(
         id = "com.music.spotui.plugin.qobuz",
         name = "Qobuz",
-        version = "1.1.0",
+        version = "1.1.2",
         fileName = "com.music.spotui.plugin.qobuz.sxt",
-        sha256 = "b36c0187ed9ef06337d9c4dc0d810d5dc8c21c0780daf60b4fc390c86d439473",
-        sizeBytes = 83_150L,
+        sha256 = "74368525188fd56b8e65be708af193076cd434719d2eff21b657e0701284db1f",
+        sizeBytes = 89_228L,
         brandColor = 0xFF1F3A73L,
         tagline = "Lossless and hi-res FLAC from your Qobuz subscription",
-        description = "Matches each song in Qobuz's catalogue by ISRC, or by title, artist and length, and plays " +
+        description = "Matches each song in Qobuz's catalog by ISRC, or by title, artist and length, and plays " +
             "the same recording from your own Qobuz subscription: FLAC up to 24-bit and 192 kHz at Hi-Res quality, " +
             "16-bit FLAC at Lossless, MP3 320 kbps otherwise. A paid Qobuz subscription is needed; you sign in on " +
             "Qobuz's page.",
@@ -156,13 +156,13 @@ object BundledExtensions {
     val ARCOD: Spec = Spec(
         id = ProviderDefaults.ARCOD_ID,
         name = "ARCOD",
-        version = "1.0.3",
+        version = "1.0.5",
         fileName = "com.music.spotui.plugin.arcod.sxt",
-        sha256 = "6f353a86e61966e9840940c0c5714c370ff9aefa431b20beb9b6fc21e9be30fb",
-        sizeBytes = 61_582L,
+        sha256 = "5c39d080ac3de2e9b193c4d7fc7eaf3b91708d4711fde46736678fdc09f2a42d",
+        sizeBytes = 67_435L,
         brandColor = 0xFF3A165CL,
         tagline = "Lossless and hi-res FLAC from ARCOD Player",
-        description = "Finds each song in ARCOD Player's catalogue by ISRC, or by title, artist and length, and plays " +
+        description = "Finds each song in ARCOD Player's catalog by ISRC, or by title, artist and length, and plays " +
             "the matching recording: FLAC up to 24-bit and 192 kHz at Hi-Res quality, 16-bit FLAC at Lossless, MP3 " +
             "320 kbps otherwise. An ARCOD account is needed; you sign in on ARCOD's own page.",
         features = setOf(ExtensionFeature.Play),
@@ -178,13 +178,13 @@ object BundledExtensions {
     val CYAN: Spec = Spec(
         id = ProviderDefaults.CYAN_ID,
         name = "Cyan",
-        version = "1.0.7",
+        version = "1.0.9",
         fileName = "com.music.spotui.plugin.cyan.sxt",
-        sha256 = "7a4e98a6a3716d6f827862982313e9e8f3211035606b9375dfb22cbdfd238f4f",
-        sizeBytes = 104_120L,
+        sha256 = "e90448b2bfd5b71c83dc79e84407ec20131a127cfc3df744a13179696a5b6b57",
+        sizeBytes = 110_956L,
         brandColor = 0xFF0E9BB8L,
         tagline = "Lossless FLAC from Amazon Music through Cyan",
-        description = "Finds each song in Amazon Music's catalogue through cyan-dl.pages.dev by title, artist and " +
+        description = "Finds each song in Amazon Music's catalog through cyan-dl.pages.dev by title, artist and " +
             "length, then plays and saves the matching recording as lossless FLAC. Spoti's lossless check " +
             "verifies the audio while it plays. No account is needed.",
         features = setOf(ExtensionFeature.Play, ExtensionFeature.Download),
@@ -200,18 +200,47 @@ object BundledExtensions {
     val AK1RA: Spec = Spec(
         id = ProviderDefaults.AK1RA_ID,
         name = "Ak1ra",
-        version = "2.0.1",
+        version = "2.0.5",
         fileName = "com.music.spotui.plugin.ak1ra.sxt",
-        sha256 = "75f07149f298984ee42811b046fc144e179bb8b7ba5ba09b1a5c8ad77f9bab42",
-        sizeBytes = 126_611L,
+        sha256 = "1e596fa97ee0e9feece6459af782adcc9c96008f566089800cb738f52e904b67",
+        sizeBytes = 135_322L,
         brandColor = 0xFF19344AL,
         tagline = "Lightweight lossless ALAC playback and downloads from Apple Music",
-        description = "Matches each song in the public iTunes catalogue by title, artist and length, gets the " +
+        description = "Matches each song in the public iTunes catalog by title, artist and length, gets the " +
             "lossless ALAC HLS stream through wrapper-lite at wm.wol.moe with the listener's API key, and " +
             "pipes the repaired fragments directly to playback or a download without an audio cache. " +
             "Requires a wrapper-lite API key in the extension settings.",
         features = setOf(ExtensionFeature.Play, ExtensionFeature.Download),
         sites = listOf("wm.wol.moe", "itunes.apple.com", "aod.itunes.apple.com"),
+        minHostApi = 7,
+    )
+
+    /**
+     * Stash: matches each song in Tidal's catalogue and plays it through Stash's free Tidal relay,
+     * as lossless FLAC at Lossless quality or higher and as AAC otherwise. Like JioSaavn, a build
+     * lists it only when the file is placed in `assets/extensions/`.
+     */
+    val STASH: Spec = Spec(
+        id = ProviderDefaults.STASH_ID,
+        name = "Stash",
+        version = "1.0.5",
+        fileName = "com.music.spotui.plugin.stash.sxt",
+        sha256 = "d300c97122f289ff71cfe9c5d1794723eec1f617bc22501e65e0b2d75eadf193",
+        sizeBytes = 82_467L,
+        brandColor = 0xFF8736C6L,
+        tagline = "Lossless FLAC from Stash's free Tidal relay",
+        description = "Matches each song in Tidal's catalogue by ISRC, or by title, artist and length, and plays " +
+            "the matching recording through Stash's free Tidal relay: FLAC when Spoti's quality is Lossless " +
+            "or higher, AAC otherwise. Each install has a free daily allowance of 300 track answers set by Stash, " +
+            "counting FLAC and AAC answers together, with no account needed. Stash is free and open source under " +
+            "GPL-3.0+.",
+        features = setOf(ExtensionFeature.Play),
+        sites = listOf(
+            "stash-tipjar.rawnaldclark.workers.dev",
+            "stash-addon-tidal.stash-addons.workers.dev",
+            "stash-tidal-relay.rawnaldclark.workers.dev",
+            "tidal.com",
+        ),
         minHostApi = 7,
     )
 
@@ -223,13 +252,13 @@ object BundledExtensions {
     val SPOTIFLAC: Spec = Spec(
         id = ProviderDefaults.SPOTIFLAC_ID,
         name = "SpotiFLAC",
-        version = "1.1.5",
+        version = "1.1.7",
         fileName = "com.music.spotui.plugin.spotiflac.sxt",
-        sha256 = "3b31f211222d57f92f17dfa472f40686551bbf0ecce137093a0ec24c3716ee74",
-        sizeBytes = 87_103L,
+        sha256 = "2be1e5613c19aa90c27f5db79bfd405ac4072c93a844cb569a45edd8d1dfccfb",
+        sizeBytes = 92_726L,
         brandColor = 0xFF1DB954L,
         tagline = "Lossless FLAC playback and downloads",
-        description = "Matches each song in Qobuz's public catalogue by ISRC, or by title and artist, and requests " +
+        description = "Matches each song in Qobuz's public catalog by ISRC, or by title and artist, and requests " +
             "the FLAC file through SpotiFLAC's provider gateway (api.zarz.moe). It plays that file and saves it as a " +
             "download. The gateway asks for a device verification once; Spoti runs that browser check out of " +
             "sight when it can and shows the page only if Cloudflare needs an answer.",
@@ -239,20 +268,21 @@ object BundledExtensions {
     )
 
     /**
-     * Monochrome 1.0.7 for Monochrome's current service: audio needs a session, which Monochrome
+     * Monochrome 1.0.9 for Monochrome's current service: audio needs a session, which Monochrome
      * issues for the result of its browser check on monochrome.st/challenge. The app runs that
      * check out of sight ([AutomaticChecks]); no account is involved. Since 1.0.6 it
      * accepts the signed Cloudflare R2 addresses (`r2.cloudflarestorage.com`) that many of
-     * Monochrome's playback grants return. Preferred over the catalog's older 1.0.2, which still
+     * Monochrome's playback grants return, and since 1.0.9 its own audio hosts under their new name
+     * (`*.jukebox.work`). Preferred over the catalog's older 1.0.2, which still
      * uses the retired address.
      */
     val MONOCHROME: Spec = Spec(
         id = ProviderDefaults.MONOCHROME_ID,
         name = "Monochrome",
-        version = "1.0.7",
+        version = "1.0.11",
         fileName = "com.music.spotui.plugin.monochrome.sxt",
-        sha256 = "84797a0d68efb5873c2e751b5b816c6a297f04f5cd2e8411ceb7484045707e65",
-        sizeBytes = 102_316L,
+        sha256 = "b8095749a4b6593a3b50d4fd27d56b34f83154d91cd707e3e4d9f16b99f9d59d",
+        sizeBytes = 107_030L,
         brandColor = 0xFF9AA0A6L,
         tagline = "Lossless and hi-res FLAC streaming, downloads and lyrics",
         description = "Matches tracks in Monochrome's catalog by ISRC, or by title, version, artist and length, then " +
@@ -260,7 +290,7 @@ object BundledExtensions {
             "check on monochrome.st before it serves audio. No account is needed: Spoti runs the check out of " +
             "sight when the extension asks for it, and shows it only if it needs an answer.",
         features = setOf(ExtensionFeature.Play, ExtensionFeature.Download, ExtensionFeature.Lyrics),
-        sites = listOf("monochrome.st", "r2.cloudflarestorage.com", "lrc.red", "lyrics-api.binimum.org"),
+        sites = listOf("monochrome.st", "jukebox.work", "r2.cloudflarestorage.com", "lrc.red", "lyrics-api.binimum.org"),
         minHostApi = 7,
     )
 
@@ -272,13 +302,13 @@ object BundledExtensions {
     val NCM: Spec = Spec(
         id = ProviderDefaults.NCM_ID,
         name = "NetEase Cloud Music",
-        version = "1.1.0",
+        version = "1.1.2",
         fileName = "com.music.spotui.plugin.ncm.sxt",
-        sha256 = "6e0ec4efd28dd026172b271b178ebce096364944ffb4db6279db77643fcc9960",
-        sizeBytes = 56_622L,
+        sha256 = "11a56f4c65f04c93347bee565f89835cd20f7d445bf18959c6b3a2cc71074f20",
+        sizeBytes = 62_415L,
         brandColor = 0xFFC20C0CL,
         tagline = "Lossless FLAC and MP3 320 kbps from NetEase Cloud Music",
-        description = "Matches each song in NetEase Cloud Music's catalogue through ncm.squid.wtf by title, " +
+        description = "Matches each song in NetEase Cloud Music's catalog through ncm.squid.wtf by title, " +
             "artist and length, then plays and saves the matching recording: lossless FLAC when NetEase offers " +
             "it, otherwise MP3 at 320 kbps (128 kbps at the Data saver tier). Songs without an exact match go " +
             "to the next source in the play order. No account is needed.",
@@ -291,7 +321,7 @@ object BundledExtensions {
      * Bundled extensions this build can offer. Each is listed only when its asset is present in the
      * APK, so the public framework build, which ships no content extension, lists none.
      */
-    val ALL: List<Spec> = listOf(SPOTIFLAC, MONOCHROME, JIOSAAVN, NCM, WEBDAV, TIDAL, QOBUZ, ARCOD, CYAN, AK1RA)
+    val ALL: List<Spec> = listOf(SPOTIFLAC, MONOCHROME, JIOSAAVN, NCM, WEBDAV, TIDAL, QOBUZ, ARCOD, CYAN, AK1RA, STASH)
 
     /** Returns the specs of all bundles that are present in this APK. */
     fun available(context: Context): List<Spec> = packaged(context).let { files -> ALL.filter { it.fileName in files } }

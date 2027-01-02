@@ -51,6 +51,8 @@ data class TrackPlaybackCommand(
     /** Whether Spotify added the track by itself after the list ("autoplay"). */
     val suggested: Boolean = false,
     val shuffled: Boolean = false,
+    /** Whether this state is an advertisement item rather than a track or episode. */
+    val ad: Boolean = false,
 ) {
     /** The page stays on the song it had: a pause, resume or seek, or a change of shuffle or repeat. */
     val transportOnly: Boolean get() = stateId != null && stateId == prevStateId
@@ -116,9 +118,12 @@ data class TrackPlaybackCommand(
             val seek = if (command.has("seek_to") && !command.isNull("seek_to")) command.optLong("seek_to", -1L).takeIf { it >= 0L } else null
             val index = ref.optInt("state_index", -1)
             val state = machine.optArray("states")?.optObject(index)
+            val currentTrack = track(machine, index)
+            val uri = trackUri(machine, index)
+            val ad = isAd(state, currentTrack, uri)
             val contextUri = contextUri(machine, index)
             return TrackPlaybackCommand(
-                uri = trackUri(machine, index),
+                uri = uri,
                 paused = ref.optBoolean("paused", false),
                 seekToMs = seek,
                 move = move(machine, command.optObject("prev_state_ref"), index),
@@ -128,9 +133,10 @@ data class TrackPlaybackCommand(
                 skipNextUri = transitionUri(machine, index, "skip_next"),
                 skipPrevUri = transitionUri(machine, index, "skip_prev"),
                 contextUri = contextUri,
-                following = following(machine, index, contextUri),
+                following = if (ad) emptyList() else following(machine, index, contextUri),
                 suggested = state?.optString("track_provider") == PROVIDER_AUTOPLAY,
                 shuffled = options(machine, state)?.optBoolean("shuffling_context", false) == true,
+                ad = ad,
             )
         }
 
@@ -204,6 +210,7 @@ data class TrackPlaybackCommand(
             ownList: String? = null,
             queue: List<String> = emptyList(),
         ): Follow {
+            if (command.ad) return Follow.None
             val uri = command.uri ?: return Follow.None
             if (!uri.startsWith("spotify:track:")) return Follow.None
             // A pause, resume or skip back is meant for what is heard. The page can be on another
@@ -289,6 +296,25 @@ data class TrackPlaybackCommand(
         }.getOrNull()
 
         private const val PROVIDER_AUTOPLAY = "autoplay"
+        private const val PROVIDER_AD = "ad"
+        private const val AD_PREFIX = "spotify:ad:"
+        private const val INTERRUPTION_PREFIX = "spotify:interruption:"
+
+        private fun isAdUri(uri: String?): Boolean =
+            uri?.startsWith(AD_PREFIX) == true || uri?.startsWith(INTERRUPTION_PREFIX) == true
+
+        private fun isAd(state: JsonValue.Obj?, track: JsonValue.Obj?, uri: String?): Boolean {
+            if (isAdUri(uri)) return true
+            if (state?.optString("track_provider") == PROVIDER_AD) return true
+            if (track == null) return false
+            if (track.optString("content_type") == "AD" || track.optString("provider") == PROVIDER_AD) return true
+            val metadata = track.optObject("metadata") ?: return false
+            if (metadata.optString("is_advertisement").equals("true", ignoreCase = true) ||
+                metadata.optBoolean("is_advertisement", false)
+            ) return true
+            if (isAdUri(metadata.optString("uri"))) return true
+            return !metadata.optStringOrNull("ad_id").isNullOrBlank()
+        }
 
         private fun track(machine: JsonValue.Obj, stateIndex: Int): JsonValue.Obj? {
             val state = machine.optArray("states")?.optObject(stateIndex) ?: return null
@@ -306,8 +332,11 @@ data class TrackPlaybackCommand(
             var index = stateIndex
             while (index >= 0 && seen.add(index)) {
                 val state = states.optObject(index) ?: break
-                if (state.optString("track_provider") == PROVIDER_AUTOPLAY || contextUri(machine, index) != contextUri) break
-                trackUri(machine, index)?.takeIf { it.startsWith("spotify:track:") }?.let(uris::add)
+                val uri = trackUri(machine, index)
+                if (!isAd(state, track(machine, index), uri)) {
+                    if (state.optString("track_provider") == PROVIDER_AUTOPLAY || contextUri(machine, index) != contextUri) break
+                    uri?.takeIf { it.startsWith("spotify:track:") }?.let(uris::add)
+                }
                 val transitions = state.optObject("transitions")
                 index = (transitions?.optObject("advance") ?: transitions?.optObject("skip_next"))?.optInt("state_index", -1) ?: -1
             }

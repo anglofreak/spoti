@@ -156,6 +156,20 @@ Manifest `CAPABILITIES` tokens map 1:1 to bit flags in `PluginContract.Capabilit
 3. **Unapproved plugins are never bound.** They appear in **Settings → Plugins** in a *Pending approval* state showing package name, developer-declared capabilities, and signing fingerprint.
 4. Once approved (and enabled), Spoti binds the service (`BIND_AUTO_CREATE`), verifies `ISpotishitPlugin.getPluginInfo(HOST_API_VERSION)`, calls `initialize(hostConfig, hostCallback)`, and caches sub-interface binders (`IMediaSourcePlugin`, `IDownloadProvider`, `ILyricsProvider`, `IConnectPlugin`, `IPluginSettingsProvider`, and from API 1.5 `IRadioProvider`) matching declared capabilities.
 
+### 3.6 Script Packages in Public Repositories
+
+The extension store also lists script packages (Orpheon packages) that their developers publish themselves. No registration with Spoti is needed:
+
+1. A public repository on GitHub, GitLab or Codeberg has the topic `myspoti-extension` and a `manifest.json` in its root, beside the script and the icon that the manifest names.
+2. With releases, the newest release is offered: its attached `extension.zip` when there is one, otherwise the files at its tag. Without releases, the files of the default branch are offered.
+3. A new version needs a higher `versionCode` in the manifest. Installed copies are updated from the repository they came from, once a day. A version that asks for more actions or more hosts than the installed one is shown to the listener first.
+4. The manifest can name a wide picture with `banner`, such as `"banner": "banner.png"`, a file of the repository. The store shows it behind the extension; without one it paints a haze in the colours of the icon. Extensions of the signed catalog use their first `screenshots` entry the same way.
+5. A repository without changes for 18 months is left out, and so are the entries of the [shared block list](https://github.com/kota-zo/myspoti-extensions). When several repositories hold a package with the same id, the one with most stars is listed; the signed catalog of Spoti comes before all of them.
+
+These packages are marked as unverified, and the install sheet names the repository, what the package adds and the sites it can reach. The same sheet appears for an address that the listener types and for a `.zip` file.
+
+The store shows how often each extension is used: the installs that Spoti counts for Top charts, the stars of the repository, and, for GitHub, how often the packages of its releases were downloaded. GitHub is asked for the downloads only when the page of an extension is opened, at most once a day.
+
 ---
 
 ## 4. Permissions and Trust Model
@@ -405,7 +419,14 @@ Current host playback state pushed to subscribed `IPlaybackObserver` plugins and
 - `int pauseReason` (`0=NONE`, `1=USER`, `2=AUDIO_FOCUS_LOSS`, `3=END_OF_QUEUE`, `4=ERROR`, `5=BECAME_NOISY`)
 - `String contextUri` (nullable, carried under `CONTEXT_URI`)
 
-The player supplies the pause reason and context URI. The host publishes changes to opted-in observers.
+The track's extras name the cover in `ALBUM_ART_URL` when it has an address on the web. The pause reason and the context URI are optional; a host that does not know them leaves them at their defaults.
+
+**Listening to playback** (for example for a presence display or a play count service). Declare the capability `playback_observer` and call `registerPlaybackObserver` in `onInitialize`:
+
+- The host connects every enabled extension with this capability when a song starts, also one that offers nothing else. It stays connected while it is registered.
+- The phone sends a snapshot each second while a song plays, every four seconds while it is paused, and at once when the song or the state changes. Spoti Desktop sends one when a song starts, pauses, resumes, is moved or ends, and about every ten seconds while it plays; there, an extension that has not been needed for a while is ended and started again with the next song, so anything it counts belongs into its storage.
+- In Incognito an extension is told `IDLE` without a track, and nothing more until Incognito ends.
+- Only `onPlaybackStateChanged` is sent at present.
 
 #### `ServiceAccessToken`
 

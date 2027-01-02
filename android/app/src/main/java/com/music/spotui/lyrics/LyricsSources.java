@@ -45,8 +45,9 @@ class LyricsSources {
         return PlayingTrack.selectedSong();
     }
 
-    JSONObject imported(Context context, String spotifyId) {
-        return LyricsImport.parsed(context, spotifyId);
+    /** The lyrics file that the listener imported for the song called {@code name} (see {@link LyricsImport#name}). */
+    JSONObject imported(Context context, String name) {
+        return LyricsImport.parsed(context, name);
     }
 
     /** Whether the listener still allows the source that {@code data} came from. */

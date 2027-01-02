@@ -298,10 +298,12 @@ public class PlaybackStartBackoffTest {
     }
 
     @Test
-    public void singleTrackHttp403DoesNotTriggerGlobalBackoffForOtherTracks() {
+    public void http403LicenseRefusalsStayWithTheirTracksAndNeverBackOffGlobally() {
         PlaybackStart.resetBackoff();
         String refusedTrack = "spotify:track:4WMdoLdaXyKO8cPjt5T0D1";
         String otherTrack = "spotify:track:0Wms5IftbzNzmrAyXx4A33";
+        String thirdTrack = "spotify:track:1111111111111111111111";
+        String fourthTrack = "spotify:track:2222222222222222222222";
         try {
             PlaybackStart.noteRateLimitOrLicenseFailure(null, refusedTrack, "license rejected: HTTP 403");
             assertFalse(PlaybackStart.isInBackoff());
@@ -309,12 +311,14 @@ public class PlaybackStartBackoffTest {
             assertTrue(PlaybackStart.isInBackoff(null, refusedTrack));
             assertFalse(PlaybackStart.isInBackoff(null, otherTrack));
 
-            // Three distinct tracks failing in a cluster escalates to a short global backoff.
-            PlaybackStart.noteRateLimitOrLicenseFailure(null, "spotify:track:1111111111111111111111", "license rejected: HTTP 403");
+            // Refusals of more tracks stay per track: no global backoff and no account move.
+            PlaybackStart.noteRateLimitOrLicenseFailure(null, thirdTrack, "license rejected: HTTP 403");
+            PlaybackStart.noteRateLimitOrLicenseFailure(null, fourthTrack, "license rejected: HTTP 403");
             assertFalse(PlaybackStart.isInBackoff());
-            PlaybackStart.noteRateLimitOrLicenseFailure(null, "spotify:track:2222222222222222222222", "license rejected: HTTP 403");
-            assertTrue(PlaybackStart.isInBackoff());
-            assertTrue(PlaybackStart.isInBackoff(null, otherTrack));
+            assertFalse(PlaybackStart.isHttpRateLimited());
+            assertFalse(PlaybackStart.shouldSuppressExtensionPrefetch(null));
+            assertFalse(PlaybackStart.isInBackoff(null, otherTrack));
+            assertTrue(PlaybackStart.isInBackoff(null, fourthTrack));
         } finally {
             PlaybackStart.resetBackoff();
         }

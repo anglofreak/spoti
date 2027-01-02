@@ -16,6 +16,10 @@ import android.app.Application
 import android.app.Dialog
 import android.os.Bundle
 import android.os.Looper
+import androidx.compose.runtime.Composer
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.ColorPainter
+import androidx.compose.ui.graphics.painter.Painter
 import com.music.spotui.drive.DriveStore
 import com.music.spotui.ui.onboarding.OnboardingState
 import com.music.spotui.vibes.Vibes
@@ -35,12 +39,17 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.util.ReflectionHelpers
 
 /** The pages the app opens by itself: each stays due until the listener closes it, and a start opens at most one. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class)
+@Config(
+    sdk = [34], application = Application::class, shadows = [PicturesOfThePage::class],
+    instrumentedPackages = ["androidx.compose.ui.res"],
+)
 class WhatsNewShownTest {
     private val language = RuntimeEnvironment.getApplication().getSharedPreferences("spotishit_language", 0)
 
@@ -140,5 +149,16 @@ class WhatsNewShownTest {
         question.dismiss()
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
         assertNotSame("the notes open", question, ShadowDialog.getLatestDialog())
+    }
+}
+
+/** These tests run without the app's resources, so the pictures of the page are left empty. */
+@Implements(className = "androidx.compose.ui.res.PainterResources_androidKt", isInAndroidSdk = false)
+class PicturesOfThePage {
+    companion object {
+        @JvmStatic
+        @Implementation
+        @Suppress("UNUSED_PARAMETER")
+        fun painterResource(id: Int, composer: Composer?, changed: Int): Painter = ColorPainter(Color.Transparent)
     }
 }

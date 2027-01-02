@@ -54,10 +54,8 @@ internal class LookupNames(classes: Collection<ClassNode>) {
 
     private val appClasses = classes.mapTo(HashSet()) { it.name }
 
-    private val bodies = classes.flatMap { owner -> owner.methods.map { owner to it } }
-        .parallelStream()
-        .filter { (_, method) -> method.instructions.size() > 0 }
-        .map { (owner, method) -> Body(owner, method, trace(owner, method)) }
+    private val bodies = classes.parallelStream()
+        .flatMap { owner -> owner.methods.stream().filter { it.instructions.size() > 0 }.map { Body(owner, it) } }
         .toList()
 
     /** Helper methods: the parameter slots that reach a lookup, by method, and by name for virtual calls. */
@@ -75,6 +73,9 @@ internal class LookupNames(classes: Collection<ClassNode>) {
         // nothing new is found (about ten passes).
         while (changed) {
             changed = false
+            // The values of a method are followed when a pass needs them for the first time, which few
+            // methods ever do.
+            bodies.parallelStream().filter(::needsFrames).forEach { it.frames }
             bodies.forEach(::read)
         }
         // The names given to a helper are not known when it is itself called by name, or when no
@@ -84,11 +85,60 @@ internal class LookupNames(classes: Collection<ClassNode>) {
             .forEach(::isUnknown)
     }
 
-    private class Body(val owner: ClassNode, val method: MethodNode, val frames: Array<Frame<Traced>?>) {
+    private inner class Body(val owner: ClassNode, val method: MethodNode) {
         /** The method without its class, which is what a virtual call and an override have in common. */
         val name = method.name + method.desc
         val key = "${owner.name}.$name"
+
+        /** Where the values before each instruction come from; null for an instruction that is never reached. */
+        val frames: Array<Frame<Traced>?> by lazy { trace(owner, method) }
+
+        /** The instructions that can pass a name on, with their positions. */
+        val steps: List<Step> = method.instructions.mapIndexedNotNull { index, insn -> step(index, insn) }
+
+        /** `Method.getName()` gives a value to compare with only in the method that calls it. */
+        val readsMemberNames = method.instructions.any { it is MethodInsnNode && "${it.owner}.${it.name}" in MEMBER_NAMES }
     }
+
+    /** One instruction of a method, with the keys under which the helpers it reaches are recorded. */
+    private class Step(val index: Int, val insn: AbstractInsnNode, val target: String, val name: String)
+
+    private fun step(index: Int, insn: AbstractInsnNode): Step? = when (insn) {
+        is MethodInsnNode -> {
+            val target = "${insn.owner}.${insn.name}"
+            when {
+                target in LOOKUPS || target in COMPARISONS -> Step(index, insn, target, insn.name)
+                insn.owner in appClasses -> Step(index, insn, target + insn.desc, insn.name + insn.desc)
+                else -> null
+            }
+        }
+        is FieldInsnNode -> Step(index, insn, "${insn.owner}.${insn.name}", insn.name)
+            .takeIf { insn.opcode == Opcodes.PUTFIELD || insn.opcode == Opcodes.PUTSTATIC }
+        is InvokeDynamicInsnNode -> (insn.bsmArgs.getOrNull(1) as? Handle)?.let {
+            Step(index, insn, "${it.owner}.${it.name}${it.desc}", it.name)
+        }
+        else -> if (insn.opcode == Opcodes.ARETURN) Step(index, insn, "", "") else null
+    }
+
+    /** The parameter slots that a called helper uses as names: of the exact method, or else of its overrides. */
+    private fun slots(step: Step, call: MethodInsnNode): Set<Int> = nameSlots[step.target]
+        ?: nameSlotsOfOverrides[step.name].takeIf { call.isVirtual }.orEmpty()
+
+    private val MethodInsnNode.isVirtual get() = opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKEINTERFACE
+
+    /** True when the values at [step] matter with what is known so far. */
+    private fun matters(body: Body, step: Step): Boolean = when (val insn = step.insn) {
+        is MethodInsnNode -> when (step.target) {
+            in LOOKUPS -> true
+            in COMPARISONS -> body.readsMemberNames
+            else -> slots(step, insn).isNotEmpty()
+        }
+        is FieldInsnNode -> step.target in nameFields
+        is InvokeDynamicInsnNode -> !nameSlots[step.target].isNullOrEmpty()
+        else -> body.key in nameResults
+    }
+
+    private fun needsFrames(body: Body) = body.steps.any { matters(body, it) }
 
     private fun trace(owner: ClassNode, method: MethodNode): Array<Frame<Traced>?> {
         val tracer = Tracer { it in appClasses }
@@ -98,49 +148,40 @@ internal class LookupNames(classes: Collection<ClassNode>) {
     }
 
     private fun read(body: Body) {
-        for ((index, frame) in body.frames.withIndex()) {
-            if (frame == null) continue
-            val top = frame.stackSize
-            when (val insn = body.method.instructions[index]) {
-                is MethodInsnNode -> readCall(body, insn, frame)
-                is FieldInsnNode -> if (insn.opcode == Opcodes.PUTFIELD || insn.opcode == Opcodes.PUTSTATIC) {
-                    if ("${insn.owner}.${insn.name}" in nameFields) isName(body, frame.getStack(top - 1))
-                }
+        for (step in body.steps) {
+            val insn = step.insn
+            if (insn is InvokeDynamicInsnNode) called += step.target
+            if (insn is MethodInsnNode && insn.owner in appClasses) {
+                called += if (step.target !in nameSlots && insn.isVirtual) step.name else step.target
+            }
+            if (!matters(body, step)) continue
+            val frame = body.frames[step.index] ?: continue
+            when (insn) {
+                is MethodInsnNode -> readCall(body, step, insn, frame)
                 is InvokeDynamicInsnNode -> {
-                    val target = insn.bsmArgs.getOrNull(1) as? Handle ?: continue
                     val captured = Type.getArgumentTypes(insn.desc).size
-                    val arguments = (top - captured until top).map(frame::getStack)
-                    val key = "${target.owner}.${target.name}${target.desc}"
-                    val slots = nameSlots[key].orEmpty()
-                    called += key
+                    val arguments = (frame.stackSize - captured until frame.stackSize).map(frame::getStack)
+                    val slots = nameSlots.getValue(step.target).toSet()
                     passNames(body, slots, arguments)
                     // The remaining parameters come from the caller of the lambda, which is not known.
                     if (slots.any { it >= arguments.sumOf(Traced::getSize) }) isUnknown(body)
                 }
-                else -> if (insn.opcode == Opcodes.ARETURN && body.key in nameResults) {
-                    isName(body, frame.getStack(top - 1))
-                }
+                // The value stored in a field that holds names, or returned by a method that gives them.
+                else -> isName(body, frame.getStack(frame.stackSize - 1))
             }
         }
     }
 
-    private fun readCall(body: Body, call: MethodInsnNode, frame: Frame<Traced>) {
+    private fun readCall(body: Body, step: Step, call: MethodInsnNode, frame: Frame<Traced>) {
         val count = Type.getArgumentTypes(call.desc).size + if (call.opcode == Opcodes.INVOKESTATIC) 0 else 1
         val arguments = (frame.stackSize - count until frame.stackSize).map(frame::getStack)
-        val target = "${call.owner}.${call.name}"
-        when {
-            target in LOOKUPS -> isName(body, arguments[1])
-            target in COMPARISONS -> {
+        when (step.target) {
+            in LOOKUPS -> isName(body, arguments[1])
+            in COMPARISONS -> {
                 if (MemberName in arguments[0].origins) isName(body, arguments[1])
                 if (MemberName in arguments[1].origins) isName(body, arguments[0])
             }
-            call.owner in appClasses -> {
-                val name = call.name + call.desc
-                val exact = nameSlots[target + call.desc]
-                val virtual = call.opcode == Opcodes.INVOKEVIRTUAL || call.opcode == Opcodes.INVOKEINTERFACE
-                called += if (exact == null && virtual) name else target + call.desc
-                passNames(body, exact ?: nameSlotsOfOverrides[name].takeIf { virtual }.orEmpty(), arguments)
-            }
+            else -> passNames(body, slots(step, call).toSet(), arguments)
         }
     }
 

@@ -14,6 +14,8 @@ package com.music.spotui.lyrics.studio
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Typeface
+import com.music.spotui.ui.theme.AppFonts
+import com.music.spotui.vibes.PartColour
 import org.json.JSONObject
 
 /**
@@ -61,6 +63,17 @@ data class StudioConfig(
     val margin: Int = 1,
     /** The typeface of the lyric lines, an index into [StudioPrefs.FONT_NAMES]. */
     val font: Int = StudioPrefs.FONT_LYRICS,
+    /** The font file the listener added that [StudioPrefs.FONT_ADDED] stands for, as [com.music.spotui.ui.theme.AppFont.id]. */
+    val fontAdded: String = "",
+    /**
+     * The typeface of what surrounds the lyrics (the title, the artist and the times), an index into
+     * [StudioPrefs.FONT_NAMES].
+     */
+    val pageFont: Int = StudioPrefs.FONT_LYRICS,
+    /** The added font file that [StudioPrefs.FONT_ADDED] stands for as [pageFont]. */
+    val pageFontAdded: String = "",
+    /** The colour of the title and the controls around the lyrics, a [PartColour]. */
+    val pageColour: Int = PartColour.OWN,
     /** Letter case: as written, upper case or lower case. */
     val letterCase: Int = StudioPrefs.CASE_AS_WRITTEN,
     /** Letter spacing: tight, normal or wide. */
@@ -136,6 +149,11 @@ object StudioPrefs {
     const val FONT_SERIF = 3
     const val FONT_MONO = 4
     const val FONT_CONDENSED = 5
+    /** A font file the listener added, named by the setting [KEY_FONT_ADDED]. */
+    const val FONT_ADDED = 6
+    const val KEY_FONT_ADDED = "font_added"
+    /** The font file that [FONT_ADDED] stands for in the option "page_font". */
+    const val KEY_PAGE_FONT_ADDED = "page_font_added"
     const val CASE_AS_WRITTEN = 0
     const val CASE_UPPER = 1
     const val CASE_LOWER = 2
@@ -152,7 +170,7 @@ object StudioPrefs {
     const val AWAKE_PLAYING = 1
     const val AWAKE_ALWAYS = 2
 
-    @JvmField val POSITION_NAMES = arrayOf("Top", "Upper third", "Centre")
+    @JvmField val POSITION_NAMES = arrayOf("Top", "Upper third", "Center")
     @JvmField val PAST_NAMES = arrayOf("Fade away", "Keep dimmed")
     @JvmField val HEADER_NAMES = arrayOf("Full", "Compact", "Hidden")
     @JvmField val CONTROL_NAMES = arrayOf("Always", "Hide while playing")
@@ -161,7 +179,7 @@ object StudioPrefs {
     @JvmField val FONT_NAMES = arrayOf("Lyrics", "Montserrat", "System", "Serif", "Mono", "Condensed")
     @JvmField val CASE_NAMES = arrayOf("As written", "UPPERCASE", "lowercase")
     @JvmField val TRACKING_NAMES = arrayOf("Tight", "Normal", "Wide")
-    @JvmField val HIGHLIGHT_NAMES = arrayOf("White", "Cover colour", "Sunshine", "Rose", "Aqua", "Lime", "Lilac", "Coral")
+    @JvmField val HIGHLIGHT_NAMES = arrayOf("White", "Cover color", "Sunshine", "Rose", "Aqua", "Lime", "Lilac", "Coral")
 
     /** The highlight colours as ARGB; the cover colour entry is worked out from the artwork. */
     @JvmField val HIGHLIGHT_COLORS = intArrayOf(
@@ -170,7 +188,7 @@ object StudioPrefs {
     )
     @JvmField val UNSUNG_NAMES = arrayOf("Faint", "Normal", "Bright")
     @JvmField val UNSUNG_ALPHA = floatArrayOf(0.3f, 0.45f, 0.62f)
-    @JvmField val BACKGROUND_NAMES = arrayOf("Moving colours", "Blurred cover", "Dark", "Black")
+    @JvmField val BACKGROUND_NAMES = arrayOf("Moving colors", "Blurred cover", "Dark", "Black")
     @JvmField val SWEEP_NAMES = arrayOf("Smooth sweep", "Word by word", "Whole line")
     @JvmField val STRENGTH_NAMES = arrayOf("Soft", "Normal", "Strong")
     @JvmField val SPEED_NAMES = arrayOf("Gentle", "Normal", "Quick")
@@ -215,7 +233,7 @@ object StudioPrefs {
         int("controls", CONTROLS_AUTO, 0..1),
         bool("credits", true),
         int("margin", 1, 0..2),
-        int("font", FONT_LYRICS, 0..FONT_NAMES.lastIndex),
+        int("font", FONT_LYRICS, 0..FONT_ADDED),
         int("letter_case", CASE_AS_WRITTEN, 0..2),
         int("tracking", 1, 0..2),
         bool("shadow", false),
@@ -227,6 +245,12 @@ object StudioPrefs {
         int("glow_strength", 1, 0..2),
         int("scroll_speed", 1, 0..2),
         int("emphasis", 1, 0..2),
+    )
+
+    /** The look of the title and the controls around the lyrics, which Quick looks leave as it is. */
+    @JvmField val PAGE_OPTIONS: List<Option> = listOf(
+        int("page_font", FONT_LYRICS, 0..FONT_ADDED),
+        int("page_colour", PartColour.OWN, PartColour.RANGE),
     )
 
     /** Settings about what the lyrics do, which Quick looks leave as they are. */
@@ -250,7 +274,10 @@ object StudioPrefs {
         bool("seek_compensation", true),
     )
 
-    private val OPTIONS: Map<String, Option> = (LOOK_OPTIONS + BEHAVIOUR_OPTIONS + CLASSIC_OPTIONS).associateBy { it.key }
+    /** The settings that name a font file the listener added. */
+    private val ADDED_FONTS = arrayOf(KEY_FONT_ADDED, KEY_PAGE_FONT_ADDED)
+
+    private val OPTIONS: Map<String, Option> = (LOOK_OPTIONS + PAGE_OPTIONS + BEHAVIOUR_OPTIONS + CLASSIC_OPTIONS).associateBy { it.key }
 
     /**
      * Converts a text size saved before [STUDIO_SCALE] to the new scale, in steps of 5 %, so
@@ -311,7 +338,7 @@ object StudioPrefs {
     @JvmField val LOOKS: List<Look> = listOf(
         Look("Studio", "Glowing words that rise as they are sung", emptyMap()),
         Look(
-            "Karaoke", "Big centred lines with coloured words to sing along to",
+            "Karaoke", "Big centered lines with colored words to sing along to",
             mapOf(
                 "size" to 115, "align" to 1, "position" to POSITION_CENTRE, "past" to PAST_DIM,
                 "highlight" to 4, "unsung" to 0, "glow_strength" to 2, "emphasis" to 2,
@@ -349,7 +376,7 @@ object StudioPrefs {
             ),
         ),
         Look(
-            "Cover", "The song's artwork behind the words, with its colour on the sung part",
+            "Cover", "The song's artwork behind the words, with its color on the sung part",
             mapOf(
                 "background" to BACKGROUND_COVER, "darken" to 20, "highlight" to HIGHLIGHT_COVER,
                 "shadow" to true,
@@ -383,6 +410,7 @@ object StudioPrefs {
             if (option.default is Boolean) json.put(option.key, getBool(prefs, option.key))
             else json.put(option.key, getInt(prefs, option.key))
         }
+        for (key in ADDED_FONTS) json.put(key, prefs.getString(PREFIX + key, "").orEmpty())
     }
 
     /** The Quick look whose settings all match the saved ones, or -1 for a custom mix. */
@@ -411,15 +439,17 @@ object StudioPrefs {
     @JvmStatic fun reset(prefs: SharedPreferences) {
         val edit = prefs.edit()
         for (key in OPTIONS.keys) edit.remove(PREFIX + key)
+        for (key in ADDED_FONTS) edit.remove(PREFIX + key)
         edit.apply()
     }
 
     /** The Android typeface for a font choice, used by the settings preview and lyric cards. */
-    @JvmStatic fun typeface(context: Context, font: Int, bold: Boolean): Typeface {
+    @JvmStatic @JvmOverloads fun typeface(context: Context, font: Int, bold: Boolean, added: String = ""): Typeface {
         val style = if (bold) Typeface.BOLD else Typeface.NORMAL
         return runCatching {
             when (font) {
-                FONT_APP -> com.music.spotui.ui.theme.AppFonts.face(context, if (bold) 700 else 400)
+                FONT_APP -> AppFonts.face(context, if (bold) 700 else 400)
+                FONT_ADDED -> AppFonts.face(context, AppFonts.font(added), if (bold) 700 else 400)
                 FONT_SYSTEM -> Typeface.create(Typeface.SANS_SERIF, style)
                 FONT_SERIF -> Typeface.create(Typeface.SERIF, style)
                 FONT_MONO -> Typeface.create(Typeface.MONOSPACE, style)
@@ -433,6 +463,11 @@ object StudioPrefs {
 /** Reads the settings the host sends to the Studio renderer. */
 internal fun studioConfigFrom(json: JSONObject): StudioConfig {
     fun int(key: String, default: Int, range: IntRange) = json.optInt(key, default).coerceIn(range)
+    // The listener can have removed the file of an added font since.
+    fun font(key: String, added: String) = int(key, StudioPrefs.FONT_LYRICS, 0..StudioPrefs.FONT_ADDED)
+        .let { if (it == StudioPrefs.FONT_ADDED && !AppFonts.font(added).added) StudioPrefs.FONT_LYRICS else it }
+    val added = json.optString(StudioPrefs.KEY_FONT_ADDED, "")
+    val pageAdded = json.optString(StudioPrefs.KEY_PAGE_FONT_ADDED, "")
     return StudioConfig(
         sizePercent = int("size", 100, StudioPrefs.SIZE_RANGE),
         align = int("align", 0, 0..2),
@@ -461,7 +496,11 @@ internal fun studioConfigFrom(json: JSONObject): StudioConfig {
         credits = json.optBoolean("credits", true),
         duet = int("duet", StudioPrefs.DUET_SPLIT, 0..1),
         margin = int("margin", 1, 0..2),
-        font = int("font", StudioPrefs.FONT_LYRICS, 0..StudioPrefs.FONT_NAMES.lastIndex),
+        font = font("font", added),
+        fontAdded = added,
+        pageFont = font("page_font", pageAdded),
+        pageFontAdded = pageAdded,
+        pageColour = int("page_colour", PartColour.OWN, PartColour.RANGE),
         letterCase = int("letter_case", StudioPrefs.CASE_AS_WRITTEN, 0..2),
         tracking = int("tracking", 1, 0..2),
         shadow = json.optBoolean("shadow", false),

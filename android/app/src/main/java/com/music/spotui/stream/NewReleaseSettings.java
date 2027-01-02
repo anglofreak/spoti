@@ -54,7 +54,7 @@ final class NewReleaseSettings {
                     });
             if (on && !NewReleases.canNotify(c)) {
                 SettingsRows.navRow(c, content, SoundIcons.INFO, "Allow notifications",
-                        "Notifications are off for Spoti. Tap to turn them on.", () -> openNotificationSettings(c));
+                        "Notifications are off for Spotishit. Tap to turn them on.", () -> openNotificationSettings(c));
             }
 
             SettingsRows.group(c, content, "Checking");

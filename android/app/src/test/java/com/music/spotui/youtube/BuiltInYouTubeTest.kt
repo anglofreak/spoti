@@ -46,6 +46,7 @@ class BuiltInYouTubeTest {
     @After
     fun tearDown() {
         DirectDeviceVerdict.onChange = null
+        DirectDeviceVerdict.noteSuccess(context)
         scope.cancel()
     }
 

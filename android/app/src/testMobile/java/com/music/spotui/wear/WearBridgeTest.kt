@@ -50,6 +50,8 @@ import org.robolectric.util.ReflectionHelpers
  */
 internal fun forgetEarlierTests() {
     ReflectionHelpers.setField(WearBridge, "started", false)
+    // A cover asked for in the last test answers a looper that is gone.
+    ReflectionHelpers.setField(WearBridge, "coverLoading", "")
     for (time in listOf("lastPublishAt", "pickRedirectUntil", "coverRetryAt", "speakerSince", "watchPositionAt")) {
         ReflectionHelpers.setField(WearBridge, time, 0L)
     }
@@ -70,6 +72,8 @@ class WearBridgeTest {
         ContextWrapper::class.java.getDeclaredField("mBase").apply { isAccessible = true }.set(app, context)
         MyApplication::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, app)
         SongPlayer.appCtx = context
+        // The cover of a song of earlier, which does not matter for the one that is shown.
+        ReflectionHelpers.setField(WearBridge, "coverMissing", "https://i.scdn.co/image/earlier")
         LikeQueue.workerEnabled = false
         SpotifyTokenProvider.tokenSource = { _, _ -> Result.success(SpotifyInternalToken("token", System.currentTimeMillis() + 3_600_000L)) }
         SpotifySession.changeSession(context, "watch-test", "")
@@ -124,7 +128,8 @@ class WearBridgeTest {
     fun aPausedPhoneWithADarkDisplayIsNotAskedAgainUntilSomethingChanges() {
         val main = shadowOf(Looper.getMainLooper())
         shadowOf(context.getSystemService(PowerManager::class.java)).turnScreenOn(false)
-        send(WearProtocol.Command.SPEAKER_PHONE + "1:0")
+        // The command itself would also start the song, whose failure without a network comes at any time.
+        ReflectionHelpers.setField(WearBridge, "speaker", "phone")
         state.updateSongState("", song(1).title, song(1).singer, false, 1, 0, "Album")
         WearBridge.ensure(context)
         main.idleFor(Duration.ofMinutes(2))
@@ -143,8 +148,9 @@ class WearBridgeTest {
         assertFalse("a word from the player ends the rest", WearBridge.isResting)
     }
 
+    /** Its track id is used by this test only: the app keeps the cover that another test gave a track, and would load it here. */
     private fun song(id: Int) =
-        SongsModel(id, "Track $id", "Album", "Someone", "", "https://open.spotify.com/track/111111111111111111111$id", "111111111111111111111$id")
+        SongsModel(id, "Track $id", "Album", "Someone", "", "https://open.spotify.com/track/wearBridgeTestSong000$id", "wearBridgeTestSong000$id")
 
     private fun send(command: String) {
         WearBridge.onCommand(command)

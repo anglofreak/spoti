@@ -36,6 +36,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.LayoutDirection
@@ -329,25 +330,29 @@ fun rememberTvBackdrop(key: TvBackdropKey?, fallback: String): State<String> {
  *
  * The scrim is drawn in the same layer as the image, so the whole backdrop costs one full-screen
  * pass plus the image. On low-end devices the image is decoded at half the panel resolution in
- * RGB_565 and replaced without a crossfade.
+ * RGB_565 and replaced without a crossfade. A [video] takes the artwork's place while it has a picture.
  */
 @Composable
-fun TvBackdropLayer(
+internal fun TvBackdropLayer(
     url: String,
     modifier: Modifier = Modifier,
     widthFraction: Float = 0.76f,
     leftFade: Float = 0.55f,
     bottomFade: Float = 0.45f,
     artworkAlpha: Float = 1f,
+    video: TvVideo? = null,
     content: @Composable BoxScope.() -> Unit = {},
 ) {
     val base = TvColors.background()
     Box(modifier = modifier.fillMaxSize().background(base)) {
+        // The artwork stays over the video until the video has a picture, and is there without one.
+        if (video?.present == true) TvVideoLayer(video, base, dimmed = artworkAlpha < 1f)
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .fillMaxHeight()
-                .fillMaxWidth(widthFraction),
+                .fillMaxWidth(widthFraction)
+                .then(if (video?.present == true) Modifier.graphicsLayer { alpha = 1f - video.shown } else Modifier),
         ) {
             if (TvPerf.crossfadeBackdrops) {
                 Crossfade(targetState = url, animationSpec = tween(380), label = "tv-backdrop") { target ->

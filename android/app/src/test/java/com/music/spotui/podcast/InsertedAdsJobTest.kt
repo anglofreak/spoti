@@ -174,6 +174,58 @@ class InsertedAdsJobTest {
         assertEquals(0, comparisonRequests["/m.mp3"]?.get() ?: 0)
     }
 
+    @Test
+    fun aDownloadIsCutToTheEpisode() {
+        val saved = File(context.cacheDir, "d.part").apply { writeBytes(mp3(adA1, c1, adA2, c2, c3)) }
+        files["/d.mp3"] = ByteArray(0) to mp3(adB1, c1, adB2, c2, c3)
+        val listed = ms(c1.size + c2.size + c3.size)
+
+        // On a connection that costs data nothing is asked for, and the file stays as it is.
+        InsertedAds.unmeteredOverride = { false }
+        val whole = saved.readBytes()
+        assertEquals(InsertedAds.Cleaned.LATER, InsertedAds.clean(context, "ep-d", saved, url("/d.mp3"), listed))
+        assertEquals(0, comparisonRequests["/d.mp3"]?.get() ?: 0)
+        assertTrue(whole.contentEquals(saved.readBytes()))
+
+        InsertedAds.unmeteredOverride = { true }
+        assertEquals(InsertedAds.Cleaned.CUT, InsertedAds.clean(context, "ep-d", saved, url("/d.mp3"), listed))
+        assertEquals(1, comparisonRequests["/d.mp3"]?.get())
+        assertTrue(mp3(c1, c2, c3).contentEquals(saved.readBytes()))
+        assertEquals("nothing is left beside the file", listOf("d.part"), context.cacheDir.list()!!.filter { it.startsWith("d.") })
+        assertEquals("nothing is published for an episode that does not play", emptyList<LongRange>(), ranges("ep-d"))
+
+        // It plays without another check, and nothing in it is skipped.
+        SongPlayer.currentRequest = "episode:ep-d"
+        InsertedAds.startSaved(context, "ep-d", saved, listed)
+        Thread.sleep(500L)
+        assertEquals(emptyList<LongRange>(), ranges("ep-d"))
+        assertEquals(1, comparisonRequests["/d.mp3"]?.get())
+    }
+
+    /** The host has one other advertisement only: what stays unexplained keeps the file whole, and the rest is skipped. */
+    @Test
+    fun aDownloadStaysWholeWhenNotAllIsExplained() {
+        val bytes = mp3(adA1, c1, adA2, c2)
+        val saved = File(context.cacheDir, "w.part").apply { writeBytes(bytes) }
+        files["/w.mp3"] = ByteArray(0) to mp3(adB1, c1, adA2, c2)
+        InsertedAds.unmeteredOverride = { true }
+        // The part that both copies share is longer here than one that is taken for an advertisement.
+        val listed = ms(c1.size + c2.size) - 60_000L
+        assertEquals(InsertedAds.Cleaned.LATER, InsertedAds.clean(context, "ep-w", saved, url("/w.mp3"), listed))
+        assertTrue(bytes.contentEquals(saved.readBytes()))
+
+        // Without a length to compare with, the parts are known but nothing is cut.
+        assertEquals(InsertedAds.Cleaned.DONE, InsertedAds.clean(context, "ep-w", saved, url("/w.mp3"), 0L))
+        assertTrue(bytes.contentEquals(saved.readBytes()))
+
+        // Called off while it is read.
+        assertEquals(InsertedAds.Cleaned.LATER, InsertedAds.clean(context, "ep-w", saved, url("/w.mp3"), listed) { true })
+        InsertedAds.setEnabled(context, false)
+        assertEquals(InsertedAds.Cleaned.DONE, InsertedAds.clean(context, "ep-w", saved, url("/w.mp3"), listed))
+        InsertedAds.setEnabled(context, true)
+        assertTrue(bytes.contentEquals(saved.readBytes()))
+    }
+
     // ---- helpers -------------------------------------------------------------------------
 
     private fun url(path: String) = "http://127.0.0.1:${server.localPort}$path"

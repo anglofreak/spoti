@@ -40,6 +40,8 @@ import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.music.spotui.R
 import com.music.spotui.data.entity.SongsModel
+import com.music.spotui.share.ShareSheet
+import com.music.spotui.share.ShareTarget
 import com.music.spotui.stream.Lang
 import com.music.spotui.stream.NowLayout
 import com.music.spotui.ui.components.MenuGlyphs
@@ -81,8 +83,9 @@ fun PlayerConnectRow(
     val withoutShare = NowLayout.hideShare()
     // A paired TV that is the output is named here, as a Connect device is in the official app.
     val tvOutput by com.music.spotui.tvsync.TvCast.activeName.collectAsState()
+    val roomStatus = com.music.spotui.room.rememberRoomBarStatus()
     val localRoute = remember(currentTrack?.id) { currentAudioRoute(context) }
-    val routeName = tvOutput?.let { Lang.format("Playing on {}", it) } ?: localRoute
+    val routeName = roomStatus ?: tvOutput?.let { Lang.format("Playing on {}", it) } ?: localRoute
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -91,20 +94,32 @@ fun PlayerConnectRow(
             .padding(horizontal = 25.dp, vertical = 4.dp),
     ) {
         // Device / Spotify Connect indicator in the accent colour. Tapping it opens the
-        // device picker, where a paired TV or this phone can be chosen.
+        // device picker, or the active Jam sheet while listening together.
         if (withoutShare) Spacer(Modifier) else Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.weight(1f, fill = false).padding(end = 12.dp).clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-            ) { com.music.spotui.connect.ConnectSheet.show() },
+            ) {
+                if (roomStatus != null) com.music.spotui.room.RoomUi.show(context)
+                else com.music.spotui.connect.ConnectSheet.show()
+            },
         ) {
-            Icon(
-                painter = painterResource(id = R.drawable.ic_devices),
-                tint = accentOnDark(ZiroAccent),
-                modifier = Modifier.size(18.dp),
-                contentDescription = "Device",
-            )
+            if (roomStatus != null) {
+                Icon(
+                    imageVector = MenuGlyphs.Jam,
+                    tint = accentOnDark(ZiroAccent),
+                    modifier = Modifier.size(18.dp),
+                    contentDescription = Lang.t("Listen together"),
+                )
+            } else {
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_devices),
+                    tint = accentOnDark(ZiroAccent),
+                    modifier = Modifier.size(18.dp),
+                    contentDescription = "Device",
+                )
+            }
             Text(
                 text = routeName,
                 color = accentOnDark(ZiroAccent),
@@ -151,17 +166,20 @@ fun PlayerConnectRow(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                         ) {
-                            val link = currentTrack?.spotifyTrackId
-                                ?.takeIf { it.isNotBlank() }
-                                ?.let { "https://open.spotify.com/track/$it" }
-                                ?: com.music.spotui.podcast.npv.EpisodeNow.episodeId(currentTrack?.url)
-                                    ?.let { com.music.spotui.podcast.EpisodePages.link(it) }
-                                ?: "${currentTrack?.title ?: ""} ${currentTrack?.singer ?: ""}".trim()
-                            val send = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, link)
+                            val track = currentTrack ?: return@clickable
+                            val episodeId = com.music.spotui.podcast.npv.EpisodeNow.episodeId(track.url)
+                            val episodeLink = episodeId?.let { com.music.spotui.podcast.EpisodePages.link(it) }
+                            if (episodeLink != null) {
+                                ShareSheet.openItem(ShareTarget.KIND_EPISODE, track.title, track.singer, track.coverUri, episodeLink)
+                            } else {
+                                val trackLink = track.spotifyTrackId?.takeIf { it.isNotBlank() }
+                                    ?.let { "https://open.spotify.com/track/$it" }
+                                ShareSheet.openSong(
+                                    song = track,
+                                    link = trackLink,
+                                    plainText = "${track.title} ${track.singer}".trim(),
+                                )
                             }
-                            context.startActivity(Intent.createChooser(send, "Share"))
                         },
                     contentDescription = "Share",
                 )

@@ -26,6 +26,7 @@ import com.music.spotui.cache.ThermalGuard;
 import com.music.spotui.net.DataMode;
 import com.music.spotui.power.PowerMode;
 import com.music.spotui.ui.components.Haptics;
+import com.music.spotui.vibes.PageStyles;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -79,7 +80,8 @@ public final class NowLayout {
     };
 
     /** Parts that are off until the listener switches them on (saved in the list "shown"). */
-    private static final Set<String> OPT_IN = Set.of("lyricline");
+    private static final String LYRIC_LINE = "lyricline";
+    private static final Set<String> OPT_IN = Set.of(LYRIC_LINE);
 
     /** Names of the saved lists: the order of the cards, and the parts that differ from normal. */
     private static final String ORDER = "order";
@@ -147,6 +149,7 @@ public final class NowLayout {
     static void setPartOn(Context c, String id, boolean on) {
         if (OPT_IN.contains(id)) {
             setListed(c, SHOWN, id, on);
+            if (LYRIC_LINE.equals(id)) PageStyles.lyricLineSet(on);
         } else {
             setHidden(c, id, !on);
         }
@@ -173,6 +176,7 @@ public final class NowLayout {
     static void reset(Context c) {
         prefs(c).edit().clear().apply();
         version++;
+        PageStyles.lyricLineSet(false);
     }
 
     /** Whether the listener hid, moved or added a part of Now Playing. */
@@ -218,18 +222,13 @@ public final class NowLayout {
      * Whether Now Playing shows the line being sung under the cover. Off until the listener
      * switches it on, from the Now Playing menu or Settings > Appearance > Now Playing layout.
      */
-    public static boolean showsLyricLine() {
-        try {
-            Context c = SoundFx.context();
-            return c != null && partOn(c, "lyricline");
-        } catch (Throwable e) {
-            return false;
-        }
+    public static boolean showsLyricLine(Context c) {
+        return partOn(c, LYRIC_LINE);
     }
 
     /** Switches the line under the cover on or off (the Now Playing menu row). */
     public static void setLyricLine(Context c, boolean on) {
-        setPartOn(c, "lyricline", on);
+        setPartOn(c, LYRIC_LINE, on);
     }
 
     /**

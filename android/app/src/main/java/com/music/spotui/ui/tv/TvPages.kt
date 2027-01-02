@@ -46,6 +46,9 @@ internal class TvPages(first: TvDestination, private val saved: SaveableStateHol
 
     val canGoBack: Boolean get() = stack.size > 1
 
+    /** Whether a page that [matches] is open, on the screen or covered. */
+    fun holds(matches: (TvDestination) -> Boolean): Boolean = stack.any(matches)
+
     /** Opens [page] over the current one. */
     fun open(page: TvDestination) {
         stack.add(page)

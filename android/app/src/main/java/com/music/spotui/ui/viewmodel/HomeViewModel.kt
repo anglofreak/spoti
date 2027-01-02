@@ -20,6 +20,8 @@ import com.music.spotui.data.entity.AlbumsModel
 import com.music.spotui.data.entity.ArtistsModel
 import com.music.spotui.data.entity.HomeFeedModel
 import com.music.spotui.di.SongPlayer
+import com.music.spotui.library.FollowedArtists
+import com.music.spotui.update.NetworkNotice
 import com.music.spotui.ui.repository.AppRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -160,6 +162,25 @@ class HomeViewModel @Inject constructor(
     }
 
     private var newReleasesStarted = false
+
+    /**
+     * Asks once for the artists the account follows. Used while none is known on this phone: before the
+     * Library is first opened, or when the first one was followed somewhere else.
+     */
+    fun readFollowedArtists() {
+        val app = repository.appContext
+        val scope = HomeCache.scope(app)
+        if (scope.key.isBlank() || artistsAskedFor == scope.generation || NetworkNotice.isPoorOrOffline(app)) return
+        artistsAskedFor = scope.generation
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.provideFollowedArtists().collect { artists ->
+                if (HomeCache.isCurrent(app, scope.key, scope.generation)) FollowedArtists.listed(app, artists.map { it.id })
+            }
+        }
+    }
+
+    /** The account data generation whose followed artists were asked for, or -1. */
+    private var artistsAskedFor = -1L
 
     private fun load(force: Boolean) {
         lastRefreshStartedAt = System.currentTimeMillis()

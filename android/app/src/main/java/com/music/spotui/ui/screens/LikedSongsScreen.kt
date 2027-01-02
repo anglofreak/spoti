@@ -25,7 +25,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -74,7 +73,9 @@ import com.music.spotui.ui.theme.AppBackground
 import com.music.spotui.ui.theme.ZiroTextSecondary
 import com.music.spotui.ui.viewmodel.LikedSongsViewModel
 import com.music.spotui.ui.viewmodel.PlayerViewModel
+import com.music.spotui.ui.window.PageSurface
 import com.music.spotui.ui.window.pagePadding
+import com.music.spotui.ui.window.toWindowEdge
 import com.music.spotui.update.CatalogUnavailable
 import kotlinx.coroutines.delay
 
@@ -132,7 +133,7 @@ fun LikedSongsScreen(navController: NavController) {
     val offlineUnavailable = rememberOfflineUnavailableTrackIdsState(liked.all, savedIds)
 
     // The visible rows: those that match the search. The queue and the download check use the full list.
-    val list = rememberFilteredRows(songs, "${sort.key()}/${liked.genre?.tag.orEmpty()}", view.query.value)
+    val list = rememberFilteredRows(songs, "${sort.key()}/${liked.genre?.tag.orEmpty()}/${liked.ownTag.orEmpty()}", view.query.value)
     // Liked Songs loads in pages of 50. When playback was started from the rows loaded so far,
     // the rows that arrive later join the queue (mixed into the songs still to come while
     // shuffle is on), so the whole list plays instead of its first pages. The header plays the
@@ -143,6 +144,7 @@ fun LikedSongsScreen(navController: NavController) {
     if (view.sorting) {
         PlaylistSortSheet(
             current = sort,
+            songs = liked.all,
             onSelect = {
                 view.sorting = sortSheetStays(sort, it)
                 sortKey.value = it.key()
@@ -164,11 +166,7 @@ fun LikedSongsScreen(navController: NavController) {
     val actions = remember { LikedSongsActions(context, model, player) }
     actions.shows(liked, savedIds)
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = Color(ThemeStore.map(AppBackground.toArgb())),
-        contentColor = Color.Transparent,
-    ) {
+    PageSurface(Color(ThemeStore.map(AppBackground.toArgb()))) {
         when {
             response is Response.Loading || liked.filter == null -> Loader()
             response is Response.Error -> CatalogUnavailable("Couldn't load liked songs", Modifier.fillMaxSize(), model::refresh)
@@ -181,8 +179,9 @@ fun LikedSongsScreen(navController: NavController) {
 /** The liked songs that [read] holds, in the order [sort] and with the genre the listener chose. */
 @Composable
 private fun rememberShownLikedSongs(model: LikedSongsViewModel, read: List<SongsModel>, sort: PlaylistSort): ShownLikedSongs {
-    val all = remember(read, sort) { sortPlaylistSongs(read, sort, newestFirst = true) }
-    val filter by model.filter.state.collectAsState()
+    val sorted = rememberSorted(read, sort, newestFirst = true)
+    val all = sorted ?: read
+    val filter = model.filter.state.collectAsState().value.takeIf { sorted != null }
     val songs = remember(all, filter) { filter?.of(all) ?: emptyList() }
     val arriving by model.rowsArriving.collectAsState()
     return remember(all, songs, filter, arriving) { ShownLikedSongs(all, songs, filter, arriving) }
@@ -220,9 +219,9 @@ private fun LikedSongsPage(
     PreloadTrackRowArtwork(listState, list.songs, headerRows = 2)
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize().nestedScroll(findReveal.connection),
+            modifier = Modifier.toWindowEdge().fillMaxSize().nestedScroll(findReveal.connection),
             state = listState,
-            contentPadding = pagePadding(bottom = bottomChromeInset()),
+            contentPadding = pagePadding(bottom = bottomChromeInset(), toEdge = true),
         ) {
             PlaybackPlaylistUi.enter(query, null)
             playlistFindBarItem(reveal = findReveal, queryState = query, paletteState = palette, topColor = LikedLook.top)
@@ -259,6 +258,7 @@ private fun LikedSongsPage(
             leadItems = 2,
             top = PLAYLIST_BAR_CLEARANCE,
             bottom = bottomChromeInset(),
+            listed = ListedSongs(list.songs, model.currentSongId),
         )
         LikedSelectionBar(list.songs, view, actions, Modifier.align(Alignment.BottomCenter).padding(bottom = bottomChromeInset()))
         GenreFilterBar(
@@ -266,6 +266,9 @@ private fun LikedSongsPage(
             filters = liked.filter?.filters.orEmpty(),
             chosen = liked.genre,
             onChoose = model.filter::choose,
+            ownTags = liked.filter?.ownTags.orEmpty(),
+            ownTag = liked.ownTag,
+            onChooseOwn = model.filter::chooseOwn,
             onClose = view::filterDone,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomChromeInset()),
         )

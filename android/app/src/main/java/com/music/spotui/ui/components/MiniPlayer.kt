@@ -70,6 +70,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -86,6 +87,7 @@ import com.music.spotui.di.Palette
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.dj.DjUi
 import com.music.spotui.play.LikeBus
+import com.music.spotui.podcast.npv.EpisodeNow
 import com.music.spotui.stream.Controls
 import com.music.spotui.stream.Lang
 import com.music.spotui.stream.LookUi
@@ -133,6 +135,9 @@ import com.music.spotui.video.MusicVideoMode
 
 /** What the mini player leaves below its row for the progress line, in dp. */
 private const val MINI_PROGRESS_ROOM = 4f
+
+/** The height of the row of buttons under the song in a tall mini player. */
+private val MiniButtonsHeight = 44.dp
 
 /**
  * Glide request change for the mini player's background glow. The cover is requested at 12x12
@@ -240,15 +245,15 @@ fun MiniPlayer(navController: NavHostController, frame: MiniFrame = MiniFrame.of
                 .fillMaxSize()
                 .miniSongTint(overlayTint, ZiroBackground),
         )
+        val inset = if (frame.tall) TALL_INSET else LookUi.miniInset(9f)
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(
-                    horizontal = LookUi.miniInset(9f).dp,
-                    vertical = 0.dp,
-                ),
+                .padding(start = (inset + frame.start).dp, end = inset.dp),
         ) {
-            Row(
+            if (frame.tall) {
+                TallMini(navController, player, songId, coverUri, status, tint, Modifier.height((frame.height - MINI_PROGRESS_ROOM).dp))
+            } else Row(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
@@ -290,8 +295,63 @@ fun MiniPlayer(navController: NavHostController, frame: MiniFrame = MiniFrame.of
                     MiniPlayButton(player, status, tint)
                 }
             }
-            MiniProgressLine(navController, player, songId, engine, status)
+            MiniProgressLine(navController, player, songId, engine, status, side = if (frame.tall) 4.dp else 20.dp)
         }
+    }
+}
+
+/** The gap between the edges of a tall mini player and what it shows, in dp. */
+private const val TALL_INSET = 10f
+
+/** The song and, under it, the buttons, for the side panel, which is too narrow for one row of both. */
+@Composable
+private fun TallMini(
+    navController: NavHostController,
+    player: PlayerViewModel,
+    songId: Int,
+    cover: String,
+    status: State<MiniStatus>,
+    tint: Color,
+    modifier: Modifier,
+) {
+    Column(
+        modifier.fillMaxWidth().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+            NowPlayingPane.show(navController)
+        },
+    ) {
+        Row(Modifier.weight(1f).fillMaxWidth().padding(top = 6.dp).clipToBounds(), verticalAlignment = Alignment.CenterVertically) {
+            MiniCover(player, songId, cover, status)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
+                MiniTexts(player, status, fit = miniTextFit(40f, LocalDensity.current.fontScale))
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().height(MiniButtonsHeight),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // The mark stands under the middle of the cover's start, as far in as the save button's own mark.
+            Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) { ConnectMark() }
+            MiniSaveButton(player, songId)
+            MiniPlayButton(player, status, tint)
+            MiniNextButton(player)
+        }
+    }
+}
+
+/** Goes to the next song. */
+@Composable
+private fun MiniNextButton(player: PlayerViewModel) {
+    val context = LocalContext.current
+    val source = remember { MutableInteractionSource() }
+    val label = Lang.t("Next")
+    Box(
+        Modifier.size(32.dp).vibePress(source).semantics { contentDescription = label }
+            .clickable(source, indication = null, role = Role.Button) { player.playNextSongs(player.queue.value, context) },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(painterResource(R.drawable.ic_player_skip), contentDescription = null, tint = ZiroTextPrimary, modifier = Modifier.size(24.dp))
     }
 }
 
@@ -383,6 +443,9 @@ private fun MiniAmbience(cover: String) {
     )
 }
 
+/** The width of the video of an episode on the bar, whose cover is 40 dp high. */
+private val EpisodePictureWidth = 71.dp
+
 @Composable
 private fun MiniCover(player: PlayerViewModel, songId: Int, cover: String, status: State<MiniStatus>) {
     val pop = rememberCoverPop(songId)
@@ -392,12 +455,14 @@ private fun MiniCover(player: PlayerViewModel, songId: Int, cover: String, statu
     // The address that plays is no state, so it is looked at again whenever the playback state changes.
     status.value
     val video = MusicVideoMode.active?.takeIf { it.showsPicture && it.query == SongPlayer.currentRequest }
+    // The video of an episode has its own shape here, as in the official app's bar.
+    val width = if (video?.episode != null) EpisodePictureWidth else 40.dp
     Box(contentAlignment = Alignment.Center) {
         ResilientArtworkImage(
             url = cover,
             modifier = DjUi.miniBadge(
                 Modifier
-                    .size(40.dp)
+                    .size(width, 40.dp)
                     .graphicsLayer {
                         scaleX = pop.value
                         scaleY = pop.value
@@ -415,7 +480,7 @@ private fun MiniCover(player: PlayerViewModel, songId: Int, cover: String, statu
             contentDescription = "",
         )
         if (video != null) {
-            MiniMusicVideo(Modifier.size(40.dp).clip(LookUi.round(6f)))
+            MiniMusicVideo(Modifier.size(width, 40.dp).clip(LookUi.round(6f)))
         }
     }
 }
@@ -472,7 +537,36 @@ private fun MiniTexts(player: PlayerViewModel, status: State<MiniStatus>, fit: F
         )
     }
     val tv = status.value.tv
-    if (tv != null) TvName(tv, fit) else MiniStatusLine(status.value, singer, connectArtist, playing, fit)
+    val room = com.music.spotui.room.rememberRoomBarStatus()
+    when {
+        room != null -> RoomMiniName(room, fit)
+        tv != null -> TvName(tv, fit)
+        else -> MiniStatusLine(status.value, singer, connectArtist, playing, fit)
+    }
+}
+
+@Composable
+private fun RoomMiniName(text: String, fit: Float) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            imageVector = MenuGlyphs.Jam,
+            tint = ZiroAccent,
+            modifier = Modifier.size(12.dp),
+            contentDescription = null,
+        )
+        Text(
+            text = text,
+            color = ZiroAccent,
+            fontSize = 12.sp * fit,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = AppFonts.compact,
+            letterSpacing = 0.sp,
+            lineHeight = 15.sp * fit,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 4.dp),
+        )
+    }
 }
 
 @Composable
@@ -584,8 +678,10 @@ private fun MiniSaveButton(player: PlayerViewModel, songId: Int) {
     val track = player.queue.value.firstOrNull { it.id == songId }
     val burst = rememberLikeBurst(isLiked, songId)
     val view = LocalView.current
-    if (SaveSheet.canSave(track?.url)) SaveButton(
-        saved = isLiked,
+    if (track != null && EpisodeNow.episodeId(track.url) != null) {
+        EpisodeSaveButton(track, size = 22.dp, touch = 32.dp, off = ZiroTextPrimary)
+    } else if (SaveSheet.canSave(track?.url)) SaveButton(
+        saved = com.music.spotui.playlistedit.rememberAdded(track?.spotifyTrackId.orEmpty(), isLiked),
         item = songId,
         size = 22.dp,
         touch = 32.dp,
@@ -627,9 +723,9 @@ private fun MiniPlayButton(player: PlayerViewModel, state: State<MiniStatus>, ti
                 role = Role.Button,
             ) {
                 if (status.spinner || (playing && !status.waiting)) {
-                    SongPlayer.pause()
+                    SongPlayer.pauseByListener()
                 } else {
-                    SongPlayer.play()
+                    SongPlayer.playByListener()
                 }
             },
         contentAlignment = Alignment.Center,
@@ -658,6 +754,7 @@ private fun MiniProgressLine(
     songId: Int,
     engine: MiniEngine,
     status: State<MiniStatus>,
+    side: Dp,
 ) {
     val page by navController.currentBackStackEntryAsState()
     val clock = rememberSyncedProgressClock(
@@ -674,6 +771,7 @@ private fun MiniProgressLine(
         onSeekFinished = { SongPlayer.seekTo(clock.commitSeek(clock.fractionAt())) },
         drawSignal = clock.signal,
         onWidthPx = clock::recordWidthPx,
+        side = side,
     )
 }
 
@@ -694,6 +792,7 @@ internal fun MiniProgress(
     onSeekFinished: () -> Unit,
     drawSignal: DrawInvalidationSignal? = null,
     onWidthPx: ((Float) -> Unit)? = null,
+    side: Dp = 20.dp,
 ) {
     CustomSlider(
         valueProvider = progressProvider,
@@ -701,7 +800,7 @@ internal fun MiniProgress(
         onValueChangeFinished = onSeekFinished,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = side),
         activeColor = AppPalette,
         inactiveColor = ZiroOutline.copy(alpha = 0.58f),
         drawSignal = drawSignal,

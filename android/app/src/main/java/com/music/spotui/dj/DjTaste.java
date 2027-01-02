@@ -11,6 +11,7 @@
 
 package com.music.spotui.dj;
 
+import com.music.spotui.play.Reason;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collection;
@@ -515,6 +516,21 @@ final class DjTaste {
             penalty += 0.35 * Math.exp(-hours / 3.0);
         }
         return Math.min(1.6, penalty);
+    }
+
+    /** From how many plays on an artist is one whom the listener plays often. */
+    private static final int OFTEN = 10;
+
+    /** That the listener plays the artist [lead], shown as [name], of the song [sid] often; null when they do not. */
+    Reason often(String lead, String name, String sid) {
+        Stat a = artists.get(lead);
+        return a == null || a.plays < OFTEN || name.isEmpty() ? null : new Reason(Reason.OFTEN, name, "spotify:track:" + sid);
+    }
+
+    /** That the listener has not played the song [sid] for more than two months; null when they have, or never did. */
+    Reason away(String sid) {
+        Stat t = tracks.get(sid);
+        return t == null || t.lastTs == 0 || now - t.lastTs < Reason.LONG_AWAY_MS ? null : new Reason(Reason.AWAY, String.valueOf(t.lastTs), "");
     }
 
     long daysSince(String sid) {

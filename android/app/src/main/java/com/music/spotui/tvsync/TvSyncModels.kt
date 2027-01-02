@@ -12,6 +12,9 @@
 package com.music.spotui.tvsync
 
 import android.net.Uri
+import com.music.spotui.smart.SyncedSmart
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 /**
@@ -114,6 +117,7 @@ data class MobileSyncOptions(
 )
 
 /** Full encrypted sync snapshot pushed from Spotishit Mobile to Spotishit TV. */
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class TvSyncSnapshot(
     val version: Int = 1,
@@ -132,6 +136,9 @@ data class TvSyncSnapshot(
     val providerOrder: Map<String, List<String>> = emptyMap(),
     val extensions: SyncedExtensions? = null,
     val downloads: List<RemoteDownloadEntry> = emptyList(),
+    /** The smart playlists. A phone without any sends no such field; [preferencesJson] says that the listener shares them. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val smart: SyncedSmart? = null,
 )
 
 /** Spotify account cookies and mode flags synced from phone to TV. */

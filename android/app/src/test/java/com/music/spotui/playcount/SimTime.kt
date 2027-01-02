@@ -124,7 +124,7 @@ internal class SimWeather(
     val unanswered: Double,
     val slow: Double,
     /** How often a song gets an advertisement item before it. */
-    val ads: Double,
+    var ads: Double,
     /** How often the page loads a song that never begins, and how often it stops for a moment. */
     val hangs: Double,
     val hiccups: Double,

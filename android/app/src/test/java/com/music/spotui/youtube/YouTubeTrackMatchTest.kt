@@ -187,4 +187,33 @@ class YouTubeTrackMatchTest {
         assertNull(YouTubeTrackMatch.score(cupid, song("Cupid (Twin Ver.) (feat. Sabrina Carpenter)", "FIFTY FIFTY", 174_000L), video = false))
         assertNotNull(YouTubeTrackMatch.score(cupid, song("Cupid", "FIFTY FIFTY", 175_000L), video = false))
     }
+
+    @Test
+    fun explicitPreferenceDeclinesWrongStateAndRanksKnownMatchAboveUnknown() {
+        val humbleExplicit = Target("7KXjTSCq5nL1LoYtL7XAwS", "HUMBLE.", "Kendrick Lamar", 177_000L, explicit = true)
+        val humbleClean = humbleExplicit.copy(explicit = false)
+        val explicitSong = Candidate("exp", "HUMBLE.", listOf("Kendrick Lamar"), 177_000L, Kind.SONG, explicit = true)
+        val cleanSong = Candidate("clean", "HUMBLE.", listOf("Kendrick Lamar"), 177_000L, Kind.SONG, explicit = false)
+        val unknownVideo = Candidate("vid", "HUMBLE.", listOf("Kendrick Lamar"), 177_000L, Kind.OFFICIAL_VIDEO, explicit = null)
+        val cleanTitledVideo = Candidate("vidClean", "HUMBLE. (Clean)", listOf("Kendrick Lamar"), 177_000L, Kind.OTHER_VIDEO, explicit = null)
+
+        val expScore = YouTubeTrackMatch.score(humbleExplicit, explicitSong, video = false)
+        assertNotNull(expScore)
+        assertNull(YouTubeTrackMatch.score(humbleExplicit, cleanSong, video = false))
+        assertNotNull(YouTubeTrackMatch.score(humbleExplicit, cleanSong, video = false, allowExplicitMismatch = true))
+
+        // Unknown explicit state on a video upload is kept, while a clean-titled video is refused.
+        assertNotNull(YouTubeTrackMatch.score(humbleExplicit, unknownVideo, video = true))
+        assertNull(YouTubeTrackMatch.score(humbleExplicit, cleanTitledVideo, video = true))
+        assertNotNull(YouTubeTrackMatch.score(humbleExplicit, cleanTitledVideo, video = true, allowExplicitMismatch = true))
+
+        // Known explicit match always outranks an unknown candidate.
+        val unknownSong = explicitSong.copy(videoId = "unk", explicit = null)
+        assertTrue(expScore!! > YouTubeTrackMatch.score(humbleExplicit, unknownSong, video = false)!!)
+
+        // Clean track refuses explicit song unless fallback allows it.
+        assertNull(YouTubeTrackMatch.score(humbleClean, explicitSong, video = false))
+        assertNotNull(YouTubeTrackMatch.score(humbleClean, cleanSong, video = false))
+        assertNotNull(YouTubeTrackMatch.score(humbleClean, cleanTitledVideo, video = true))
+    }
 }

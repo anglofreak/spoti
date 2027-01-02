@@ -466,7 +466,8 @@ object OrpheonRuntime {
         val index = state?.songIndex?.value ?: -1
         // Read from the player state, not the queue snapshot, because this runs every POLL_MS.
         val song = com.music.spotui.queue.QueueTools.selectedSong(queue, index, state?.songId?.value)
-        if (song == null) {
+        // In Incognito extensions are told that nothing plays, which ends the song they know of.
+        if (song == null || com.music.spotui.play.PrivateSession.active(context)) {
             return OrpheonPlaybackTracker.Sample(null, null, -1, 0L, 0L, false, OrpheonPlaybackTracker.ORIGIN_SPOTIFY, null, emptyList(), now, elapsed)
         }
         val tier = PluginRoutes.playbackTier(context)

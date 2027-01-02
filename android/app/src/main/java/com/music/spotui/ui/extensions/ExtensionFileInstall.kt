@@ -15,7 +15,6 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import com.music.spotui.extensions.ExtensionStore
 import com.music.spotui.orpheon.OrpheonManifest
-import com.music.spotui.orpheon.OrpheonRuntime
 import com.music.spotui.stream.Lang
 import com.music.spotui.update.AppNotice
 import kotlinx.coroutines.Dispatchers
@@ -147,10 +146,9 @@ internal object ExtensionFiles {
 }
 
 /**
- * Installs the extension file at [uri], chosen by the listener in the system file picker. A
- * Spotishit bundle opens the install sheet, which shows the publisher, the features and the checks
- * before anything is installed, exactly as when the file is opened from a file manager. An Orpheon
- * package is installed as an address install would be, and a notice reports the result.
+ * Opens the extension file at [uri], chosen by the listener in the system file picker, in the install
+ * sheet, which shows the publisher, the features and the checks before anything is installed, exactly
+ * as when the file is opened from a file manager.
  */
 internal suspend fun installExtensionFile(context: Context, uri: Uri, store: ExtensionStore) {
     val name = withContext(Dispatchers.IO) { ExtensionFiles.displayName(context, uri) }
@@ -161,19 +159,7 @@ internal suspend fun installExtensionFile(context: Context, uri: Uri, store: Ext
     }
     when (withContext(Dispatchers.IO) { ExtensionFiles.kindOf(file, name) }) {
         ExtensionFileKind.Bundle -> store.openExternalBundleFile(file, displayName = name, deleteFileOnDismiss = true)
-        ExtensionFileKind.Orpheon -> {
-            val result = withContext(Dispatchers.IO) {
-                try {
-                    OrpheonRuntime.install(file, source = "file:${name ?: file.name}")
-                } finally {
-                    file.delete()
-                }
-            }
-            result.fold(
-                onSuccess = { AppNotice.success(Lang.format("{} installed", it.manifest.name)) },
-                onFailure = { AppNotice.error(it.message ?: Lang.t("Couldn't install it")) },
-            )
-        }
+        ExtensionFileKind.Orpheon -> store.openExternalPackage(file, name ?: file.name)
         ExtensionFileKind.Apk -> {
             file.delete()
             AppNotice.warning(

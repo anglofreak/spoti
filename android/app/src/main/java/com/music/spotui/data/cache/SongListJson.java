@@ -116,6 +116,10 @@ final class SongListJson {
             out.write(",\"spotifyPlayable\":");
             out.write(playable ? "true" : "false");
         }
+        if (song.getAlbumPlace() > 0) {
+            out.write(",\"albumPlace\":");
+            out.write(Integer.toString(song.getAlbumPlace()));
+        }
         out.write('}');
     }
 
@@ -196,6 +200,7 @@ final class SongListJson {
         int durationMs = 0;
         Long addedAt = null;
         Boolean playable = null;
+        int albumPlace = 0;
         in.expect('{');
         if (!in.endsObject()) {
             do {
@@ -213,6 +218,7 @@ final class SongListJson {
                     case "durationMs" -> durationMs = (int) in.number();
                     case "addedAt" -> addedAt = in.peekNull() ? null : Long.valueOf(in.number());
                     case "spotifyPlayable" -> playable = in.peekNull() ? null : Boolean.valueOf(in.bool());
+                    case "albumPlace" -> albumPlace = (int) in.number();
                     default -> in.skipValue();
                 }
             } while (in.nextInObject());
@@ -220,7 +226,8 @@ final class SongListJson {
         if (id == null || title == null || album == null || singer == null || cover == null || url == null) {
             throw new Malformed("Song without a required field");
         }
-        return new SongsModel(id, title, album, singer, cover, url, trackId, explicit, durationMs, addedAt, playable);
+        return new SongsModel(id, title, album, singer, cover, url, trackId, explicit, durationMs, addedAt, playable,
+                albumPlace);
     }
 
     /** A minimal JSON pull parser over a character stream. */

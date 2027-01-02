@@ -53,6 +53,20 @@ class Mp3FrameHashes(private val recordOffsets: Boolean = true) {
     var bytesRead = 0L
         private set
 
+    /** Where the frame with the Xing, Info or VBRI header lies in the file, or -1 without one. */
+    var headerOffset = -1L
+        private set
+
+    /** Bytes from the start of that frame to its header, and the name of the header. */
+    var headerInset = 0
+        private set
+    var headerName = ""
+        private set
+
+    /** Where the last frame that was read ends. */
+    var endOffset = 0L
+        private set
+
     private var hashes = LongArray(4096)
     private var offsets = if (recordOffsets) LongArray(4096) else LongArray(0)
 
@@ -214,6 +228,9 @@ class Mp3FrameHashes(private val recordOffsets: Boolean = true) {
             if (vbrHeader != null) {
                 // The player skips this frame; it describes the file instead of holding audio.
                 if (vbrHeader != "Info") constantBitrate = false
+                headerOffset = bufferStart + p
+                headerName = vbrHeader
+                headerInset = 4 + sideInfo(header)
                 return
             }
         } else if (((header ushr 12) and 15) != firstBitrate) {
@@ -225,6 +242,7 @@ class Mp3FrameHashes(private val recordOffsets: Boolean = true) {
         }
         hashes[count] = frameHash(b, p, size)
         if (recordOffsets) offsets[count] = bufferStart + p
+        endOffset = bufferStart + p + size
         count++
     }
 
@@ -253,11 +271,15 @@ class Mp3FrameHashes(private val recordOffsets: Boolean = true) {
     private fun looksLikeMp4(b: ByteArray, p: Int): Boolean =
         b[p + 4] == 'f'.code.toByte() && b[p + 5] == 't'.code.toByte() && b[p + 6] == 'y'.code.toByte() && b[p + 7] == 'p'.code.toByte()
 
+    /** Bytes between the frame's own header and the place of a Xing or Info header. */
+    private fun sideInfo(header: Int): Int {
+        val mono = ((header ushr 6) and 3) == 3
+        return if (version == VERSION_1) (if (mono) 17 else 32) else (if (mono) 9 else 17)
+    }
+
     /** "Xing", "Info" or "VBRI" when the frame at [p] carries such a header, else null. */
     private fun vbrHeaderAt(b: ByteArray, p: Int, header: Int, size: Int): String? {
-        val mono = ((header ushr 6) and 3) == 3
-        val sideInfo = if (version == VERSION_1) (if (mono) 17 else 32) else (if (mono) 9 else 17)
-        val at = p + 4 + sideInfo
+        val at = p + 4 + sideInfo(header)
         if (at + 4 <= p + size) {
             val tag = String(b, at, 4, Charsets.ISO_8859_1)
             if (tag == "Xing" || tag == "Info") return tag

@@ -90,6 +90,13 @@ class QualityOrderTest {
     }
 
     @Test
+    fun theFirstSourceWithoutLosslessAudioIsWhereDirectGoes() {
+        fun row(id: String, lossless: Boolean) = QualityOrder.Row(id, id, id, lossless, false, false)
+        val mixed = listOf(row("flac", true), row("aac", false), row("stash", true))
+        assertEquals(1, QualityOrder.front(mixed, PluginContract.Quality.LOSSLESS))
+    }
+
+    @Test
     fun directGoesBehindTheLosslessSourcesAndReturnsToItsPlace() {
         fun row(id: String, lossless: Boolean = false) = QualityOrder.Row(id, id, id, lossless, false, false)
         val rows = listOf(

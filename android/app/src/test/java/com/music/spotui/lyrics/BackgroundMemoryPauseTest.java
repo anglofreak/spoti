@@ -49,6 +49,8 @@ public class BackgroundMemoryPauseTest {
 
     @Before
     public void setUp() throws Exception {
+        // Another test may have left the app in front, where no pause is counted.
+        ReflectionHelpers.setStaticField(SpicyPerformance.class, "visible", false);
         BackgroundMemory.playIntentForTest = () -> wantsToPlay;
         BackgroundMemory.cancel();
         // Other memory work counts as running, so no full reclaim starts during a test; the
@@ -227,6 +229,34 @@ public class BackgroundMemoryPauseTest {
         } finally {
             awaitingStart.setBoolean(null, false);
             HiddenPages.instance = before;
+        }
+    }
+
+    @Test
+    public void codePagesStayOnceTheSoundBreaksUpBesideMemoryWork() throws Exception {
+        assumeTrue(!com.music.spotui.BuildConfig.IS_TV);
+        staticField("application").set(null, RuntimeEnvironment.getApplication());
+        AtomicBoolean running = (AtomicBoolean) staticField("RUNNING").get(null);
+        Method mayRelease = BackgroundMemory.class.getDeclaredMethod("releaseCodeWhilePlaying");
+        mayRelease.setAccessible(true);
+        long longAgo = -BackgroundMemory.SOUND_WATCH_MS;
+        staticField("soundSuffers").setBoolean(null, false);
+        staticField("lastBreakAt").setLong(null, longAgo);
+        staticField("lastWorkEndedAt").setLong(null, longAgo);
+        running.set(false);
+        try {
+            for (int i = 0; i < 3; i++) BackgroundMemory.soundInterrupted();
+            assertEquals("Breaks from elsewhere", true, mayRelease.invoke(null));
+
+            running.set(true);
+            BackgroundMemory.soundInterrupted();
+            assertEquals("Other headphones", true, mayRelease.invoke(null));
+            BackgroundMemory.soundInterrupted();
+            assertEquals(false, mayRelease.invoke(null));
+        } finally {
+            running.set(false);
+            staticField("soundSuffers").setBoolean(null, false);
+            staticField("lastBreakAt").setLong(null, longAgo);
         }
     }
 

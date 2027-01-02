@@ -31,6 +31,7 @@ import com.music.spotui.auto.CarSearches
 import com.music.spotui.auto.CarTree
 import com.music.spotui.auto.CarVoice
 import com.music.spotui.auto.carPage
+import com.music.spotui.auto.contextOfPlaylist
 import com.music.spotui.data.api.HomeCache
 import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.di.CurrentSongState
@@ -38,6 +39,7 @@ import com.music.spotui.di.PlaybackTransitionGuard
 import com.music.spotui.di.SessionStartup
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.di.SpotifyPlaybackContext
+import com.music.spotui.play.Reason
 import com.music.spotui.ui.repository.AppRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -364,6 +366,9 @@ internal class CarLibrary(
         return future {
             val songs = tree.station(radio).orEmpty()
             if (startList(CarTree.Start(songs, 0, radio = true), choice, scope)) {
+                val kind = if (radio.seed == CarIds.Seed.TRACK) "track" else "artist"
+                val from = listOf(Reason(Reason.RADIO, radio.title, "spotify:$kind:${radio.id}"))
+                state.noteReasons(songs) { from }
                 radioChoice = state.latestUserChoice()
                 buttonsChanged()
             } else if (songs.isEmpty()) {
@@ -441,7 +446,7 @@ internal class CarLibrary(
             // continues with song radio when it ends.
             val parentId = requested?.let { BrowserLists.parse(it.mediaId)?.parentId }.orEmpty()
             state.replaceQueueByUser(queue, contextOf(parentId))
-            carPage(parentId, queue)?.let(state::nameStartedList)
+            carPage(app, parentId, queue)?.let(state::nameStartedList)
             val index = picked.index
             state.updateSongState(
                 song.coverUri,
@@ -467,7 +472,7 @@ internal class CarLibrary(
     /** The catalog context of the track list [listId], for lists the web player can also name. */
     private fun contextOf(listId: String): SpotifyPlaybackContext? = when {
         listId == CarIds.LIKED -> SpotifyPlaybackContext.likedSongs()
-        CarIds.parsePlaylist(listId) != null -> SpotifyPlaybackContext.playlist(CarIds.parsePlaylist(listId)!!)
+        CarIds.parsePlaylist(listId) != null -> contextOfPlaylist(CarIds.parsePlaylist(listId)!!)
         else -> null
     }
 
@@ -489,13 +494,13 @@ internal class CarLibrary(
             val queue = state.queue.value
             var row = start.index.coerceIn(queue.indices)
             if (row == 0) {
-                val playable = PlaybackTransitionGuard.firstPlayableIndex(queue, PlaybackTransitionGuard.skipUnavailable())
+                val playable = PlaybackTransitionGuard.firstPlayableIndex(queue, PlaybackTransitionGuard.skipUnavailable(), state.leftOut)
                 if (playable >= 0) row = playable
             }
             index = row
             song = queue[row]
         }
-        start.trackList?.let { carPage(it, start.songs) }?.let(state::nameStartedList)
+        start.trackList?.let { carPage(app, it, start.songs) }?.let(state::nameStartedList)
         state.updateSongState(song.coverUri, song.title, song.singer, true, song.id, index, song.album)
         if (start.radio) state.continueWithRadio()
         SongPlayer.markNextPlayOrigin("user")

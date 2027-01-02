@@ -14,8 +14,8 @@ package com.music.spotui.playcount
 /**
  * Tells plays that Spotify does not play from a Spotify that plays nothing at the moment, for
  * [SpotifyCatchup]. A play that did not start is held against the play only when another play of
- * the same session started. Without that proof the play keeps its tries and goes last in the next
- * session, and the session ends after [RESTS_AFTER] of them.
+ * the same session started. Without that proof the play keeps its tries and goes behind the other
+ * waiting plays, and the session ends after [RESTS_AFTER] of them.
  */
 internal class CatchupTries {
     /** What follows from a play that did not start: whether the try counts, and whether Catchup rests. */
@@ -23,17 +23,23 @@ internal class CatchupTries {
 
     private var anyStarted = false
     private val unproven = LinkedHashSet<String>()
-    private var goLast = emptySet<String>()
 
-    /** A session begins. The plays that failed without proof in the one before go last in it. */
+    /** The plays that failed without proof in earlier sessions, the one that failed last at the end. */
+    private val failed = LinkedHashSet<String>()
+
+    /** A session begins. The plays that failed without proof before go last in it. */
     fun begin() {
-        goLast = unproven.toSet()
+        failed.removeAll(unproven)
+        failed.addAll(unproven)
         unproven.clear()
         anyStarted = false
     }
 
-    /** The play to send next out of [waiting], the oldest first. */
-    fun next(waiting: List<String>): String? = waiting.firstOrNull { it !in goLast } ?: waiting.firstOrNull()
+    /**
+     * The play to send next out of [waiting]: the oldest one that did not fail, and after those the
+     * one whose failure is the longest ago, so that each waiting play gets its turn.
+     */
+    fun next(waiting: List<String>): String? = waiting.firstOrNull { it !in failed } ?: failed.firstOrNull { it in waiting }
 
     /** A play started. Returns the plays before it that did not, whose tries now count. */
     fun started(): List<String> {
@@ -56,6 +62,9 @@ internal class CatchupTries {
     companion object {
         /** How many plays in a row may fail to start before Catchup rests. */
         const val RESTS_AFTER = 2
+
+        /** A song that Spotify plays within this time proves that the plays before it failed because of themselves. */
+        const val PROOF_MS = 30L * 60_000L
 
         /** How long Catchup rests after a session that Spotify did not serve; the last one repeats. */
         val REST_MS = longArrayOf(2, 5, 10, 20, 30, 60, 120).map { it * 60_000L }.toLongArray()

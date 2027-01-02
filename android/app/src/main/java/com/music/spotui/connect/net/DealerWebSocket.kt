@@ -15,6 +15,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URLEncoder
@@ -51,6 +52,10 @@ class DealerWebSocket(
     @Volatile
     private var socket: SSLSocket? = null
 
+    /** The connection until the server has accepted it as [socket], so [close] can end it at any time. */
+    @Volatile
+    private var connecting: Socket? = null
+
     @Volatile
     private var closed: Boolean = false
 
@@ -76,7 +81,7 @@ class DealerWebSocket(
 
     override fun close() {
         closed = true
-        val current = socket ?: return
+        val current = socket ?: connecting ?: return
         val onMainThread = try {
             Looper.myLooper() == Looper.getMainLooper()
         } catch (_: Throwable) {
@@ -101,19 +106,17 @@ class DealerWebSocket(
 
     private fun runLoop() {
         var reason = "closed"
-        val plain = Socket()
         try {
             val factory: SSLSocketFactory = HttpsURLConnection.getDefaultSSLSocketFactory()
-            plain.connect(InetSocketAddress(host, 443), CONNECT_TIMEOUT_MS)
-            val created = factory.createSocket(plain, host, 443, true) as SSLSocket
+            val created = factory.createSocket(connectTcp(), host, 443, true) as SSLSocket
+            connecting = created
             val params = created.sslParameters
             params.serverNames = listOf(SNIHostName(host))
             params.endpointIdentificationAlgorithm = "HTTPS"
             created.sslParameters = params
             created.soTimeout = READ_TIMEOUT_MS
-            created.startHandshake()
-            socket = created
             if (closed) throw IOException("closed before upgrade")
+            created.startHandshake()
 
             val nonce = ByteArray(16)
             RANDOM.nextBytes(nonce)
@@ -142,6 +145,7 @@ class DealerWebSocket(
                 val statusLine = if (endOfLine > 0) statusHeader.substring(0, endOfLine) else "rejected"
                 throw IOException("upgrade $statusLine")
             }
+            socket = created
 
             val messageBuffer = ByteArrayOutputStream()
             while (!closed) {
@@ -198,10 +202,30 @@ class DealerWebSocket(
             reason = "${error.javaClass.simpleName}: $message"
         } finally {
             close()
-            // Without a finished handshake there is no socket that close() could end.
-            if (socket == null) runCatching { plain.close() }
             listener.onClosed(this, reason)
         }
+    }
+
+    /**
+     * A connection to [host]. Some networks name an IPv6 address first that leads nowhere, so a
+     * second address is tried after the first.
+     */
+    private fun connectTcp(): Socket {
+        val addresses = twoAddresses(InetAddress.getAllByName(host).toList())
+        var failure: IOException? = null
+        for (address in addresses) {
+            val attempt = Socket()
+            connecting = attempt
+            if (closed) break
+            try {
+                attempt.connect(InetSocketAddress(address, 443), if (address === addresses.last()) CONNECT_TIMEOUT_MS else FIRST_CONNECT_TIMEOUT_MS)
+                return attempt
+            } catch (error: IOException) {
+                runCatching { attempt.close() }
+                failure = error
+            }
+        }
+        throw failure ?: IOException("closed before connecting")
     }
 
     private fun writeFrame(output: OutputStream, opcode: Int, payload: ByteArray) {
@@ -235,6 +259,7 @@ class DealerWebSocket(
 
     companion object {
         private const val CONNECT_TIMEOUT_MS = 10_000
+        private const val FIRST_CONNECT_TIMEOUT_MS = 5_000
         private const val READ_TIMEOUT_MS = 75_000
         private const val MAX_FRAME_BYTES = 8L * 1024L * 1024L
         private const val MAX_HEADER_BYTES = 16_384
@@ -247,6 +272,12 @@ class DealerWebSocket(
         private const val OPCODE_PONG = 0xA
 
         private val RANDOM = SecureRandom()
+
+        /** The address that the system names first, and the next one of the other kind (IPv4 or IPv6) or else of the same. */
+        internal fun twoAddresses(all: List<InetAddress>): List<InetAddress> {
+            val first = all.first()
+            return listOfNotNull(first, all.firstOrNull { it.javaClass != first.javaClass } ?: all.getOrNull(1))
+        }
 
         internal fun readHttpHeader(input: InputStream): String {
             val buffer = ByteArrayOutputStream()

@@ -11,9 +11,13 @@
 package com.music.spotui.orpheon
 
 import android.content.Context
+import com.music.spotui.extensions.ExtensionRepository
+import com.music.spotui.extensions.FoundExtension
+import com.music.spotui.net.SharedHttp
 import java.io.File
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.IOException
 import org.json.JSONObject
 
 /**
@@ -28,54 +32,29 @@ object OrpheonInstaller {
 
     /** Downloads and installs the package at [address]. Throws with a readable message on failure. */
     fun install(context: Context, address: String): OrpheonPackage {
+        val target = File(context.cacheDir, "orpheon-install.zip")
+        return try {
+            download(address, target)
+            OrpheonPackageStore(context).installZip(target, "address:${address.trim()}").getOrThrow()
+        } finally {
+            target.delete()
+        }
+    }
+
+    /** Downloads the package at [address], which is a repository or a `.zip`, to [target]. */
+    internal fun download(address: String, target: File) {
         val trimmed = address.trim()
         require(trimmed.isNotBlank()) { "Enter an address" }
-        val store = OrpheonPackageStore(context)
-        val target = File(context.cacheDir, "orpheon-install.zip")
         // The shared client follows redirects, including between http and https, by default.
-        val client: OkHttpClient = com.music.spotui.net.SharedHttp.base
-        val github = parseGithub(trimmed)
-        val gitlab = if (github == null) parseGitLab(trimmed) else null
-        val codeberg = if (github == null && gitlab == null) parseCodeberg(trimmed) else null
-        if (github != null) {
-            val (owner, repo) = github
-            val release = runCatching { latestReleaseUrl(client, owner, repo) }.getOrNull()
-            if (release != null) {
-                download(client, release, target)
+        val client: OkHttpClient = SharedHttp.base
+        val repository = ExtensionRepository.of(trimmed)
+        if (repository != null) {
+            val attached = if (repository.host == ExtensionRepository.Host.GITHUB) {
+                runCatching { latestReleaseUrl(client, repository) }.getOrNull()
             } else {
-                val branches = listOf("main", "master")
-                var downloaded = false
-                for (branch in branches) {
-                    val url = "https://github.com/$owner/$repo/archive/refs/heads/$branch.zip"
-                    if (downloadIfOk(client, url, target)) {
-                        downloaded = true
-                        break
-                    }
-                }
-                require(downloaded) { "No release or branch archive found for $owner/$repo" }
+                null
             }
-        } else if (gitlab != null) {
-            val (groupPath, repo) = gitlab
-            var downloaded = false
-            for (branch in listOf("main", "master")) {
-                val url = "https://gitlab.com/$groupPath/$repo/-/archive/$branch/$repo-$branch.zip"
-                if (downloadIfOk(client, url, target)) {
-                    downloaded = true
-                    break
-                }
-            }
-            require(downloaded) { "No archive found on GitLab for $groupPath/$repo" }
-        } else if (codeberg != null) {
-            val (owner, repo) = codeberg
-            var downloaded = false
-            for (branch in listOf("main", "master")) {
-                val url = "https://codeberg.org/$owner/$repo/archive/$branch.zip"
-                if (downloadIfOk(client, url, target)) {
-                    downloaded = true
-                    break
-                }
-            }
-            require(downloaded) { "No archive found on Codeberg for $owner/$repo" }
+            download(client, attached ?: repository.archive(null), target)
         } else {
             val url = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
                 trimmed
@@ -84,40 +63,26 @@ object OrpheonInstaller {
             }
             download(client, url, target)
         }
-        return try {
-            store.installZip(target, "address:$trimmed").getOrThrow()
-        } finally {
-            target.delete()
+    }
+
+    /**
+     * Downloads the package of [extension] to [target] and returns the manifest in it: the file its
+     * developer attached to the release, or else the files of the repository.
+     */
+    internal fun download(context: Context, extension: FoundExtension, target: File): OrpheonManifest {
+        val client = SharedHttp.base
+        val attached = extension.tag?.let(extension.repository::attached)
+        if (attached == null || runCatching { download(client, attached, target) }.isFailure) {
+            download(client, extension.repository.archive(extension.tag), target)
         }
+        val manifest = OrpheonPackageStore(context).manifestOf(target)
+        require(manifest.id == extension.manifest.id) { "The package is ${manifest.id}, not ${extension.manifest.id}" }
+        return manifest
     }
 
-    private fun parseGithub(address: String): Pair<String, String>? {
-        val match = Regex("github\\.com/([^/\\s]+)/([^/#?\\s]+)").find(address) ?: return null
-        val owner = match.groupValues[1]
-        val repo = match.groupValues[2].removeSuffix(".git")
-        if (owner.isBlank() || repo.isBlank()) return null
-        return owner to repo
-    }
-
-    private fun parseGitLab(address: String): Pair<String, String>? {
-        val match = Regex("gitlab\\.com/([^#?\\s]+)").find(address) ?: return null
-        val path = match.groupValues[1].substringBefore("/-/").trim('/').removeSuffix(".git")
-        val parts = path.split('/').filter { it.isNotBlank() }
-        if (parts.size < 2) return null
-        return parts.dropLast(1).joinToString("/") to parts.last()
-    }
-
-    private fun parseCodeberg(address: String): Pair<String, String>? {
-        val match = Regex("codeberg\\.org/([^/\\s]+)/([^/#?\\s]+)").find(address) ?: return null
-        val owner = match.groupValues[1]
-        val repo = match.groupValues[2].removeSuffix(".git")
-        if (owner.isBlank() || repo.isBlank()) return null
-        return owner to repo
-    }
-
-    private fun latestReleaseUrl(client: OkHttpClient, owner: String, repo: String): String? {
+    private fun latestReleaseUrl(client: OkHttpClient, repository: ExtensionRepository): String? {
         val request = Request.Builder()
-            .url("https://api.github.com/repos/$owner/$repo/releases/latest")
+            .url("https://api.github.com/repos/${repository.path}/releases/latest")
             .header("Accept", "application/vnd.github+json")
             .header("User-Agent", "Spoti/${com.music.spotui.BuildConfig.VERSION_NAME}")
             .build()
@@ -138,18 +103,22 @@ object OrpheonInstaller {
         }
     }
 
-    private fun downloadIfOk(client: OkHttpClient, url: String, target: File): Boolean = runCatching {
-        download(client, url, target)
-        true
-    }.getOrDefault(false)
-
     private fun download(client: OkHttpClient, url: String, target: File) {
         val request = Request.Builder().url(url).header("User-Agent", "Spoti/${com.music.spotui.BuildConfig.VERSION_NAME}").build()
         client.newCall(request).execute().use { response ->
-            require(response.isSuccessful) { "The address answered HTTP ${response.code}" }
+            if (!response.isSuccessful) throw IOException("The address answered HTTP ${response.code}")
             val body = response.body ?: error("The address returned no file")
-            target.outputStream().use { output -> body.byteStream().copyTo(output) }
-            require(target.length() <= 20L * 1024 * 1024) { "The package is larger than 20 MB" }
+            target.outputStream().use { output ->
+                val input = body.byteStream()
+                val part = ByteArray(64 * 1024)
+                while (true) {
+                    val count = input.read(part)
+                    if (count < 0) break
+                    output.write(part, 0, count)
+                    // Checked on the way, so a long answer does not fill the storage.
+                    require(output.channel.position() <= 20L * 1024 * 1024) { "The package is larger than 20 MB" }
+                }
+            }
         }
     }
 }

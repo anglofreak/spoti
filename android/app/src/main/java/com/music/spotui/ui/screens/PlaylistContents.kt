@@ -53,6 +53,8 @@ internal class PlaylistRows(
     val whole: Boolean,
     /** What is said about the playlist as a whole can be read from its rows. */
     val everyRow: Boolean,
+    /** The songs are in the chosen order; false for the moment in which a page that opens reads what the order needs. */
+    val sorted: Boolean = true,
 )
 
 /** One playlist as its page shows it, with what was changed in the app and on this phone. */
@@ -116,11 +118,10 @@ internal fun rememberRowsOf(model: PlaylistViewModel, id: String, read: List<Son
     val joined = rememberPlaylistRows(read, additions, whole)
     // Rows with no metadata (no title, singer or artwork) are dropped before sorting, so the list,
     // the header count and the queue built from it all use the same rows.
-    val songs = remember(joined, sort) {
-        sortPlaylistSongs(PlaybackTransitionGuard.withoutBlankRows(joined), sort)
-    }
-    return remember(read, songs, addedKeys, additions, whole, everyRow) {
-        PlaylistRows(read, songs, addedKeys, additions.isNotEmpty(), whole, everyRow)
+    val named = remember(joined) { PlaybackTransitionGuard.withoutBlankRows(joined) }
+    val sorted = rememberSorted(named, sort)
+    return remember(read, named, sorted, addedKeys, additions, whole, everyRow) {
+        PlaylistRows(read, sorted ?: named, addedKeys, additions.isNotEmpty(), whole, everyRow, sorted != null)
     }
 }
 

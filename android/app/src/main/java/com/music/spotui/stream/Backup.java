@@ -19,9 +19,16 @@ import android.content.SharedPreferences;
 import android.net.Uri;
 import android.util.Base64;
 import android.widget.Toast;
+import com.music.spotui.alarm.AlarmSettings;
 import com.music.spotui.cache.ThermalGuard;
+import com.music.spotui.device.DeviceChoices;
+import com.music.spotui.device.PlayOnOpen;
 import com.music.spotui.di.PlaybackTransitionGuard;
 import com.music.spotui.extensions.ExtensionTexts;
+import com.music.spotui.hide.ChoiceBackup;
+import com.music.spotui.library.AiArtists;
+import com.music.spotui.smart.SmartPlaylists;
+import com.music.spotui.tags.SongTags;
 import com.music.spotui.ui.theme.AppFonts;
 import com.music.spotui.vibes.PageStyles;
 import com.music.spotui.vibes.Vibes;
@@ -58,6 +65,13 @@ public final class Backup extends FilePage {
     private static final String CACHE_FILE = "spotishit_cache";
     private static final String FONTS_FILE = "spotishit_fonts";
 
+    /** Where a backup holds the listener's own tags on songs, which are no preferences. */
+    static final String TAGS = "tags";
+    /** Where a backup holds the hidden songs and the taste profile's exceptions that no account keeps. */
+    static final String CHOICES = "choices";
+    /** Where a backup holds the names and rules of the smart playlists. */
+    static final String SMART = "smartPlaylists";
+
     /** The preference files that a backup holds as a whole. */
     static final String[] FILES = {
         "spotishit_sound",
@@ -73,6 +87,8 @@ public final class Backup extends FilePage {
         "spotishit_podcasts",
         "spotishit_podcast_progress",
         FONTS_FILE,
+        AlarmSettings.PREFS,
+        DeviceChoices.PREFS,
         "spotishit_pages"
     };
 
@@ -93,7 +109,9 @@ public final class Backup extends FilePage {
         "Home glow",
         "Vibes",
         "Followed podcasts",
-        "Podcast progress"
+        "Podcast progress",
+        "Alarm",
+        "Equalizer devices"
     };
 
     /**
@@ -101,7 +119,8 @@ public final class Backup extends FilePage {
      * it.
      */
     static final String[] SETTINGS_NAMES = {
-        "Lyrics look", "Crossfade", "Playback", "Audio quality", "Data and storage"
+        "Lyrics look", "Crossfade", "Playback", "Audio quality", "Data and storage", "Tags",
+        "Smart playlists"
     };
 
     /**
@@ -117,10 +136,13 @@ public final class Backup extends FilePage {
 
     private static final String[] PLAYBACK = {
         "autoplay_similar",
+        PlayOnOpen.KEY,
         "skip_unavailable",
         "thermal_cool_down",
         "crossfade_dj_mode",
-        "extension_translate"
+        "extension_translate",
+        AiArtists.KEY,
+        AiArtists.KEY_ALLOWED
     };
     private static final String[] QUALITY = {
         "stream_quality_wifi", "stream_quality_cellular", "download_quality"
@@ -274,6 +296,10 @@ public final class Backup extends FilePage {
                 .put("format", FORMAT)
                 .put("saved", System.currentTimeMillis())
                 .put("files", files)
+                // Without tags there is no such entry.
+                .putOpt(TAGS, SongTags.collect(c))
+                .putOpt(CHOICES, ChoiceBackup.collect(c))
+                .putOpt(SMART, SmartPlaylists.collect(c))
                 .toString();
     }
 
@@ -296,6 +322,18 @@ public final class Backup extends FilePage {
         addEdit(edits, c, files, CACHE_FILE, CACHE_SWITCHES);
         for (SharedPreferences.Editor edit : edits) {
             edit.commit();
+        }
+        JSONObject tags = root.optJSONObject(TAGS);
+        if (tags != null) {
+            SongTags.apply(c, tags);
+        }
+        JSONObject choices = root.optJSONObject(CHOICES);
+        if (choices != null) {
+            ChoiceBackup.apply(c, choices);
+        }
+        JSONObject smart = root.optJSONObject(SMART);
+        if (smart != null) {
+            SmartPlaylists.apply(c, smart);
         }
         applyRestored(c, files.has(FONTS_FILE));
         return edits.size();
@@ -328,6 +366,9 @@ public final class Backup extends FilePage {
         HomeLayout.changed();
         NowLayout.version++;
         Controls.refreshButtons();
+        AlarmSettings.follow(c);
+        DeviceChoices.follow(c);
+        AiArtists.restored(c);
     }
 
     /** The backup [json] as a code of letters and digits, which any message can carry. */

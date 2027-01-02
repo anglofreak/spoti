@@ -182,7 +182,7 @@ class LikedSongsViewModel @Inject constructor(
 
     /** Pause/resume global playback (the header play button stays visible while playing). */
     fun setPlaying(playing: Boolean) {
-        if (playing) SongPlayer.play() else SongPlayer.pause()
+        if (playing) SongPlayer.playByListener() else SongPlayer.pauseByListener()
     }
 
     fun updateSongState(coverUri: String, title: String, singer: String, playingState: Boolean, songId: Int, songIndex: Int = 0, album: String = "") {

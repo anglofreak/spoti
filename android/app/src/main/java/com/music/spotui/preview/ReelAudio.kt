@@ -44,6 +44,7 @@ import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import com.music.spotui.play.BarsSource
+import com.music.spotui.stream.LimitedVolume
 import java.io.File
 import java.nio.ByteBuffer
 import kotlinx.coroutines.CoroutineScope
@@ -90,6 +91,7 @@ class ReelAudio(context: Context, private val scope: CoroutineScope) {
         @Volatile
         var measured = false
         val player: ExoPlayer = newPlayer(this)
+        val sound = LimitedVolume { player.volume = it }
         var id = ""
         var url = ""
         var chosenAt = 0L
@@ -116,26 +118,15 @@ class ReelAudio(context: Context, private val scope: CoroutineScope) {
     private val prefetches = HashMap<String, Pair<Job, CacheWriter?>>()
     private val prefetchPermits = Semaphore(2)
 
-    private val upstream = DefaultHttpDataSource.Factory()
-        .setConnectTimeoutMs(5_000)
-        .setReadTimeoutMs(8_000)
-        .setAllowCrossProtocolRedirects(true)
-    private val sources = CacheDataSource.Factory()
-        .setCache(cache(app))
-        .setUpstreamDataSourceFactory(upstream)
-        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    private val sources = cachedSources(app)
 
     /** Reads clips and Canvas videos through the disk cache. */
     val mediaSources: ProgressiveMediaSource.Factory = ProgressiveMediaSource.Factory(sources)
 
     private val audioManager = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    private val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-        .setAudioAttributes(
-            PlatformAttributes.Builder().setUsage(PlatformAttributes.USAGE_MEDIA).setContentType(PlatformAttributes.CONTENT_TYPE_MUSIC).build(),
-        )
-        .setWillPauseWhenDucked(false)
-        .setOnAudioFocusChangeListener { change -> scope.launch { onFocusChange(change) } }
-        .build()
+
+    /** The request that holds the audio focus. What Android tells about an earlier one arrives late and is left out. */
+    private var focusRequest: AudioFocusRequest? = null
 
     private fun newPlayer(slot: Slot): ExoPlayer {
         // Audio only: no video, text or metadata renderers are created for the clips.
@@ -257,7 +248,7 @@ class ReelAudio(context: Context, private val scope: CoroutineScope) {
         slot.heardFrom = -1
         slot.startedReported = false
         slot.player.playWhenReady = false
-        slot.player.volume = 0f
+        slot.sound.level = 0f
         slot.fadeTarget = 0f
         slot.player.setMediaItem(MediaItem.Builder().setUri(target.url).setMediaId(target.id).build(), resumed?.positionMs ?: 0L)
         slot.player.prepare()
@@ -271,7 +262,7 @@ class ReelAudio(context: Context, private val scope: CoroutineScope) {
             val target = if (muted) 0f else if (ducked) DUCK else 1f
             if (active.player.playbackState == Player.STATE_ENDED) active.player.seekTo(0)
             active.player.playWhenReady = true
-            if (active.fadeTarget != target || (active.fade?.isActive != true && active.player.volume != target)) {
+            if (active.fadeTarget != target || (active.fade?.isActive != true && active.sound.level != target)) {
                 fade(active, target, FADE_IN_MS)
             }
         } else if (active.player.playWhenReady) {
@@ -319,6 +310,7 @@ class ReelAudio(context: Context, private val scope: CoroutineScope) {
         }
         slots.clear()
         activeId = ""
+        releaseFocus()
     }
 
     private fun fadeOutAndRewind(slot: Slot) {
@@ -336,13 +328,13 @@ class ReelAudio(context: Context, private val scope: CoroutineScope) {
     private fun fade(slot: Slot, to: Float, durationMs: Long, then: (() -> Unit)? = null) {
         slot.fade?.cancel()
         slot.fadeTarget = to
-        val player = slot.player
-        val from = player.volume
+        val sound = slot.sound
+        val from = sound.level
         slot.fade = scope.launch {
             val start = SystemClock.uptimeMillis()
             while (isActive) {
                 val t = ((SystemClock.uptimeMillis() - start).toFloat() / durationMs).coerceIn(0f, 1f)
-                player.volume = from + (to - from) * t
+                sound.level = from + (to - from) * t
                 if (t >= 1f) break
                 delay(12)
             }
@@ -352,6 +344,8 @@ class ReelAudio(context: Context, private val scope: CoroutineScope) {
 
     /** Pauses or resumes the clip on screen. */
     fun setPlaying(play: Boolean) {
+        // A clip that was paused by hand stays paused when the other sound ends.
+        if (!play) resumeOnGain = false
         wantPlaying = play
         apply()
     }
@@ -405,15 +399,36 @@ class ReelAudio(context: Context, private val scope: CoroutineScope) {
 
     private fun requestFocus(): Boolean {
         if (hasFocus) return true
-        hasFocus = audioManager.requestAudioFocus(focusRequest) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        val events = FocusEvents()
+        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(
+                PlatformAttributes.Builder().setUsage(PlatformAttributes.USAGE_MEDIA).setContentType(PlatformAttributes.CONTENT_TYPE_MUSIC).build(),
+            )
+            .setWillPauseWhenDucked(false)
+            .setOnAudioFocusChangeListener(events)
+            .build()
+        events.request = request
+        hasFocus = audioManager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        if (hasFocus) focusRequest = request
         return hasFocus
     }
 
     /** Gives up the audio focus, for example while a whole song plays through the main player. */
     fun releaseFocus() {
-        if (hasFocus) audioManager.abandonAudioFocusRequest(focusRequest)
+        focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+        focusRequest = null
         hasFocus = false
         resumeOnGain = false
+        ducked = false
+    }
+
+    /** Passes on what Android tells about [request] while that request holds the focus. */
+    private inner class FocusEvents : AudioManager.OnAudioFocusChangeListener {
+        var request: AudioFocusRequest? = null
+
+        override fun onAudioFocusChange(change: Int) {
+            scope.launch { if (request === focusRequest) onFocusChange(change) }
+        }
     }
 
     private fun onFocusChange(change: Int) {
@@ -432,12 +447,12 @@ class ReelAudio(context: Context, private val scope: CoroutineScope) {
                 apply()
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                resumeOnGain = wantPlaying
+                resumeOnGain = resumeOnGain || wantPlaying
                 wantPlaying = false
                 apply()
             }
             AudioManager.AUDIOFOCUS_LOSS -> {
-                hasFocus = false
+                releaseFocus()
                 wantPlaying = false
                 apply()
                 listener?.onWaiting(activeId, false)
@@ -473,6 +488,17 @@ class ReelAudio(context: Context, private val scope: CoroutineScope) {
 
         @Volatile
         private var shared: SimpleCache? = null
+
+        /** Reads clips and Canvas videos through [cache], and keeps there what comes from the network. */
+        fun cachedSources(context: Context): CacheDataSource.Factory = CacheDataSource.Factory()
+            .setCache(cache(context))
+            .setUpstreamDataSourceFactory(
+                DefaultHttpDataSource.Factory()
+                    .setConnectTimeoutMs(5_000)
+                    .setReadTimeoutMs(8_000)
+                    .setAllowCrossProtocolRedirects(true),
+            )
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
         /** The disk cache of clips, shared by every feed in the process (a folder may have only one). */
         @Synchronized

@@ -11,6 +11,7 @@
 package com.music.spotui.podcast
 
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,7 +42,11 @@ import kotlinx.coroutines.withContext
 object YourEpisodes {
     private const val TAG = "YourEpisodes"
 
-    private class State(val generation: Long, val saved: Boolean)
+    /** [changedAt] is when it was changed here, on the clock since the start of the phone, or 0 for an answer of the account. */
+    private class State(val generation: Long, val saved: Boolean, val changedAt: Long = 0L)
+
+    /** For so long a change made here counts more than the account's list, which may have been read before it. */
+    private const val SETTLES_MS = 60_000L
 
     private val states = ConcurrentHashMap<String, State>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -83,11 +88,11 @@ object YourEpisodes {
     /** Saves [episodeId] or takes it out, and returns whether the account confirmed it. The state follows at once. */
     suspend fun set(context: Context, episodeId: String, save: Boolean): Boolean {
         val generation = HomeCache.generation()
-        keep(episodeId, generation, save)
+        keep(episodeId, generation, save, SystemClock.elapsedRealtime())
         val ok = withContext(Dispatchers.IO) {
             session(context) && sender(uri(episodeId), save).onFailure { Log.w(TAG, "episode not saved: ${it.message}") }.isSuccess
         }
-        if (!ok) keep(episodeId, generation, !save)
+        if (ok) SavedEpisodes.changed(context, episodeId, save) else keep(episodeId, generation, !save)
         return ok
     }
 
@@ -99,8 +104,20 @@ object YourEpisodes {
         }
     }
 
-    private fun keep(episodeId: String, generation: Long, saved: Boolean) {
-        states[episodeId] = State(generation, saved)
+    /** Takes over the account's whole list, which holds the episodes [listed], and returns those that are saved now. */
+    internal fun learn(listed: Collection<String>): Set<String> {
+        val generation = HomeCache.generation()
+        val now = SystemClock.elapsedRealtime()
+        fun changedNow(state: State) = state.generation == generation && state.changedAt > 0L && now - state.changedAt < SETTLES_MS
+        val saved = listed.filterTo(LinkedHashSet()) { id -> states[id]?.let { it.saved || !changedNow(it) } ?: true }
+        for (id in saved) if (known(id) != true) states[id] = State(generation, true)
+        for ((id, state) in states) if (state.saved && id !in saved && !changedNow(state)) states[id] = State(generation, false)
+        _revision.update { it + 1 }
+        return saved
+    }
+
+    private fun keep(episodeId: String, generation: Long, saved: Boolean, changedAt: Long = 0L) {
+        states[episodeId] = State(generation, saved, changedAt)
         _revision.update { it + 1 }
     }
 

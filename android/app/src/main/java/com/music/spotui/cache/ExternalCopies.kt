@@ -61,7 +61,7 @@ internal class ExternalCopies(
         if (drive.keep(context, job, route, wantedBytes)) return true
         val pinned = PluginRoutes.pinFor(context, job.song) != PluginRoutes.Pin.None
         if (cannotServeNow(host, route, pinned)) return false
-        val answer = resolve(host, context, job, route, openingOnly = wantedBytes > 0L) ?: return false
+        val answer = resolve(host, context, job, route, pinned, openingOnly = wantedBytes > 0L) ?: return false
         val stream = answer.streamResult ?: return true
         if (!pinned && isOtherRecording(job, route, answer)) {
             stream.closeFiles()
@@ -77,7 +77,7 @@ internal class ExternalCopies(
     private fun holdsAnyCopy(context: Context, job: PrefetchJob, route: PrefetchRoute.External, wantedBytes: Long): Boolean =
         PlaybackCache.cachedExtensionAsset(
             keys = { runCatching { PlaybackCache.cache(context).keys }.getOrDefault(emptySet()) },
-            keyPrefix = PlaybackCache.extensionKey(route.providerId, route.tier, "spotify:track:${job.trackId}", ""),
+            keyPrefix = PlaybackCache.extensionKey(route.providerId, route.tier, "spotify:track:${job.trackId}", "", explicit = job.song.explicit),
             preferredAsset = PlaybackCache.externalAssetKey(route.providerId, route.tier, job.trackId),
         ) { key -> writes.isCached(context, key, wantedBytes) } != null
 
@@ -88,12 +88,15 @@ internal class ExternalCopies(
         if (host.dispatcher.rateLimitRemainingMs(route.providerId) > 0L) return true
         // The same song is often queued from several tiers at once. A provider that failed it
         // while this job waited is not asked again; the caller moves on to the next source.
-        return !pinned && host.dispatcher.isKnownUnavailable(route.providerId, route.track)
+        return !pinned && host.dispatcher.hasNoCopyFor(route.providerId, route.track)
     }
 
-    /** Asks the source for the song, or gives null when it does not have it or no account may ask. */
+    /**
+     * Asks the source for the song, or gives null when it does not have it or no account may ask. A
+     * [pinned] source gives what it has, also the other version of the song, as it does when played.
+     */
     private fun resolve(
-        host: PluginHost, context: Context, job: PrefetchJob, route: PrefetchRoute.External, openingOnly: Boolean,
+        host: PluginHost, context: Context, job: PrefetchJob, route: PrefetchRoute.External, pinned: Boolean, openingOnly: Boolean,
     ): ResolvedPlayback? {
         // Speculative work for an extension that requests a licence per track takes one slot
         // of an account's budget and runs on that account.
@@ -104,7 +107,7 @@ internal class ExternalCopies(
         val resolved = try {
             runBlocking {
                 host.dispatcher.resolvePlayback(
-                    track = route.track,
+                    track = route.track.copy(pinned = pinned),
                     interactiveTap = false,
                     pinnedProviderId = route.providerId,
                     enrichIdentity = false,
@@ -144,7 +147,7 @@ internal class ExternalCopies(
         }
         StreamKeeping.kept(route.streams)
         val asset = assetOf(stream, route.providerId, tier, job.trackId) ?: return stream.closeFiles()
-        val key = PlaybackCache.extensionKey(route.providerId, tier, "spotify:track:${job.trackId}", asset)
+        val key = PlaybackCache.extensionKey(route.providerId, tier, "spotify:track:${job.trackId}", asset, explicit = job.song.explicit)
         val target = CacheTarget(key, stream.lengthNow(), wantedBytes)
         if (!writes.accepts(context, job, target, stream.audio)) return stream.closeFiles()
         val bridged = host.streamBridge.bridge(

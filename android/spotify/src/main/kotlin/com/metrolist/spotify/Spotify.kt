@@ -22,6 +22,7 @@ import com.metrolist.spotify.models.SpotifyAudioAnalysis
 import com.metrolist.spotify.models.SpotifyEpisodeAudio
 import com.metrolist.spotify.models.SpotifyEpisodeDetails
 import com.metrolist.spotify.models.SpotifyEpisodePage
+import com.metrolist.spotify.models.SpotifyEpisodeVideo
 import com.metrolist.spotify.models.SpotifyHomeFeed
 import com.metrolist.spotify.models.SpotifyHomeFeedItem
 import com.metrolist.spotify.models.SpotifyImage
@@ -30,14 +31,21 @@ import com.metrolist.spotify.models.SpotifyLyrics
 import com.metrolist.spotify.models.SpotifyPaging
 import com.metrolist.spotify.models.SpotifyPlaylist
 import com.metrolist.spotify.models.SpotifyPlaylistTrack
+import com.metrolist.spotify.models.SpotifyBrowsePage
+import com.metrolist.spotify.models.SpotifyBrowseSection
+import com.metrolist.spotify.models.SpotifyPodcastCharts
+import com.metrolist.spotify.models.SpotifyPodcastTopic
+import com.metrolist.spotify.models.SpotifyReputation
+import com.metrolist.spotify.models.SpotifySavedEpisode
 import com.metrolist.spotify.models.SpotifySavedTrack
 import com.metrolist.spotify.models.SpotifySearchResult
 import com.metrolist.spotify.models.SpotifyShowDetails
+import com.metrolist.spotify.models.SpotifyTopicShows
 import com.metrolist.spotify.models.SpotifyTrack
 import com.metrolist.spotify.models.SpotifyUser
+import java.util.TimeZone
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
-import java.util.TimeZone
 
 /**
  * Spotify API client. It uses the services of the web player: the catalog's GraphQL queries
@@ -105,6 +113,9 @@ object Spotify {
         val graphQlError: Boolean = false,
         val incomplete: Boolean = false,
     ) : Exception(message)
+
+    /** The playlist [playlistId] was created, and it is not known whether the library lists it. */
+    class UnlistedPlaylistException(val playlistId: String, cause: Throwable) : Exception(cause.message, cause)
 
     /** Receives the messages of this client. The level is `D`, `W` or `E`. */
     @Volatile
@@ -241,6 +252,9 @@ object Spotify {
      */
     suspend fun inLibrary(uris: List<String>): Result<List<Boolean>> = answer { LibraryCatalog.contains(uris) }
 
+    /** Whether each of the tracks [uris] is in Liked Songs or in a playlist of the listener, in the order they were given. */
+    suspend fun added(uris: List<String>): Result<List<Boolean>> = answer { LibraryCatalog.added(uris) }
+
     // Playlists
 
     /**
@@ -254,6 +268,10 @@ object Spotify {
         limit: Int = 100,
         offset: Int = 0,
     ): Result<SpotifyPaging<SpotifyPlaylistTrack>> = answer { PlaylistCatalog.tracks(playlistId, limit, offset) }
+
+    /** The podcast episodes among [limit] rows of a playlist from [offset] on, with their descriptions and when each was added. */
+    suspend fun playlistEpisodes(playlistId: String, limit: Int = 100, offset: Int = 0): Result<SpotifyPaging<SpotifySavedEpisode>> =
+        answer { PlaylistCatalog.episodes(playlistId, limit, offset) }
 
     /** Who added one item of a playlist, as the playlist's contents report it. */
     data class PlaylistAdder(
@@ -450,11 +468,12 @@ object Spotify {
         answer { TrackCatalog.radio(trackId, limit) }
 
     /**
-     * The id of the song radio station playlist for [trackId] (`37i9dQZF1E8…`), as returned by
-     * the `seed_to_playlist` endpoint. Used by [trackRadio] and by the "Go to song radio" row on
-     * Now Playing, which opens the station as a playlist page.
+     * The id of the playlist (`37i9dQZF1E…`) with the radio of [seed], the address of a track, an
+     * artist or an album such as `spotify:artist:…`. The service has one for every artist, however
+     * few listeners it has; for an album it gives the radio of its artist. An address that does not
+     * exist is answered as well, with the id of a playlist that does not exist either.
      */
-    suspend fun trackRadioPlaylistId(trackId: String): Result<String> = answer { TrackCatalog.radioPlaylistId(trackId) }
+    suspend fun radioPlaylistId(seed: String): Result<String> = answer { TrackCatalog.radioPlaylistId(seed) }
 
     /**
      * Spotify's *own* "you might also like" recommender for a single seed track,
@@ -520,6 +539,9 @@ object Spotify {
 
     suspend fun album(albumId: String): Result<SpotifyAlbum> = answer { AlbumCatalog.album(albumId) }
 
+    /** The songs of an album with how often each was played. */
+    suspend fun albumTracksWithPlays(albumId: String): Result<List<ArtistOverviewTrack>> = answer { AlbumCatalog.playedTracks(albumId) }
+
     // Search, the home feed and what is new
 
     suspend fun search(
@@ -568,12 +590,43 @@ object Spotify {
     suspend fun showDetails(showId: String): Result<SpotifyShowDetails> =
         answer { PodcastCatalog.showDetails(showId) }
 
+    /** The podcasts that the catalog finds similar to [showId]. */
+    suspend fun similarShows(showId: String): Result<List<SpotifyShowDetails>> = answer { PodcastCatalog.similarShows(showId) }
+
     /** One page of a show's episodes, newest first. */
     suspend fun showEpisodePage(
         showId: String,
         offset: Int = 0,
         limit: Int = 50,
     ): Result<SpotifyEpisodePage> = answer { PodcastCatalog.episodePage(showId, offset, limit) }
+
+    /** Those of [episodeIds] that can be watched as well as heard. */
+    suspend fun episodesWithVideo(episodeIds: List<String>): Result<Set<String>> = answer { PodcastCatalog.watchable(episodeIds) }
+
+    /** The subjects of podcasts, such as "Comedy". */
+    suspend fun podcastTopics(): Result<List<SpotifyPodcastTopic>> = answer { PodcastTopics.topics() }
+
+    /** The page [uri] of the catalog's "Browse", with up to [entries] entries in each of its sections. */
+    suspend fun browsePage(uri: String, entries: Int = 12): Result<SpotifyBrowsePage> = answer { BrowseCatalog.page(uri, entries) }
+
+    /** The entries of a [section] of such a page from [offset] on. */
+    suspend fun browseMore(section: String, offset: Int, limit: Int = 30): Result<SpotifyBrowseSection> = answer { BrowseCatalog.more(section, offset, limit) }
+
+    /** The first popular shows about a subject, by the address of its page. */
+    suspend fun topicShows(topic: String): Result<SpotifyTopicShows> = answer { PodcastTopics.shows(topic) }
+
+    /** More shows of the list [section] ([SpotifyTopicShows.section]) from [offset] on. */
+    suspend fun moreTopicShows(section: String, offset: Int, limit: Int = 20): Result<SpotifyTopicShows> =
+        answer { PodcastTopics.more(section, offset, limit) }
+
+    /** How the shows or episodes [uris] stand with all listeners, as far as the service says. Needs the signed-in session. */
+    suspend fun podcastReputations(uris: List<String>): Result<Map<String, SpotifyReputation>> = answer { PodcastCatalog.reputations(uris) }
+
+    /** The subjects of the shows [uris], such as "Comedy", in the language of the catalog. Needs the signed-in session. */
+    suspend fun showTopics(uris: List<String>): Result<Map<String, List<String>>> = answer { PodcastCatalog.topics(uris) }
+
+    /** The page [uri] of the podcast charts, with its texts in the language of the catalog as far as they are translated. Needs the signed-in session. */
+    suspend fun podcastCharts(uri: String): Result<SpotifyPodcastCharts> = answer { PodcastCharts.page(uri) }
 
     /** A single episode with its show and listening state. */
     suspend fun episodeDetails(episodeId: String): Result<SpotifyEpisodeDetails> =
@@ -586,6 +639,12 @@ object Spotify {
      */
     suspend fun episodeAudio(episodeId: String): Result<SpotifyEpisodeAudio> =
         answer { PodcastCatalog.audio(episodeId) }
+
+    /**
+     * The pictures of the video that [SpotifyEpisodeAudio.videoId] names, or null when it has none that can be
+     * played. Needs the signed-in session.
+     */
+    suspend fun episodeVideo(videoId: String): Result<SpotifyEpisodeVideo?> = answer { PodcastCatalog.video(videoId) }
 
     /**
      * The web player's Now Playing query for an episode (`queryNpvEpisode`): the show, the
@@ -602,11 +661,29 @@ object Spotify {
     suspend fun episodeTranscript(episodeId: String): Result<String?> = answer { PodcastCatalog.transcript(episodeId) }
 
     /**
+     * The words spoken in an episode from [startMs] to [endMs] with the time of each, as the JSON of spclient's
+     * `timesynced-text-distribution` service, which also times the moments of episodes whose transcript has no
+     * times. Null when there are none (HTTP 404). Needs the signed-in session.
+     */
+    suspend fun episodeWords(episodeId: String, startMs: Long, endMs: Long): Result<String?> = answer { PodcastCatalog.words(episodeId, startMs, endMs) }
+
+    /**
      * The chapters of an episode, as the JSON of spclient's context resolver for the list
-     * `spotify:list:podcast-chapters:<episode uri>` that the web player reads. Returns null when
-     * the episode has no chapters (HTTP 404). Needs the signed-in session.
+     * `spotify:list:podcast-chapters:<episode uri>` that the web player reads. It has the
+     * times of the chapters; their names come from [chapterNames]. Returns null when the episode
+     * has no chapters (HTTP 404). Needs the signed-in session.
      */
     suspend fun episodeChapters(episodeId: String): Result<String?> = answer { PodcastCatalog.chapters(episodeId) }
+
+    /**
+     * The names of the chapters [uris] (`spotify:podcast-chapter:<id>`), which the list of
+     * [episodeChapters] leaves out. A chapter the service knows no name of is missing from the
+     * answer. Needs the signed-in session.
+     */
+    suspend fun chapterNames(uris: List<String>): Result<Map<String, String>> = answer { PodcastCatalog.names(uris) }
+
+    /** The pictures of the chapters [uris], as far as they have one. Needs the signed-in session. */
+    suspend fun chapterPictures(uris: List<String>): Result<Map<String, String>> = answer { PodcastCatalog.pictures(uris) }
 
     /**
      * One page of the listener comments on an episode (`getCommentsForEntity`). [pageToken] is
@@ -659,6 +736,37 @@ data class SpotifyArtistOverview(
     val popularReleases: List<SpotifyAlbum> = emptyList(),
     val appearsOn: List<SpotifyAlbum> = emptyList(),
     val relatedArtists: List<SpotifyArtist> = emptyList(),
+    /** The releases the page shows first: the latest one, then the others by popularity. */
+    val leadingReleases: List<SpotifyAlbum> = emptyList(),
+    /** The id of the latest release, which stands first in [leadingReleases], or null when none is named. */
+    val latestReleaseId: String? = null,
+    /** Playlists with songs of the artist, such as "This Is" and the artist's radio. */
+    val featuring: List<SpotifyPlaylist> = emptyList(),
+    /** Playlists that the artist made. */
+    val ownPlaylists: List<SpotifyPlaylist> = emptyList(),
+    /** The first of the artist's coming concerts, the soonest first; [concertCount] says how many there are. */
+    val concerts: List<SpotifyConcert> = emptyList(),
+    val concertCount: Int = 0,
+    /** The artist's place among all artists by listeners, or null when Spotify does not name one. */
+    val worldRank: Int? = null,
+    val followers: Long? = null,
+    /** The colour of the profile picture as "#RRGGBB", or null when the answer has none. */
+    val avatarColor: String? = null,
+    /** The addresses of the pictures the artist chose for the "About" page, in their order. */
+    val gallery: List<String> = emptyList(),
+    /** True when the artist wrote [biography], false when it comes from an editor. */
+    val ownBiography: Boolean = false,
+)
+
+/** A concert of an artist. [start] is the local time at the venue, such as "2027-04-11T17:00+10:00". */
+@Serializable
+data class SpotifyConcert(
+    val id: String = "",
+    val title: String = "",
+    val start: String = "",
+    val city: String = "",
+    val venue: String = "",
+    val festival: Boolean = false,
 )
 
 /** One of an artist's popular tracks, with how often it was played when Spotify tells. */

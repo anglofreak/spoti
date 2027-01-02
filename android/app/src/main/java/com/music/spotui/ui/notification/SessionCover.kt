@@ -14,6 +14,7 @@ package com.music.spotui.ui.notification
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.SystemClock
 import android.util.Log
 import com.bumptech.glide.RequestManager
 import com.music.spotui.lyrics.SpicyArt
@@ -38,11 +39,12 @@ object SessionCover {
     /** Socket timeout for a cover download. */
     private const val SOCKET_TIMEOUT_MS = 15_000
 
-    /** Longest wait for a cover that is read from a cache. */
-    private const val CACHE_WAIT_S = 3L
+    /** Longest wait for the copies of a cover in a cache together, and for each one after that time. */
+    private const val CACHE_WAIT_MS = 3_000L
+    private const val LATE_WAIT_MS = 300L
 
     /** Longest wait for a cover that is downloaded. */
-    private const val NETWORK_WAIT_S = 20L
+    private const val NETWORK_WAIT_MS = 20_000L
 
     /**
      * The cover at [uri] as a bitmap no larger than [px] on its longest edge, or null when no
@@ -63,14 +65,11 @@ object SessionCover {
         if (PhoneCovers.isOne(uri)) {
             return PhoneCovers.read(context, uri)?.let { decode(manager, it, cacheOnly = false, px) }
         }
+        val until = SystemClock.elapsedRealtime() + CACHE_WAIT_MS
         for (candidate in NowArtwork.cacheUrls(uri)) {
-            val source = PlaybackArtwork.cachedSource(context, candidate)
-            if (Thread.currentThread().isInterrupted) throw InterruptedException()
-            val cached = source ?: SpicyArt.cachedCover(context, candidate)
-            if (cached != null) {
-                decode(manager, cached, cacheOnly = false, px)?.let { return it }
-            }
-            decode(manager, candidate, cacheOnly = true, px)?.let { return it }
+            val wait = (until - SystemClock.elapsedRealtime()).coerceAtLeast(LATE_WAIT_MS)
+            decode(manager, candidate, cacheOnly = true, px, wait)?.let { return it }
+            SpicyArt.cachedCover(context, candidate)?.let { decode(manager, it, cacheOnly = false, px) }?.let { return it }
         }
         if (!allowNetwork || NetworkNotice.isUnvalidatedOrOffline(context)) return null
         return decode(manager, uri, cacheOnly = false, px)
@@ -83,7 +82,7 @@ object SessionCover {
      * through it as well left each decoded cover in its bitmap pool after the copy handed to the
      * caller, which kept an unused 2 MB bitmap per cover in memory.
      */
-    private fun decode(manager: RequestManager, model: Any, cacheOnly: Boolean, px: Int): Bitmap? {
+    private fun decode(manager: RequestManager, model: Any, cacheOnly: Boolean, px: Int, waitMs: Long = NETWORK_WAIT_MS): Bitmap? {
         if (model is ByteArray) return decodeBounded(px) { options -> BitmapFactory.decodeByteArray(model, 0, model.size, options) }
         if (model is File) return decodeBounded(px) { options -> BitmapFactory.decodeFile(model.path, options) }
         // The download-only request keeps the encoded image in the disk cache, as the app's own
@@ -95,7 +94,7 @@ object SessionCover {
             .timeout(SOCKET_TIMEOUT_MS)
             .submit()
         return try {
-            val file = target.get(if (cacheOnly) CACHE_WAIT_S else NETWORK_WAIT_S, TimeUnit.SECONDS)
+            val file = target.get(waitMs, TimeUnit.MILLISECONDS)
             decodeBounded(px) { options -> BitmapFactory.decodeFile(file.path, options) }
         } catch (interrupted: InterruptedException) {
             throw interrupted

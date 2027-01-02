@@ -21,6 +21,7 @@ import com.music.spotui.data.entity.AccountModel
 import com.music.spotui.data.entity.ArtistsModel
 import com.music.spotui.data.entity.LibraryEntry
 import com.music.spotui.library.FollowedArtists
+import com.music.spotui.library.LibraryRecents
 import com.music.spotui.ui.repository.AppRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -197,6 +198,7 @@ class LibraryViewModel @Inject constructor(private val repository: AppRepository
                 if (response is Response.Success) {
                     entriesKey = scope.key
                     entriesGeneration = generation
+                    LibraryRecents.loaded(app, response.data)
                     updateWidgets()
                 }
             }
@@ -211,6 +213,7 @@ class LibraryViewModel @Inject constructor(private val repository: AppRepository
             withContext(Dispatchers.Main.immediate) {
                 if (!HomeCache.isCurrent(app, scope.key, generation)) return@withContext
                 loadedArtists = artists
+                LibraryRecents.loadedArtists(app, artists)
                 FollowedArtists.listed(app, artists.map { it.id })
                 showFollowedArtists()
                 artistsGeneration = generation

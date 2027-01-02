@@ -41,6 +41,8 @@ internal class SourceLookup(
     private val timeoutConfig: HostTimeoutConfig,
     private val signIn: SignInCheck,
     private val refusesLocal: (host: String) -> Boolean,
+    /** Whether the catalogue calls a track explicit; null when it cannot tell now. */
+    private val statesExplicit: suspend (TrackDescriptor) -> Boolean? = { null },
 ) {
     /**
      * The stream of [track] from [candidate], or its refusal. A premium quality that the source
@@ -86,7 +88,7 @@ internal class SourceLookup(
         if (!isCurrent()) throw selectionChanged()
         match?.let { otherRecording(candidate, track, it) }?.let { return it }
         val stream = when (candidate) {
-            is ProviderCandidate.BuiltIn -> candidate.provider.resolveStream(track, match)
+            is ProviderCandidate.BuiltIn -> candidate.provider.resolveStream(RecordingIdentity.forSource(track), match)
             is ProviderCandidate.External -> extensionStream(candidate, track, match, foreground, allowQualityDowngradeRetry)
         }
         return when (stream) {
@@ -151,7 +153,7 @@ internal class SourceLookup(
     ): PluginHostResult<MatchResult?> = when (candidate) {
         is ProviderCandidate.BuiltIn ->
             if (ProviderCapability.MATCH in candidate.provider.capabilities) {
-                candidate.provider.matchTrack(track)
+                candidate.provider.matchTrack(RecordingIdentity.forSource(track))
             } else {
                 PluginHostResult.Success(null)
             }
@@ -175,16 +177,30 @@ internal class SourceLookup(
         foreground = foreground,
     ) { session ->
         withPart(candidate.id, PluginContract.Capability.CAP_MEDIA_MATCH, session.mediaSource) { media ->
-            val result = media.matchTrack(track)
+            val result = media.matchTrack(RecordingIdentity.forSource(track))
             if (result == null) {
                 PluginHostResult.Failure(
                     PluginHostError.BindingFailed(candidate.id, "matchTrack returned null"),
                 )
             } else if (!result.matched) {
-                val err = result.error ?: PluginError(
+                val baseErr = result.error ?: PluginError(
                     code = PluginContract.ErrorCode.ERROR_NOT_FOUND,
                     message = "No match found",
                 )
+                val explicitMismatch = result.extras.getBoolean(RecordingIdentity.EXTRA_EXPLICIT_MISMATCH, false)
+                val err = if (explicitMismatch &&
+                    !SourceFailures.isExplicitMismatch(PluginHostError.PluginReported(candidate.id, baseErr))
+                ) {
+                    baseErr.copy(
+                        code = PluginContract.ErrorCode.ERROR_NOT_FOUND,
+                        message = listOfNotNull(
+                            baseErr.message?.takeIf { it.isNotBlank() },
+                            SourceFailures.EXPLICIT_MISMATCH_MARKER,
+                        ).joinToString(" - "),
+                    )
+                } else {
+                    baseErr
+                }
                 PluginHostResult.Failure(PluginHostError.PluginReported(candidate.id, err))
             } else {
                 PluginHostResult.Success(result)
@@ -193,7 +209,7 @@ internal class SourceLookup(
     }
 
     /** The refusal of [match] when it is another recording than [track], or null when it can be used. */
-    private fun otherRecording(
+    private suspend fun otherRecording(
         candidate: ProviderCandidate,
         track: TrackDescriptor,
         match: MatchResult,
@@ -212,14 +228,38 @@ internal class SourceLookup(
     /**
      * Why [match] is another recording than [track] by the title and artists its provider reports,
      * or null when it can be used. What the listener chose is never questioned: a song pinned to
-     * its provider, and a match that the provider labels as the listener's own alternative.
+     * its provider, and a match that the provider labels as the listener's own alternative. When the
+     * explicit state of [track] is not known and the match is explicit, the catalogue is asked.
      */
-    private fun otherRecordingReason(track: TrackDescriptor, match: MatchResult): String? {
-        if (track.pinned || match.displayLabel.orEmpty().startsWith(LISTENER_CHOICE_LABEL)) return null
-        return RecordingIdentity.mismatch(
-            wanted = RecordingIdentity.Recording(track.title, track.artists, track.isrc),
-            found = RecordingIdentity.Recording(match.matchedTitle.orEmpty(), match.matchedArtists, match.matchedIsrc),
+    private suspend fun otherRecordingReason(track: TrackDescriptor, match: MatchResult): String? {
+        val allowExplicitMismatch = RecordingIdentity.allowsOtherVersion(track)
+        if ((track.pinned && allowExplicitMismatch) || match.displayLabel.orEmpty().startsWith(LISTENER_CHOICE_LABEL)) return null
+        val foundExplicit = if (match.extras.containsKey(RecordingIdentity.EXTRA_MATCHED_EXPLICIT)) {
+            match.extras.getBoolean(RecordingIdentity.EXTRA_MATCHED_EXPLICIT)
+        } else {
+            null
+        }
+        val wanted = RecordingIdentity.Recording(
+            title = track.title,
+            artists = track.artists,
+            isrc = track.isrc,
+            explicit = RecordingIdentity.statedExplicit(track),
         )
+        val found = RecordingIdentity.Recording(
+            title = match.matchedTitle.orEmpty(),
+            artists = match.matchedArtists,
+            isrc = match.matchedIsrc,
+            explicit = foundExplicit,
+        )
+        // Of a source that the host names, only the explicit state is judged here.
+        val reason = if (track.pinned) {
+            RecordingIdentity.explicitMismatch(wanted, found)
+        } else {
+            RecordingIdentity.mismatch(wanted, found, allowExplicitMismatch = allowExplicitMismatch)
+        }
+        if (reason != null || allowExplicitMismatch || wanted.explicit != null) return reason
+        if (RecordingIdentity.explicitMismatch(wanted.copy(explicit = false), found) == null) return null
+        return RecordingIdentity.explicitMismatch(wanted.copy(explicit = statesExplicit(track)), found)
     }
 
     private suspend fun extensionStream(
@@ -235,7 +275,7 @@ internal class SourceLookup(
         foreground = foreground,
     ) { session ->
         withPart(candidate.id, PluginContract.Capability.CAP_MEDIA_STREAM, session.mediaSource) { media ->
-            val stream = media.resolveStream(track, match)
+            val stream = media.resolveStream(RecordingIdentity.forSource(track), match)
             if (stream == null) {
                 PluginHostResult.Failure(
                     PluginHostError.InvalidStreamResult(candidate.id, "resolveStream returned null"),
@@ -265,10 +305,24 @@ internal class SourceLookup(
             PluginContract.StreamStatus.AUTH_REQUIRED -> PluginContract.ErrorCode.ERROR_AUTH_REQUIRED
             else -> PluginContract.ErrorCode.ERROR_UNKNOWN
         }
-        val error = stream.error ?: PluginError(
+        val baseError = stream.error ?: PluginError(
             code = defaultCode,
             message = "Stream status=${stream.status}",
         )
+        val explicitMismatch = stream.extras.getBoolean(RecordingIdentity.EXTRA_EXPLICIT_MISMATCH, false)
+        val error = if (explicitMismatch &&
+            !SourceFailures.isExplicitMismatch(PluginHostError.PluginReported(pluginId, baseError))
+        ) {
+            baseError.copy(
+                code = PluginContract.ErrorCode.ERROR_NOT_FOUND,
+                message = listOfNotNull(
+                    baseError.message?.takeIf { it.isNotBlank() },
+                    SourceFailures.EXPLICIT_MISMATCH_MARKER,
+                ).joinToString(" - "),
+            )
+        } else {
+            baseError
+        }
         return PluginHostResult.Failure(
             PluginHostError.PluginReported(
                 pluginId,

@@ -54,7 +54,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
@@ -70,6 +69,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -92,6 +92,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -116,7 +117,9 @@ import com.music.spotui.ui.components.scrollingText
 import com.music.spotui.ui.navigation.artistRoute
 import com.music.spotui.ui.screens.OwnerPicture
 import com.music.spotui.ui.theme.AppPalette
+import com.music.spotui.ui.window.backgroundToEdge
 import com.music.spotui.ui.window.uprightClip
+import com.music.spotui.ui.window.windowLayout
 import com.music.spotui.update.NoticePill
 import com.music.spotui.video.rememberHeldPicture
 import kotlin.math.max
@@ -172,7 +175,7 @@ fun PreviewScreen(navController: NavController, playlist: Boolean = false) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val pager = key(tagIndex) { rememberPagerState { itemsState.value.size } }
-    val currentPager = androidx.compose.runtime.rememberUpdatedState(pager)
+    val currentPager = rememberUpdatedState(pager)
     var activePage by remember { mutableIntStateOf(-1) }
     var celebration by remember { mutableStateOf<PreviewViewModel.Event.Celebrate?>(null) }
     var exploring by remember { mutableStateOf<String?>(null) }
@@ -240,13 +243,24 @@ fun PreviewScreen(navController: NavController, playlist: Boolean = false) {
         )
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
-        Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().clipToBounds()) {
+    // The page opens as a dark card at once; what is on it fades in as soon as the first song is there.
+    val opened = remember { Animatable(if (items.isEmpty()) 0f else 1f) }
+    val ready = items.isNotEmpty() || status == PreviewViewModel.Status.FAILED
+    LaunchedEffect(ready) { if (ready) opened.animateTo(1f, tween(OPEN_MS)) }
+    var slow by remember { mutableStateOf(false) }
+    LaunchedEffect(ready) {
+        if (ready) return@LaunchedEffect
+        delay(SLOW_MS)
+        slow = true
+        opened.animateTo(1f, tween(OPEN_MS))
+    }
+    Box(Modifier.fillMaxSize().backgroundToEdge(ReelGround)) {
+        Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().clipToBounds().graphicsLayer { alpha = opened.value }) {
             val feed: @Composable () -> Unit = {
                 when {
                     items.isNotEmpty() -> Reel(vm, pager, items, accent, actions) { activePage = it }
                     status == PreviewViewModel.Status.FAILED -> EmptyCard { Failed(vm::retry) }
-                    else -> EmptyCard { EqualizerBars(true, Color.White, Modifier.size(34.dp)) }
+                    else -> EmptyCard { if (slow) EqualizerBars(true, Color.White, Modifier.size(34.dp)) }
                 }
             }
             if (tags.size > 1) {
@@ -302,15 +316,20 @@ fun PreviewScreen(navController: NavController, playlist: Boolean = false) {
 
 /** A card without a song: while the feed is filled, or when it could not be. */
 @Composable
-private fun EmptyCard(content: @Composable () -> Unit) {
+internal fun EmptyCard(color: Color = ReelCardColor, content: @Composable () -> Unit) {
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier.fillMaxSize().padding(bottom = PEEK).uprightClip().clip(ReelCardShape).background(ReelCardColor),
+        modifier = Modifier.fillMaxSize().padding(bottom = peek()).uprightClip().clip(ReelCardShape).background(color),
     ) { content() }
 }
 
-/** The space below a card, which shows the top of the next one. */
-private val PEEK = 50.dp
+/** The time in which the first song fades in, and the time after which a feed still without songs says that it loads. */
+private const val OPEN_MS = 100
+private const val SLOW_MS = 450L
+
+/** The space below a card, which shows the top of the next one. A low window has less of it to give. */
+@Composable
+internal fun peek(): Dp = if (windowLayout().lowLandscape) 22.dp else 50.dp
 
 @Composable
 private fun Reel(
@@ -321,22 +340,11 @@ private fun Reel(
     actions: ReelActions,
     onActive: (Int) -> Unit,
 ) {
-    val dragged by pager.interactionSource.collectIsDraggedAsState()
     var active by remember(pager) { mutableIntStateOf(-1) }
-    LaunchedEffect(pager) {
-        // The song whose sound plays: the settled page, or as soon as a swipe is released, the
-        // page it will settle on, so the next clip starts while the page is still moving.
-        snapshotFlow {
-            when {
-                !pager.isScrollInProgress -> pager.settledPage
-                !dragged -> pager.targetPage
-                else -> -1
-            }
-        }.filter { it >= 0 }.distinctUntilChanged().collect { page ->
-            active = page
-            onActive(page)
-            vm.show(page)
-        }
+    FollowActivePage(pager) { page ->
+        active = page
+        onActive(page)
+        vm.show(page)
     }
     val clips by vm.clips.collectAsState()
     val details by vm.details.collectAsState()
@@ -347,20 +355,12 @@ private fun Reel(
     val full by vm.full.collectAsState()
     val canvas by vm.canvas.collectAsState()
     val video by vm.video.collectAsState()
+    val stills by vm.stills.collectAsState()
     val living = rememberReelLiving()
     val beat: (Long, FloatArray) -> Float = remember(vm) { vm::beat }
     val progress: (String) -> Float = remember(vm) { vm::progress }
-    val fling = PagerDefaults.flingBehavior(pager, snapAnimationSpec = spring(dampingRatio = 1f, stiffness = 650f))
-    VerticalPager(
-        state = pager,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = PEEK),
-        pageSpacing = 8.dp,
-        beyondViewportPageCount = 1,
-        flingBehavior = fling,
-        key = { index -> items.getOrNull(index)?.id ?: index },
-    ) { index ->
-        val item = items.getOrNull(index) ?: return@VerticalPager
+    ReelPager(pager, key = { index -> items.getOrNull(index)?.id ?: index }) { index ->
+        val item = items.getOrNull(index) ?: return@ReelPager
         val isActive = index == active
         val known = details[item.id]
         ReelCard(
@@ -375,6 +375,7 @@ private fun Reel(
             full = full?.takeIf { it.id == item.id },
             hasCanvas = item.id in canvas,
             canvasUrl = if (isActive) canvas[item.id] else null,
+            still = stills[item.id],
             video = video,
             living = living,
             accent = accent,
@@ -384,6 +385,37 @@ private fun Reel(
         )
     }
 }
+
+/**
+ * Names the page whose sound plays: the settled page, or as soon as a swipe is released, the page
+ * it will settle on, so the next clip starts while the page is still moving.
+ */
+@Composable
+internal fun FollowActivePage(pager: PagerState, onActive: (Int) -> Unit) {
+    val dragged by pager.interactionSource.collectIsDraggedAsState()
+    val act by rememberUpdatedState(onActive)
+    LaunchedEffect(pager) {
+        snapshotFlow {
+            when {
+                !pager.isScrollInProgress -> pager.settledPage
+                !dragged -> pager.targetPage
+                else -> -1
+            }
+        }.filter { it >= 0 }.distinctUntilChanged().collect { act(it) }
+    }
+}
+
+/** The cards of a feed below each other, one on the screen and the top of the next one. */
+@Composable
+internal fun ReelPager(pager: PagerState, key: (Int) -> Any, card: @Composable (Int) -> Unit) = VerticalPager(
+    state = pager,
+    modifier = Modifier.fillMaxSize(),
+    contentPadding = PaddingValues(bottom = peek()),
+    pageSpacing = 8.dp,
+    beyondViewportPageCount = 1,
+    flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = spring(dampingRatio = 1f, stiffness = 650f)),
+    key = key,
+) { card(it) }
 
 /**
  * The song's Canvas: a short silent video that loops behind the text. One [player] owned by the
@@ -398,7 +430,7 @@ private fun Reel(
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
-internal fun CanvasVideo(player: ExoPlayer, url: String, onShown: (Boolean) -> Unit) {
+internal fun CanvasVideo(player: ExoPlayer, url: String, onSurface: (SurfaceView) -> Unit = {}, onShown: (Boolean) -> Unit) {
     var videoSize by remember(url) { mutableStateOf(IntSize.Zero) }
     var shown by remember(url) { mutableStateOf(false) }
     var surface by remember { mutableStateOf<SurfaceView?>(null) }
@@ -455,6 +487,7 @@ internal fun CanvasVideo(player: ExoPlayer, url: String, onShown: (Boolean) -> U
             factory = { ctx ->
                 SurfaceView(ctx).apply {
                     surface = this
+                    onSurface(this)
                     // The system takes the surface away while the app is hidden.
                     holder.addCallback(object : SurfaceHolder.Callback {
                         override fun surfaceCreated(holder: SurfaceHolder) = Unit
@@ -486,7 +519,7 @@ private fun Header(vm: PreviewViewModel, playlist: Boolean, accent: Color, onBac
     val tags by vm.tags.collectAsState()
     val tagIndex by vm.tagIndex.collectAsState()
     Box(Modifier.fillMaxWidth().height(54.dp)) {
-        GlyphButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", 25.dp, Modifier.align(Alignment.CenterStart).padding(start = 8.dp), onBack)
+        GlyphButton(ReelIcons.Back, "Back", 24.dp, Modifier.align(Alignment.CenterStart).padding(start = 8.dp), onBack)
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
@@ -507,9 +540,9 @@ private fun Header(vm: PreviewViewModel, playlist: Boolean, accent: Color, onBac
                 )
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 7.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp)) {
             if (!playlist) Goals(vm, accent)
-            GlyphButton(if (muted) ReelIcons.Muted else ReelIcons.Sound, if (muted) "Unmute" else "Mute", 25.dp, onClick = vm::toggleMuted)
+            GlyphButton(if (muted) ReelIcons.Muted else ReelIcons.Sound, if (muted) "Unmute" else "Mute", 24.dp, onClick = vm::toggleMuted)
         }
     }
 }
@@ -579,7 +612,7 @@ private fun FullSongPill(vm: PreviewViewModel, items: List<ReelItem>, activePage
  * and comes back, over and over, until the listener swipes.
  */
 @Composable
-private fun SwipeHint() {
+internal fun SwipeHint() {
     val dim = remember { Animatable(0f) }
     val clock = remember { mutableFloatStateOf(0f) }
     val context = LocalContext.current
@@ -724,7 +757,7 @@ private fun Celebration(event: PreviewViewModel.Event.Celebrate, accent: Color, 
 }
 
 @Composable
-private fun Failed(onRetry: () -> Unit) {
+internal fun Failed(onRetry: () -> Unit) {
     Text(
         Lang.t("Try again"),
         color = Color.Black,

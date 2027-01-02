@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -74,6 +75,8 @@ import com.music.spotui.orpheon.OrpheonSurface
 import com.music.spotui.orpheon.OrpheonSurfaces
 import com.music.spotui.stream.Lang
 import com.music.spotui.stream.LookUi
+import com.music.spotui.ui.components.CardText
+import com.music.spotui.ui.components.tallestText
 import com.music.spotui.ui.components.themedBackground
 import com.music.spotui.ui.theme.AppPalette
 import com.music.spotui.ui.theme.ZiroSurfaceRaised
@@ -385,6 +388,12 @@ private fun ItemsRow(block: OrpheonBlock.Items, onOpen: (OrpheonBlock.Item, List
             )
         }
         val round = block.kind == OrpheonBlock.ItemKind.ARTISTS
+        val textHeight = tallestText(block.items, 128.dp) { item ->
+            listOfNotNull(
+                CardText(Lang.name(item.title), 13f, weight = FontWeight.SemiBold),
+                item.subtitle?.takeIf { it.isNotBlank() }?.let { CardText(it, 12f, atMost = 1) },
+            )
+        }
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
@@ -415,9 +424,11 @@ private fun ItemsRow(block: OrpheonBlock.Items, onOpen: (OrpheonBlock.Item, List
                         )
                     }
                     Spacer(Modifier.height(6.dp))
-                    Text(Lang.name(item.title), color = ZiroTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (!item.subtitle.isNullOrBlank()) {
-                        Text(item.subtitle, color = ZiroTextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Column(Modifier.heightIn(min = textHeight), horizontalAlignment = if (round) Alignment.CenterHorizontally else Alignment.Start) {
+                        Text(Lang.name(item.title), color = ZiroTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (!item.subtitle.isNullOrBlank()) {
+                            Text(item.subtitle, color = ZiroTextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                 }
             }

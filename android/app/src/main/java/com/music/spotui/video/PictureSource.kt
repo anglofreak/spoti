@@ -16,7 +16,9 @@ import android.net.Uri
 import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.TrackGroup
+import androidx.media3.common.util.Clock
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.LoadControl
@@ -120,14 +122,41 @@ internal class PictureSelection : AdaptiveTrackSelection.Factory(
     @Volatile
     var startBitrate = 0
 
+    /** The tallest picture worth loading for the place that shows it. The next part comes in the new size, without a break. */
+    @Volatile
+    var tallest = Int.MAX_VALUE
+
+    /** Whether the place that shows the picture changes while it plays, so parts that were loaded too small are soon loaded again. */
+    @Volatile
+    var movesAbout = false
+
     override fun createAdaptiveTrackSelection(
         group: TrackGroup,
         tracks: IntArray,
         type: Int,
         bandwidthMeter: BandwidthMeter,
         adaptationCheckpoints: ImmutableList<AdaptiveTrackSelection.AdaptationCheckpoint>,
-    ): AdaptiveTrackSelection =
-        super.createAdaptiveTrackSelection(group, tracks, type, Expected(bandwidthMeter), adaptationCheckpoints)
+    ): AdaptiveTrackSelection = Chosen(group, tracks, type, Expected(bandwidthMeter), adaptationCheckpoints)
+
+    /** Chooses among the sizes that are not taller than [tallest]; the smallest one is always allowed. */
+    private inner class Chosen(
+        group: TrackGroup,
+        tracks: IntArray,
+        type: Int,
+        meter: BandwidthMeter,
+        checkpoints: List<AdaptiveTrackSelection.AdaptationCheckpoint>,
+    ) : AdaptiveTrackSelection(
+        group, tracks, type, meter,
+        SHARPEN_AFTER_MS.toLong(),
+        DEFAULT_MAX_DURATION_FOR_QUALITY_DECREASE_MS.toLong(),
+        if (movesAbout) KEPT_SMALL_MS else DEFAULT_MIN_DURATION_TO_RETAIN_AFTER_DISCARD_MS.toLong(),
+        DEFAULT_MAX_WIDTH_TO_DISCARD, DEFAULT_MAX_HEIGHT_TO_DISCARD,
+        DEFAULT_BANDWIDTH_FRACTION, DEFAULT_BUFFERED_FRACTION_TO_LIVE_EDGE_FOR_QUALITY_INCREASE,
+        checkpoints, Clock.DEFAULT,
+    ) {
+        override fun canSelectFormat(format: Format, trackBitrate: Int, effectiveBitrate: Long): Boolean =
+            format.height <= tallest && super.canSelectFormat(format, trackBitrate, effectiveBitrate)
+    }
 
     private inner class Expected(private val measured: BandwidthMeter) : BandwidthMeter by measured {
         override fun getBitrateEstimate(): Long =
@@ -140,6 +169,9 @@ internal class PictureSelection : AdaptiveTrackSelection.Factory(
     private companion object {
         /** A larger picture follows once this much is loaded. */
         const val SHARPEN_AFTER_MS = 5_000
+
+        /** This much of a picture that is too small for its new place still plays. */
+        const val KEPT_SMALL_MS = 2_500L
     }
 }
 

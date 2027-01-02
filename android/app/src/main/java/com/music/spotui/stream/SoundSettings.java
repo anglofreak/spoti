@@ -17,18 +17,16 @@ import static com.music.spotui.stream.SettingsRows.navRow;
 import static com.music.spotui.stream.SettingsRows.status;
 
 import android.content.Context;
-import android.os.Build;
 import android.view.View;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.Switch;
 import android.widget.TextView;
-import androidx.annotation.RequiresApi;
-import com.music.spotui.audio.BitPerfect;
+import com.music.spotui.audio.dac.DacStatusText;
 
 /**
  * The page "Sound" of Settings and the names of the pages it leads to: {@link EqualizerPage},
- * {@link LevellingPage}, {@link SpeedPage}, {@link BalancePage} and {@link TransitionsPage}.
+ * {@link LevellingPage}, {@link SpeedPage}, {@link BalancePage}, {@link TransitionsPage} and
+ * {@link BitPerfectPage}.
  */
 public final class SoundSettings {
     /** Provides the settings navigation and content container. */
@@ -66,9 +64,7 @@ public final class SoundSettings {
             SoundFx.reroute();
             addOutput(context, content);
             addSoundPages(context, host, content);
-            if (Build.VERSION.SDK_INT >= 34) {
-                addBitPerfect(context, content, () -> sound(context, host, parent));
-            }
+            addBitPerfect(context, host, content);
             SettingsKit.group(content);
             SettingsKit.action(
                     content, null, "Reset sound settings", SettingsKit.DANGER,
@@ -135,7 +131,7 @@ public final class SoundSettings {
                 () -> EqualizerPage.open(context, host));
         SoundConfig config = SoundFx.config;
         navRow(
-                context, content, SoundIcons.LEVEL, "Volume levelling",
+                context, content, SoundIcons.LEVEL, "Volume leveling",
                 config.level == 0 ? "Off" : config.level == 2 ? "Whole albums" : "Each song",
                 () -> LevellingPage.open(context, host));
         String balance = BalancePage.balanceText(Math.round(config.balance * 100));
@@ -149,24 +145,12 @@ public final class SoundSettings {
                 () -> TransitionsPage.open(context, host, SOUND));
     }
 
-    /** Bit-perfect output to a USB DAC through the platform's bit-perfect mixer. */
-    @RequiresApi(34)
-    private static void addBitPerfect(Context context, LinearLayout content, Runnable reopen) {
+    /** The row that opens the bit-perfect output to a DAC, with what plays there. */
+    private static void addBitPerfect(Context context, Host host, LinearLayout content) {
         group(context, content, "Output");
-        Switch bitPerfect = SettingsKit.switchRow(
-                content, null, "Bit-perfect USB output", BitPerfect.describe(context),
-                BitPerfect.isEnabled(context),
-                (button, on) -> {
-                    BitPerfect.setEnabled(context, on);
-                    reopen.run();
-                });
-        // The line follows the DAC being connected and the song reaching it.
-        TextView line = SettingsKit.detail(bitPerfect);
-        BitPerfect.follow(line, () -> Lang.setText(line, BitPerfect.describe(context)));
-        SettingsKit.footer(
-                content,
-                SoundFx.isProcessingActive(context, null)
-                        ? "Your equalizer and effects still change the sound."
-                        : "Other sounds are muted while music plays.");
+        TextView value = navRow(
+                context, content, SoundIcons.USB, BitPerfectPage.TITLE, DacStatusText.value(),
+                () -> BitPerfectPage.open(context, host));
+        DacStatusText.follow(value, () -> Lang.setText(value, DacStatusText.value()));
     }
 }

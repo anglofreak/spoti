@@ -13,6 +13,7 @@ package com.music.spotui.extensions
 import com.music.spotui.plugin.api.PluginContract
 import com.music.spotui.plugin.api.v1.SettingItem
 import com.music.spotui.ui.extensions.extensionStatusPhrase
+import com.music.spotui.ui.extensions.featured
 import com.music.spotui.ui.extensions.formatExtensionSize
 import com.music.spotui.ui.extensions.groupSettingsIntoCards
 import org.junit.Assert.assertEquals
@@ -30,27 +31,49 @@ class ExtensionsUiTest {
     }
 
     @Test
-    fun `extensionStatusPhrase prioritizes broken updating off and sign in`() {
-        val base = ExtensionListing(
-            id = "yt",
-            name = "YouTube",
-            tagline = "Tag",
-            description = "Desc",
-            author = "Author",
-            iconUrl = null,
-            brandColor = null,
-            version = "1.0.0",
-            latestVersion = null,
-            sizeBytes = null,
-            features = setOf(ExtensionFeature.Play),
-            sites = listOf("youtube.com"),
-            kind = ExtensionKind.Sandboxed,
-            phase = ExtensionPhase.Installed,
-            enabled = true,
-            account = ExtensionAccount.SignedOut,
-            statusText = null,
-            hasSettings = false,
+    fun `the featured cards show every extension that plays music and others only without one`() {
+        fun offered(id: String, installs: Long, vararg does: ExtensionFeature, lossless: Boolean = false) = base.copy(
+            id = id, name = id, tagline = "About $id", installs = installs, features = does.toSet(), lossless = lossless,
+            phase = ExtensionPhase.NotInstalled(available = true),
         )
+        val lyrics = offered("lyrics", 9, ExtensionFeature.Lyrics)
+        val chosen = featured(
+            listOf(
+                lyrics,
+                offered("flac", 5, ExtensionFeature.Play, lossless = true),
+                offered("more-flac", 8, ExtensionFeature.Play, lossless = true).copy(phase = ExtensionPhase.Installing(0.5f)),
+                offered("source", 3, ExtensionFeature.Play),
+                offered("other-source", 2, ExtensionFeature.Play),
+                offered("coming", 7, ExtensionFeature.Play).copy(phase = ExtensionPhase.NotInstalled(available = false)),
+            ),
+        )
+        assertEquals(listOf("more-flac", "flac", "source", "other-source", "coming"), chosen.map { it.id })
+        assertEquals(listOf("lyrics"), featured(listOf(lyrics)).map { it.id })
+    }
+
+    private val base = ExtensionListing(
+        id = "yt",
+        name = "YouTube",
+        tagline = "Tag",
+        description = "Desc",
+        author = "Author",
+        iconUrl = null,
+        brandColor = null,
+        version = "1.0.0",
+        latestVersion = null,
+        sizeBytes = null,
+        features = setOf(ExtensionFeature.Play),
+        sites = listOf("youtube.com"),
+        kind = ExtensionKind.Sandboxed,
+        phase = ExtensionPhase.Installed,
+        enabled = true,
+        account = ExtensionAccount.SignedOut,
+        statusText = null,
+        hasSettings = false,
+    )
+
+    @Test
+    fun `extensionStatusPhrase prioritizes broken updating off and sign in`() {
         assertEquals("Sign in needed", extensionStatusPhrase(base))
         assertEquals("Off", extensionStatusPhrase(base.copy(enabled = false)))
         assertEquals("Updating", extensionStatusPhrase(base.copy(phase = ExtensionPhase.Updating(0.5f))))

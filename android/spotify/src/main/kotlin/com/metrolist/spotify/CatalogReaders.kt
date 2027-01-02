@@ -36,6 +36,13 @@ internal fun coverImages(holder: JsonObject?): List<SpotifyImage> = parseGqlImag
 internal fun artistImages(artist: JsonObject?): List<SpotifyImage> =
     parseGqlImages(artist?.obj("visuals")?.obj("avatarImage")?.arr("sources"))
 
+/**
+ * Whether Spotify has verified the [artist]. "profile.verified" of older answers is true for every
+ * registered artist, so it is not read.
+ */
+internal fun isVerified(artist: JsonObject): Boolean =
+    artist.obj("onPlatformReputationTrait")?.obj("verification")?.bool("isVerified") == true
+
 /** The pictures of a playlist, which come in groups of sizes (`images.items[].sources[]`). */
 internal fun parseGqlPlaylistImages(imagesObj: JsonObject?): List<SpotifyImage> =
     imagesObj?.objects("items").orEmpty().flatMap { imageGroup -> parseGqlImages(imageGroup.arr("sources")) }

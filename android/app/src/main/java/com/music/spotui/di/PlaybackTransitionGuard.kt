@@ -13,6 +13,7 @@ package com.music.spotui.di
 
 import android.content.Context
 import com.music.spotui.data.entity.SongsModel
+import com.music.spotui.desk.DeskSongs
 import com.music.spotui.stream.PluginRoutes
 import java.util.concurrent.ConcurrentHashMap
 
@@ -134,7 +135,8 @@ object PlaybackTransitionGuard {
             .getBoolean(PREFERENCE_SKIP_UNAVAILABLE, true)
         switchOn = value
         val appContext = context.applicationContext
-        savedCopyCheck = { song -> SavedCopy.exists(appContext, song) }
+        // A song that a connected computer has kept plays from there, without the internet.
+        savedCopyCheck = { song -> DeskSongs.find(song) != null || com.music.spotui.room.RoomSound.find(song) != null || SavedCopy.exists(appContext, song) }
         searchSourceCheck = { song -> PluginRoutes.hasSearchSource(appContext, song) }
         // The complete extension cache copies are listed once per refresh, and only when a row
         // is checked while Offline mode is on.
@@ -279,35 +281,44 @@ object PlaybackTransitionGuard {
 
     /** Returns the index of the first row that playback can start under [skip], or -1 when there is none. */
     @JvmStatic
-    fun firstPlayableIndex(songs: List<SongsModel>, skip: Boolean): Int =
-        songs.indexOfFirst { playable(it, skip) }
+    fun firstPlayableIndex(songs: List<SongsModel>, skip: Boolean, hidden: Set<String> = emptySet()): Int =
+        songs.indexOfFirst { it.spotifyTrackId !in hidden && playable(it, skip) }
 
     /**
      * Returns the row a list's Play button starts from: a random playable row while shuffle is on,
      * so a shuffled list does not open with its first song every time, otherwise the first
      * playable row. Returns -1 when no row is playable. The rows are tried in a random order until
      * one is playable, which gives every playable row the same chance without checking them all.
+     * Songs with an id in [hidden] are passed over (see [com.music.spotui.hide.HiddenSongs]).
      */
-    fun startIndex(songs: List<SongsModel>, skip: Boolean, random: kotlin.random.Random = kotlin.random.Random.Default): Int {
-        if (!com.music.spotui.play.LocalShuffle.enabled()) return firstPlayableIndex(songs, skip)
-        return songs.indices.shuffled(random).firstOrNull { playable(songs[it], skip) } ?: -1
+    fun startIndex(
+        songs: List<SongsModel>,
+        skip: Boolean,
+        random: kotlin.random.Random = kotlin.random.Random.Default,
+        hidden: Set<String> = emptySet(),
+    ): Int {
+        fun starts(song: SongsModel) = song.spotifyTrackId !in hidden && playable(song, skip)
+        if (!com.music.spotui.play.LocalShuffle.enabled()) return songs.indexOfFirst(::starts)
+        return songs.indices.shuffled(random).firstOrNull { starts(songs[it]) } ?: -1
     }
 
     /**
      * Returns the index of the row that a tap plays under [skip]. A playable row plays itself. An
      * unavailable row plays itself while [skip] is off; while it is on, the first playable row after
-     * it plays instead. Returns null for a blank row, or when no playable row follows.
+     * it plays instead. Returns null for a blank row, or when no playable row follows. A song with an
+     * id in [hidden] plays neither at a tap nor in place of another one.
      */
     @JvmStatic
-    fun tapIndex(songs: List<SongsModel>, index: Int, skip: Boolean): Int? {
-        if (index !in songs.indices || blank(songs[index])) return null
+    @JvmOverloads
+    fun tapIndex(songs: List<SongsModel>, index: Int, skip: Boolean, hidden: Set<String> = emptySet()): Int? {
+        if (index !in songs.indices || blank(songs[index]) || songs[index].spotifyTrackId in hidden) return null
         if (!skip || !unavailableForTap(songs[index])) return index
-        return nextPlayableIndex(songs, index)
+        return nextPlayableIndex(songs, index, hidden)
     }
 
-    internal fun nextPlayableIndex(songs: List<SongsModel>, index: Int): Int? {
+    internal fun nextPlayableIndex(songs: List<SongsModel>, index: Int, hidden: Set<String> = emptySet()): Int? {
         for (next in index + 1 until songs.size) {
-            if (playable(songs[next], skip = true)) return next
+            if (songs[next].spotifyTrackId !in hidden && playable(songs[next], skip = true)) return next
         }
         return null
     }

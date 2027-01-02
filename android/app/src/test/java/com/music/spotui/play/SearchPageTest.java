@@ -14,35 +14,50 @@ package com.music.spotui.play;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.app.Application;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.os.Bundle;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import android.widget.ListAdapter;
 import android.widget.ListView;
 import android.widget.TextView;
 import androidx.activity.ComponentActivity;
 import androidx.compose.runtime.MutableState;
 import androidx.compose.runtime.SnapshotStateKt;
 import androidx.navigation.NavController;
+import com.music.spotui.LeftoverComposeWorkKt;
+import com.music.spotui.MyApplication;
 import com.music.spotui.data.api.Api;
+import com.music.spotui.data.entity.SongsModel;
 import com.music.spotui.data.preferences.RecentItem;
 import com.music.spotui.data.preferences.RecentItemsPrefKt;
 import com.music.spotui.di.CurrentSongState;
+import com.music.spotui.di.SongPlayer;
 import com.music.spotui.drive.FakeDriveKt;
 import com.music.spotui.stream.Lang;
 import com.music.spotui.stream.TestLanguage;
+import com.music.spotui.ui.artist.FollowButton;
+import com.music.spotui.ui.artist.VerifiedDrawable;
+import com.music.spotui.ui.components.QueueSwipeView;
+import com.music.spotui.ui.components.SongTapAsk;
 import com.music.spotui.ui.extensions.OrpheonSearchFooter;
 import com.music.spotui.ui.repository.AppRepository;
 import com.music.spotui.ui.viewmodel.SearchViewModel;
 import com.music.spotui.update.NetworkNotice;
+import java.io.File;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -75,6 +90,7 @@ public class SearchPageTest {
 
     private final Context context = RuntimeEnvironment.getApplication();
     private final CountDownLatch end = new CountDownLatch(1);
+    private final CurrentSongState playing = new CurrentSongState();
     private ActivityController<ComponentActivity> controller;
     private Pages pages;
 
@@ -99,6 +115,7 @@ public class SearchPageTest {
 
     @Before
     public void setUp() throws Exception {
+        LeftoverComposeWorkKt.runLeftoverComposeWork();
         for (int i = 0; i < CATALOG_THREADS; i++) {
             SearchApi.POOL.execute(() -> {
                 try {
@@ -109,6 +126,7 @@ public class SearchPageTest {
             });
         }
         forgetEverything();
+        installApplication();
         FakeDriveKt.online(context);
         newActivity();
     }
@@ -119,6 +137,15 @@ public class SearchPageTest {
         end.countDown();
         forgetEverything();
         TestLanguage.reset(context);
+    }
+
+    /** The song state saves through the instance of the app; the test context stands behind it. */
+    private void installApplication() throws Exception {
+        MyApplication app = new MyApplication();
+        Field base = ContextWrapper.class.getDeclaredField("mBase");
+        base.setAccessible(true);
+        base.set(app, context);
+        set(MyApplication.class, "instance", app);
     }
 
     /** Gives the search the state it has when the app starts. */
@@ -165,7 +192,7 @@ public class SearchPageTest {
 
     private void capture() {
         AppRepository repository = new AppRepository(new Api(context));
-        capture(new SearchViewModel(repository, new CurrentSongState()));
+        capture(new SearchViewModel(repository, playing));
     }
 
     private void capture(SearchViewModel viewModel) {
@@ -257,6 +284,20 @@ public class SearchPageTest {
     }
 
     @Test
+    public void aSecondTapOnTheSearchTabPutsTheCursorIntoTheField() throws Exception {
+        SearchPage page = search("abba");
+        View field = find(page.view(), android.widget.EditText.class);
+        page.hideKeyboard();
+        idle();
+        assertFalse(field.isFocused());
+
+        SearchOverlay.typeAgain();
+        idle();
+
+        assertTrue(field.isFocused());
+    }
+
+    @Test
     public void theListStaysInItsPlaceAfterAFilterHasGone() throws Exception {
         known("abba", 3, 30);
         SearchPage page = search("abba");
@@ -299,6 +340,93 @@ public class SearchPageTest {
         assertEquals("abba", extensionQuery());
         page.typed("abba g");
         assertEquals("", extensionQuery());
+    }
+
+    @Test
+    public void aTappedSongAsksFirstWhenTheListenerWantsThat() throws Exception {
+        known("abba", 3, 0);
+        SearchPage page = search("abba");
+        List<SearchApi.Hit> songs = hits(SearchApi.TRACK, 3);
+        SongsModel current = SearchSongs.of(songs.get(0));
+        SongPlayer.INSTANCE.bindState(playing);
+        try {
+            playing.replaceQueueByUser(List.of(current), null);
+            playing.updateSongState(
+                    "", current.getTitle(), current.getSinger(), true, current.getId(), 0, "");
+            SongTapAsk.setEnabled(context, true);
+
+            SongsModel result = SearchSongs.of(songs.get(1));
+            page.actions().open(SearchRow.of(songs.get(1), false));
+            idle();
+            assertEquals(current.getId(), (int) playing.getSongId().getValue());
+            SongTapAsk.INSTANCE.choosePlayNow();
+            assertEquals(result.getId(), (int) playing.getSongId().getValue());
+
+            SongsModel searched = SearchSongs.of(songs.get(2));
+            page.actions().open(SearchRow.of(SearchSongs.recent(searched)));
+            idle();
+            assertEquals(result.getId(), (int) playing.getSongId().getValue());
+            SongTapAsk.INSTANCE.choosePlayNow();
+            assertEquals(searched.getId(), (int) playing.getSongId().getValue());
+
+            SongTapAsk.setEnabled(context, false);
+            page.actions().open(SearchRow.of(songs.get(1), false));
+            assertEquals(result.getId(), (int) playing.getSongId().getValue());
+        } finally {
+            SongTapAsk.setEnabled(context, false);
+            SongPlayer.INSTANCE.unbindState(playing);
+        }
+    }
+
+    /** The titles of the rows on [page], after the worker that reads saved lyrics had time to answer. */
+    private static List<String> titlesOnceLyricsAnswered(SearchPage page, int millis) throws Exception {
+        List<String> titles = titles(page);
+        for (int waited = 0; waited < millis && !titles.contains("Lyrics"); waited += 20) {
+            Thread.sleep(20);
+            idle();
+            titles = titles(page);
+        }
+        return titles;
+    }
+
+    private static List<String> titles(SearchPage page) {
+        ListAdapter adapter = ((ListView) find(page.view(), ListView.class)).getAdapter();
+        List<String> titles = new ArrayList<>();
+        for (int i = 0; i < adapter.getCount(); i++) {
+            if (adapter.getItem(i) instanceof SearchRow row) {
+                titles.add(row.title);
+            }
+        }
+        return titles;
+    }
+
+    @Test
+    public void savedLyricsFollowBelowTheResultsUntilTheListenerTypesOn() throws Exception {
+        // An id of no other test: the listening history of this process may know a song by it.
+        File folder = new File(context.getFilesDir(), "spicy-lyrics");
+        folder.mkdirs();
+        File file = new File(folder, "SearchPageLyrics000001.json");
+        Files.write(
+                file.toPath(),
+                ("{\"lines\":[{\"text\":\"Hello from the other side\"}],\"title\":\"Hello\","
+                        + "\"artist\":\"Adele\",\"trackId\":\"SearchPageLyrics000001\"}")
+                        .getBytes(StandardCharsets.UTF_8));
+        try {
+            known("from the other side", 1, 1);
+            SearchPage page = search("from the other side");
+            List<String> titles = titlesOnceLyricsAnswered(page, 10_000);
+            assertEquals(List.of("Lyrics", "Hello"), titles.subList(titles.size() - 2, titles.size()));
+
+            page.choose(SearchFilter.SONGS);
+            idle();
+            assertFalse(titlesOnceLyricsAnswered(page, 200).contains("Lyrics"));
+
+            page.typed("from the other sides");
+            idle();
+            assertFalse(titlesOnceLyricsAnswered(page, 200).contains("Lyrics"));
+        } finally {
+            file.delete();
+        }
     }
 
     private static Object extensionQuery() throws Exception {
@@ -363,7 +491,7 @@ public class SearchPageTest {
                 "Ver todo para “Love · Home · Love”",
                 Lang.view(SearchRow.allResults("Love · Home · Love").title));
         SearchRow nothing =
-                SearchRows.results("Love · Home · Love", new SearchApi.Page(), SearchFilter.TOP, false, false)
+                SearchRows.results("Love · Home · Love", new SearchApi.Page(), SearchFilter.TOP, false, false, List.of())
                         .get(0);
         assertEquals("Nada para “Love · Home · Love”", Lang.view(nothing.title));
     }
@@ -435,5 +563,160 @@ public class SearchPageTest {
         List<RecentItem> recents = new SearchHistory(context).all();
         assertEquals(List.of("albumABBA", "albumQueen"), recents.stream().map(RecentItem::getKey).toList());
         assertEquals("albumABBA", RecentItemsPrefKt.getCatalogId(recents.get(0)));
+    }
+
+    /** Moves a finger over row [index] of the results by [right] and [down] pixels and lets go. */
+    private void swipe(SearchPage page, int index, float right, float down) {
+        ListView list = find(page.view(), ListView.class);
+        View row = list.getChildAt(index - list.getFirstVisiblePosition());
+        float x = row.getWidth() / 4f;
+        float y = row.getTop() + row.getHeight() / 2f;
+        long start = SystemClock.uptimeMillis();
+        touch(list, start, MotionEvent.ACTION_DOWN, x, y);
+        for (int step = 1; step <= 10; step++) {
+            touch(list, start, MotionEvent.ACTION_MOVE, x + right * step / 10, y + down * step / 10);
+        }
+        touch(list, start, MotionEvent.ACTION_UP, x + right, y + down);
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
+    }
+
+    private static void touch(View view, long start, int action, float x, float y) {
+        MotionEvent event =
+                MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, x, y, 0);
+        view.dispatchTouchEvent(event);
+        event.recycle();
+    }
+
+    private List<String> queue() {
+        return playing.getQueue().getValue().stream().map(SongsModel::getTitle).toList();
+    }
+
+    /** The place of the first result of [type] in the list. */
+    private static int placeOf(SearchPage page, int type) {
+        ListAdapter rows = find(page.view(), ListView.class).getAdapter();
+        for (int i = 0; i < rows.getCount(); i++) {
+            if (rows.getItem(i) instanceof SearchRow row && row.hit != null && row.hit.type == type) {
+                return i;
+            }
+        }
+        throw new AssertionError("no result of kind " + type);
+    }
+
+    @Test
+    public void aSwipeAddsASongOfTheResultsToTheQueue() throws Exception {
+        known("abba", 3, 3);
+        SearchPage page = search("abba");
+        page.choose(SearchFilter.SONGS);
+        idle();
+        swipe(page, 1, 600, 20);
+        assertEquals(List.of("Result 1"), queue());
+        View row = find(page.view(), ListView.class).getChildAt(1);
+        View moved = ((QueueSwipeView) row).getRow();
+        // The row rests at the end of its way for a moment, which the clock of the test does not count.
+        for (int i = 0; i < 100 && moved.getTranslationX() != 0f; i++) {
+            Thread.sleep(20);
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
+        }
+        assertEquals("the row is back in its place", 0f, moved.getTranslationX(), 0f);
+    }
+
+    @Test
+    public void aShortOrSteepSwipeAddsNothing() throws Exception {
+        known("abba", 3, 3);
+        SearchPage page = search("abba");
+        page.choose(SearchFilter.SONGS);
+        idle();
+        swipe(page, 1, 100, 0);
+        swipe(page, 1, 600, 400);
+        swipe(page, 1, -600, 0);
+        assertEquals(List.of(), queue());
+    }
+
+    private static SearchApi.Hit artist(String name, boolean verified) {
+        SearchApi.Hit hit = new SearchApi.Hit();
+        hit.type = SearchApi.ARTIST;
+        hit.kind = "Artist";
+        hit.shape = SearchApi.ROUND;
+        hit.title = name;
+        hit.id = "4cOdK2wGLETKBW3PvgPWqT";
+        hit.uri = "spotify:artist:" + hit.id;
+        hit.verified = verified;
+        return hit;
+    }
+
+    private static TextView textOf(View root, String shown) {
+        if (root instanceof TextView text && text.getText().toString().equals(shown)) {
+            return text;
+        }
+        if (root instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                TextView found = textOf(group.getChildAt(i), shown);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    @Test
+    public void aVerifiedArtistHasTheBadgeAndCanBeFollowedInTheResults() throws Exception {
+        SearchPage page = search("abba");
+        SearchEntryRow row =
+                new SearchEntryRow(controller.get(), page, new SearchStyle(controller.get()));
+        row.show(SearchRow.result(artist("Abba", true), true));
+        TextView name = textOf(row.view, "Abba");
+        assertTrue(name.getCompoundDrawablesRelative()[2] instanceof VerifiedDrawable);
+        assertEquals("Abba, Verified by Spotify", name.getContentDescription().toString());
+        assertEquals(View.VISIBLE, find(row.view, FollowButton.class).getVisibility());
+
+        // The list uses the row again for a suggestion of another artist.
+        row.show(SearchRow.of(artist("Abba Tribute", false), true));
+        name = textOf(row.view, "Abba Tribute");
+        assertNull(name.getCompoundDrawablesRelative()[2]);
+        assertNull(name.getContentDescription());
+        assertEquals(View.GONE, find(row.view, FollowButton.class).getVisibility());
+    }
+
+    @Test
+    public void onlyResultsHaveTheFollowButton() {
+        SearchApi.Hit hit = artist("Abba", true);
+        assertEquals("", SearchRow.of(hit, true).followId);
+        assertTrue(SearchRow.of(hit, true).verified);
+        assertEquals(hit.id, SearchRow.result(hit, true).followId);
+        assertEquals("", SearchRow.result(hits(SearchApi.TRACK, 1).get(0), true).followId);
+        // Among artists alone, their kind goes without saying.
+        assertEquals("Artist", SearchRow.result(hit, true).detail);
+        assertEquals("", SearchRow.result(hit, false).detail);
+    }
+
+    @Test
+    public void onlySongsAreSwipedToTheQueue() throws Exception {
+        known("abba", 0, 3);
+        SearchPage page = search("abba");
+        page.choose(SearchFilter.ARTISTS);
+        idle();
+        swipe(page, placeOf(page, SearchApi.ARTIST), 600, 0);
+        assertEquals(List.of(), queue());
+    }
+
+    @Test
+    public void aRecentSongIsSwipedToTheQueue() throws Exception {
+        SearchApi.Hit song = hits(SearchApi.TRACK, 1).get(0);
+        song.title = "Before";
+        new SearchHistory(context).add(SearchSongs.recent(SearchSongs.of(song)));
+        capture();
+        SearchOverlay.openNow();
+        idle();
+        Field field = SearchOverlay.class.getDeclaredField("page");
+        field.setAccessible(true);
+        SearchPage page = (SearchPage) field.get(null);
+        ListAdapter rows = find(page.view(), ListView.class).getAdapter();
+        for (int i = 0; i < rows.getCount(); i++) {
+            if (rows.getItem(i) instanceof SearchRow row && row.recent != null) {
+                swipe(page, i, 600, 0);
+            }
+        }
+        assertEquals(List.of("Before"), queue());
     }
 }

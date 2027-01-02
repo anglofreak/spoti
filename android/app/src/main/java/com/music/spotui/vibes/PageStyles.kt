@@ -19,11 +19,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.music.spotui.data.preferences.isLibraryGridView
 import com.music.spotui.data.preferences.setLibraryGridView
+import com.music.spotui.stream.NowLayout
 import org.json.JSONObject
 
 /** How a playlist, album or artist is shown in the list view of Your Library. */
 enum class LibraryRows(val label: String) {
-    PLAIN("Classic"), COMPACT("Compact"), LARGE("Large"), CARDS("Cards"), COLOUR("Cover colours"), OUTLINE("Outline"),
+    PLAIN("Classic"), COMPACT("Compact"), LARGE("Large"), CARDS("Cards"), COLOUR("Cover colors"), OUTLINE("Outline"),
 }
 
 /** The shape covers are cut to. [SOFT] follows the corner setting of the whole app. */
@@ -40,14 +41,14 @@ enum class LibraryTitle(val label: String) {
 enum class LibraryChips(val label: String) { CLASSIC("Classic"), GLASS("Glass"), OUTLINE("Outline"), TEXT("Text") }
 
 /** What is behind Your Library. [COVERS] shows the first cover, blurred. */
-enum class LibraryBackdrop(val label: String) { GLOW("Glow"), COVERS("Cover blur"), COLOUR("Cover colour"), PLAIN("Plain") }
+enum class LibraryBackdrop(val label: String) { GLOW("Glow"), COVERS("Cover blur"), COLOUR("Cover color"), PLAIN("Plain") }
 
 /** How the entries of Your Library come in when the page opens. */
 enum class LibraryEnter(val label: String) { OFF("Off"), RISE("Rise"), POP("Pop"), SLIDE("Slide"), FLIP("Flip") }
 
 /** What is behind Now Playing. */
 enum class PlayerBackdrop(val label: String) {
-    LIVING("Living"), BLUR("Cover blur"), GRADIENT("Gradient"), SPOTLIGHT("Spotlight"), DUOTONE("Two colours"), PLAIN("Plain"),
+    LIVING("Living"), BLUR("Cover blur"), GRADIENT("Gradient"), SPOTLIGHT("Spotlight"), DUOTONE("Two colors"), PLAIN("Plain"),
 }
 
 /** The size of the cover on Now Playing. */
@@ -92,6 +93,16 @@ data class PageStyle(
     val coverShadow: Boolean = false,
     val titleCentred: Boolean = false,
     val titleSize: TitleSize = TitleSize.NORMAL,
+    /** The font of the title and the artist as [com.music.spotui.ui.theme.AppFont.id]; empty for the app's own. */
+    val titleFont: String = "",
+    /** The colour of the title and the artist, a [PartColour]. */
+    val titleColour: Int = PartColour.OWN,
+    /** The font of the lyrics under the cover, as [titleFont]. */
+    val lyricFont: String = "",
+    /** The colour of the lyrics under the cover, a [PartColour]. */
+    val lyricColour: Int = PartColour.OWN,
+    /** The colour of the buttons, a [PartColour]. */
+    val buttonColour: Int = PartColour.OWN,
 ) : java.io.Serializable {
     /** The choices as text, for storing and for the editor's Undo. Choices left at their standard value are not written. */
     fun encode(): String {
@@ -119,6 +130,11 @@ data class PageStyle(
         put("cover_shadow", coverShadow, standard.coverShadow)
         put("title_centred", titleCentred, standard.titleCentred)
         put("title_size", titleSize, standard.titleSize)
+        put("title_font", titleFont, standard.titleFont)
+        put("title_colour", titleColour, standard.titleColour)
+        put("lyric_font", lyricFont, standard.lyricFont)
+        put("lyric_colour", lyricColour, standard.lyricColour)
+        put("button_colour", buttonColour, standard.buttonColour)
         return if (o.length() == 0) "" else o.toString()
     }
 
@@ -130,6 +146,7 @@ data class PageStyle(
         fun decode(text: String?): PageStyle {
             val standard = PageStyle()
             val o = runCatching { JSONObject(text.orEmpty()) }.getOrNull() ?: return standard
+            fun colour(key: String) = o.optInt(key, PartColour.OWN).coerceIn(PartColour.RANGE)
             fun <T : Enum<T>> choice(key: String, all: List<T>, usual: T): T = all.firstOrNull { it.name == o.optString(key) } ?: usual
             return PageStyle(
                 shortcuts = choice("shortcuts", ShortcutStyle.entries, standard.shortcuts),
@@ -151,6 +168,11 @@ data class PageStyle(
                 coverShadow = o.optBoolean("cover_shadow", standard.coverShadow),
                 titleCentred = o.optBoolean("title_centred", standard.titleCentred),
                 titleSize = choice("title_size", TitleSize.entries, standard.titleSize),
+                titleFont = o.optString("title_font", standard.titleFont),
+                titleColour = colour("title_colour"),
+                lyricFont = o.optString("lyric_font", standard.lyricFont),
+                lyricColour = colour("lyric_colour"),
+                buttonColour = colour("button_colour"),
             )
         }
     }
@@ -162,14 +184,22 @@ object PageStyles {
     private const val KEY = "style"
 
     private var state by mutableStateOf(PageStyle())
+    private var draftState by mutableStateOf<PageStyle?>(null)
     private var gridState by mutableStateOf(false)
+    private var lyricLineState by mutableStateOf(false)
     private var loaded = false
 
-    /** The choices in use. */
-    val current: PageStyle get() = state
+    /** The choices to draw with: the stored ones, or those shown while a colour is being picked. */
+    val current: PageStyle get() = draftState ?: state
+
+    /** The stored choices. */
+    val saved: PageStyle get() = state
 
     /** True while Your Library shows covers in a grid instead of a list, as its own button sets it. */
     val grid: Boolean get() = gridState
+
+    /** True while Now Playing shows the lyrics under the cover, as its menu and Settings set it. */
+    val lyricLine: Boolean get() = lyricLineState
 
     /** Reads the stored choices once per process. */
     @JvmStatic
@@ -178,6 +208,7 @@ object PageStyles {
         loaded = true
         state = PageStyle.decode(prefs(context).getString(KEY, null))
         gridState = isLibraryGridView(context)
+        lyricLineState = NowLayout.showsLyricLine(context)
     }
 
     /** Reads the stored choices again after a backup replaced them. */
@@ -193,12 +224,27 @@ object PageStyles {
         gridState = on
     }
 
+    /** Shows the lyrics under the cover on Now Playing, or hides them. */
+    fun setLyricLine(context: Context, on: Boolean) = NowLayout.setLyricLine(context, on)
+
+    /** Called by [NowLayout] once it has stored whether the lyrics under the cover are shown. */
+    @JvmStatic
+    fun lyricLineSet(on: Boolean) {
+        lyricLineState = on
+    }
+
+    /** Shows [next] without storing it, for example while a colour is being picked; null shows the stored choices again. */
+    fun draft(next: PageStyle?) {
+        draftState = next
+    }
+
     /** Stores [next] and shows it at once. */
     fun save(context: Context, next: PageStyle) {
         load(context)
         val value = next.copy(columns = next.columns.coerceIn(PageStyle.COLUMNS))
         prefs(context).edit().putString(KEY, value.encode()).apply()
         state = value
+        draftState = null
     }
 
     /** Changes one or more choices. */
@@ -207,5 +253,5 @@ object PageStyles {
         save(context, change(state))
     }
 
-    private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    internal fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 }

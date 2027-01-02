@@ -17,6 +17,7 @@ import com.music.spotui.plugin.host.discovery.PluginCatalog
 import com.music.spotui.plugin.host.trust.InMemoryPluginTrustStorage
 import com.music.spotui.plugin.host.trust.PluginTrustStore
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -49,6 +50,44 @@ class ProviderLineupStoreTest {
         store.resetLineup(ProviderCapability.STREAM, lossless)
         assertNull(store.getSavedOrder(ProviderCapability.STREAM, lossless))
         assertTrue(store.getLeftOut(ProviderCapability.STREAM, lossless).isEmpty())
+    }
+
+    @Test
+    fun aLosslessOrderIsKeptAsItIsArranged() {
+        val store = ProviderOrderingStore(InMemoryProviderOrderingStorage())
+        val order = listOf("aac", ProviderDefaults.STASH_ID, youtube, ProviderDefaults.ARCOD_ID)
+        val plugins = order.map { TestPluginFixtures.discoveredPlugin(it, displayName = it, capabilities = PluginContract.Capability.CAP_MEDIA_STREAM) }
+        val catalog = PluginCatalog(FakePluginDiscoverySource(plugins)).apply { refresh() }
+        val trust = PluginTrustStore(InMemoryPluginTrustStorage()).apply {
+            plugins.forEach { approvePlugin(it.packageName, it.signingCertSha256, it.capabilities) }
+        }
+        val registry = ProviderRegistry(catalog, trust, store, emptyList())
+        fun asked() = registry.getOrderedProviders(ProviderCapability.STREAM, lossless).map { it.id }
+        // An order from before is asked as before: the sources with lossless audio first.
+        store.setLineup(ProviderCapability.STREAM, order, emptySet(), lossless)
+        assertEquals(listOf(ProviderDefaults.STASH_ID, ProviderDefaults.ARCOD_ID, "aac", youtube), asked())
+        // Once the listener has moved a source on the page, the order counts as it stands there.
+        store.setLineup(ProviderCapability.STREAM, order, emptySet(), lossless, mixed = true)
+        assertTrue(store.isMixed(ProviderCapability.STREAM, lossless))
+        assertEquals(order, asked())
+        assertEquals(order, registry.lineup(ProviderCapability.STREAM, lossless).active)
+        assertFalse(store.isMixed(ProviderCapability.DOWNLOAD, lossless))
+        store.resetLineup(ProviderCapability.STREAM, lossless)
+        assertFalse(store.isMixed(ProviderCapability.STREAM, lossless))
+    }
+
+    @Test
+    fun aLosslessSourceThatIsInstalledLaterJoinsTheOthersOfItsKind() {
+        val store = ProviderOrderingStore(InMemoryProviderOrderingStorage())
+        val order = listOf(ProviderDefaults.ARCOD_ID, "aac", youtube)
+        val plugins = (order + ProviderDefaults.STASH_ID).map { TestPluginFixtures.discoveredPlugin(it, displayName = it, capabilities = PluginContract.Capability.CAP_MEDIA_STREAM) }
+        val catalog = PluginCatalog(FakePluginDiscoverySource(plugins)).apply { refresh() }
+        val trust = PluginTrustStore(InMemoryPluginTrustStorage()).apply {
+            plugins.forEach { approvePlugin(it.packageName, it.signingCertSha256, it.capabilities) }
+        }
+        store.setLineup(ProviderCapability.STREAM, order, emptySet(), lossless, mixed = true)
+        val registry = ProviderRegistry(catalog, trust, store, emptyList())
+        assertEquals(listOf(ProviderDefaults.ARCOD_ID, ProviderDefaults.STASH_ID, "aac", youtube), registry.lineup(ProviderCapability.STREAM, lossless).active)
     }
 
     @Test

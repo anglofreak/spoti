@@ -303,7 +303,7 @@ class ConnectCommandAndClusterParserTest {
     /** What the active device plays, in the JSON form and in the binary form of the same state. */
     @Test
     fun theActiveDevicesPlaybackIsReadFromBothForms() {
-        fun track(uri: String) = JsonCodec.obj("uri" to uri)
+        fun track(uri: String) = JsonCodec.obj("uri" to uri, "uid" to "id of $uri")
         val json = ClusterParser.parseDealerCluster(
             JsonCodec.obj(
                 "payloads" to JsonCodec.arr(
@@ -330,7 +330,7 @@ class ConnectCommandAndClusterParserTest {
                 ),
             ),
         )!!
-        fun protoTrack(uri: String) = ProtoWriter().string(1, uri)
+        fun protoTrack(uri: String) = ProtoWriter().string(1, uri).string(2, "id of $uri")
         val proto = ClusterParser.parseStateAnswer(
             ProtoWriter().string(2, "desk").message(
                 3,
@@ -341,7 +341,7 @@ class ConnectCommandAndClusterParserTest {
             ).message(4, ProtoWriter().string(1, "desk").message(2, ProtoWriter().string(3, "Desk").varint(7, 1L)))
                 .varint(9, 1_700_000_004_000L).toByteArray(),
         )!!
-        val expected = ClusterPlayer(songB, list, true, 30_000L, 1_700_000_000_000L, 200_000L, true, listOf(songA), listOf(songC))
+        val expected = ClusterPlayer(songB, list, true, 30_000L, 1_700_000_000_000L, 200_000L, true, listOf(songA), listOf(songC), previousUids = listOf("id of $songA"), nextUids = listOf("id of $songC"))
         for (delta in listOf(json, proto)) {
             assertEquals("desk", delta.activeDeviceId)
             assertEquals(mapOf("desk" to "Desk"), delta.deviceNames)

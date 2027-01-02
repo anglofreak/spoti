@@ -23,25 +23,15 @@ import kotlinx.serialization.json.jsonPrimitive
  *
  * The first comes from spclient's `content-filter` service: a list of titles in the listener's
  * language, each with a query such as `tags contains pop`. The second comes from its
- * `extended-metadata` service, which speaks Protobuf:
- *
- *   BatchedEntityRequest { repeated EntityRequest { string entity_uri = 1;
- *                          repeated ExtensionQuery { ExtensionKind extension_kind = 1 } query = 2 } entity_request = 2 }
- *   BatchedExtensionResponse { repeated EntityExtensionDataArray { repeated EntityExtensionData {
- *                              string entity_uri = 2; google.protobuf.Any extension_data = 3 } extension_data = 3 } = 2 }
- *   ExtensionDescriptorData { repeated ExtensionDescriptor { string text = 1 } descriptors = 1 }
- *
- * The session token is the same one the lyrics and Canvas requests use.
+ * `extended-metadata` service (see [ExtendedMetadata]).
  */
 object SpotifyTags {
     private const val FILTERS = "https://spclient.wg.spotify.com/content-filter/v1/liked-songs?subjective=true&market=from_token"
-    private const val METADATA = "https://spclient.wg.spotify.com/extended-metadata/v0/extended-metadata"
-    private const val TRACK_DESCRIPTOR = 6L
     private const val QUERY = "tags contains "
     private const val TRACK = "spotify:track:"
 
     /** The most songs one request of [ofTracks] asks for. */
-    const val BATCH = 500
+    const val BATCH = ExtendedMetadata.BATCH
 
     /** A genre or mood: the [title] shown to the listener and the [tag] its songs carry. */
     data class Filter(val title: String, val tag: String)
@@ -62,13 +52,8 @@ object SpotifyTags {
      * The tags of the songs [trackIds], at most [BATCH] of them. A song the service knows no tags
      * of has an empty list; one that is missing from the answer was not looked up.
      */
-    suspend fun ofTracks(trackIds: List<String>): Result<Map<String, List<String>>> = request("track-tags") { token ->
-        SpotifyCanvas.client.post(METADATA) {
-            header("Authorization", "Bearer $token")
-            header("Accept", "application/protobuf")
-            setBody(tagRequest(trackIds), SpotifyCanvas.PROTOBUF)
-        }
-    }.mapCatching { parseTags(it.readRawBytes()) }
+    suspend fun ofTracks(trackIds: List<String>): Result<Map<String, List<String>>> =
+        ExtendedMetadata.ask("track-tags", trackIds.map { TRACK + it }, ExtendedMetadata.TRACK_DESCRIPTOR).mapCatching(::parseTags)
 
     internal suspend fun request(name: String, send: suspend (token: String) -> HttpResponse): Result<HttpResponse> = runCatching {
         val token = Spotify.accessToken?.takeIf { it.isNotBlank() } ?: throw Spotify.SpotifyException(401, "Not authenticated")
@@ -88,42 +73,13 @@ object SpotifyTags {
         }
     }
 
-    internal fun tagRequest(trackIds: List<String>): ByteArray {
-        val query = ProtoWriter().varint(1, TRACK_DESCRIPTOR).toByteArray()
-        val body = ProtoWriter()
-        for (id in trackIds) body.bytes(2, ProtoWriter().string(1, TRACK + id).bytes(2, query).toByteArray())
-        return body.toByteArray()
-    }
-
     internal fun parseTags(answer: ByteArray): Map<String, List<String>> {
         val tags = HashMap<String, List<String>>()
-        ProtoReader(answer).each(2) { array ->
-            array.each(3) { entity ->
-                var id = ""
-                val texts = ArrayList<String>()
-                while (entity.next()) {
-                    when (entity.field) {
-                        2 -> id = entity.string().removePrefix(TRACK)
-                        3 -> ProtoReader(entity.bytes()).each(2) { data ->
-                            data.each(1) { descriptor -> descriptor.text(1)?.let(texts::add) }
-                        }
-                        else -> entity.skip()
-                    }
-                }
-                if (id.isNotEmpty()) tags[id] = texts
-            }
+        ExtendedMetadata.entries(answer) { uri, details ->
+            val texts = ArrayList<String>()
+            for (detail in details) ProtoReader(detail).each(1) { descriptor -> descriptor.text(1)?.let(texts::add) }
+            tags[uri.removePrefix(TRACK)] = texts
         }
         return tags
-    }
-
-    /** Calls [read] for every nested message in the field [number]; the other fields are passed over. */
-    private inline fun ProtoReader.each(number: Int, read: (ProtoReader) -> Unit) {
-        while (next()) if (field == number && isBytes) read(ProtoReader(bytes())) else skip()
-    }
-
-    /** The text in the field [number], or null when the message has none. */
-    private fun ProtoReader.text(number: Int): String? {
-        while (next()) if (field == number && isBytes) return string() else skip()
-        return null
     }
 }

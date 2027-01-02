@@ -79,11 +79,11 @@ internal object DriveStreams {
 
     /** The copy of [provider] for the song [trackId] and the quality [tier], or null. */
     fun find(context: Context, trackId: String, provider: String, tier: String): DriveCopy? =
-        DriveCopies.of(context, trackId, tier).firstOrNull { it.name.provider == provider && it.usable }
+        DriveCopies.of(context, trackId, tier).firstOrNull { it.name.provider == provider && it.usable && !it.unchecked }
 
     /** A copy of the song [trackId] that is as good as the quality [tier] asks for, or null. */
     fun best(context: Context, trackId: String, tier: String): DriveCopy? =
-        DriveCopies.of(context, trackId, tier).filter { it.usable && it.meets(tier) }.maxByOrNull(DriveCopy::bytes)
+        DriveCopies.of(context, trackId, tier).filter { it.usable && !it.unchecked && it.meets(tier) }.maxByOrNull(DriveCopy::bytes)
 
     /** Whether the phone can play [copy] now: from its cache alone, or with a connection to Drive. */
     fun playable(context: Context, copy: DriveCopy): Boolean = !broken.holds(copy) && (

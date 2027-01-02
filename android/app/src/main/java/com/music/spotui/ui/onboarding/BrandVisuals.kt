@@ -73,6 +73,7 @@ import com.music.spotui.R
 import com.music.spotui.ui.components.rememberStepClock
 import com.music.spotui.ui.components.sway
 import com.music.spotui.ui.components.turn
+import com.music.spotui.ui.window.toWindowEdge
 import com.music.spotui.update.LocalNoticePill
 import kotlin.math.PI
 import kotlin.math.cos
@@ -114,7 +115,7 @@ internal fun SignatureBackdrop(
 ) {
     val clock = rememberStepClock()
     val glow = animateFloatAsState(intensity, tween(900, easing = FastOutSlowInEasing), label = "glow")
-    Canvas(modifier = modifier.fillMaxSize().graphicsLayer()) {
+    Canvas(modifier = modifier.toWindowEdge().fillMaxSize().graphicsLayer()) {
         drawRect(BrandNight)
         val phase = clock?.turn(11_000) ?: 0f
         val pulse = 0.82f + 0.18f * (clock?.sway(3_400) ?: 0.56f)

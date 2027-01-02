@@ -13,7 +13,9 @@ package com.music.spotui.stream;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import com.music.spotui.play.PrivateSession;
 import com.music.spotui.power.PowerMode;
+import com.music.spotui.vibes.Appearance;
 import com.music.spotui.vibes.ColourMatch;
 import java.util.Arrays;
 import java.util.Locale;
@@ -66,6 +68,9 @@ public final class ThemeStore {
 
     /** The name the teal palette was saved under before it was renamed. */
     private static final String OLD_TEAL_NAME = "Default";
+
+    /** What earlier versions stored for the listener's own colours ({@link Appearance#OWN_COLOURS}). */
+    private static final String OLD_OWN_NAME = "Your colour";
 
     /** The colours that the app's code names, which are also the palette called Teal. */
     public static final int[] DEFAULT = {
@@ -148,6 +153,10 @@ public final class ThemeStore {
         "121212 181818 282828 333333 FFFFFF B3B3B3 1DB954 3E3E3E 1ED760 A7A7A7"
     };
 
+    /** The greys that all pages have while the listener is incognito. They are never saved. */
+    private static final String INCOGNITO =
+            "202124 292A2D 35363A 3C4043 E8EAED 9AA0A6 E8EAED 5F6368 8AB4F8 BDC1C6";
+
     /** Type tag written into theme files. */
     public static final String FILE_FORMAT = "spotishit-theme";
 
@@ -191,6 +200,12 @@ public final class ThemeStore {
     }
 
     private static void read(Context c) {
+        if (c != null && PrivateSession.active(c)) {
+            int[] greys = palette(INCOGNITO);
+            plain = false;
+            active = amoled(c) || PowerMode.extreme(c) ? black(greys) : greys;
+            return;
+        }
         int[] colors;
         try {
             colors = palette(prefs(c).getString(PALETTE_KEY, DEFAULT_PALETTE));
@@ -256,6 +271,7 @@ public final class ThemeStore {
         SharedPreferences prefs = prefs(c);
         String unnamed = prefs.contains(PALETTE_KEY) ? NAMES[0] : DEFAULT_NAME;
         String name = prefs.getString(NAME_KEY, unnamed);
+        if (OLD_OWN_NAME.equals(name)) return Appearance.OWN_COLOURS;
         return OLD_TEAL_NAME.equals(name) ? NAMES[0] : name;
     }
 

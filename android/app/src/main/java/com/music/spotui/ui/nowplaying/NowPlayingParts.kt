@@ -41,10 +41,8 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.util.lerp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.music.spotui.ui.screens.CanvasPreload
 import com.music.spotui.ui.screens.rememberCanvasPreload
@@ -52,7 +50,6 @@ import com.music.spotui.ui.viewmodel.PlayerViewModel
 import com.music.spotui.ui.window.ReadingWidth
 import com.music.spotui.vibes.CustomizeMode
 import com.music.spotui.video.VideoIcons
-import kotlin.math.roundToInt
 
 /** The widest the title, the seek bar and the buttons of Now Playing get, with the space at their sides. */
 private val ControlsWidth = 796.dp
@@ -66,12 +63,6 @@ internal val WideCoverSize = 480.dp
 /** The place of the music video in a wide window: in the shape of a video, and wider than the cover it replaces. */
 internal fun Modifier.videoInWideWindow(): Modifier =
     sizeIn(maxWidth = ReadingWidth, maxHeight = WideCoverSize).aspectRatio(16f / 9f)
-
-/** A Canvas is made for a phone's screen, which is this wide for its height. */
-private const val CANVAS_SHAPE = 9f / 16f
-
-/** Up to this shape a Canvas fills the page; a wider page crops too much of it. */
-private const val FILLED_SHAPE = 0.7f
 
 /** The Canvas of the current track, which is played while [onPlayer] tells that Now Playing is open. */
 @Composable
@@ -131,6 +122,14 @@ internal fun WideControls(content: @Composable ColumnScope.() -> Unit) {
 internal fun Modifier.aboveGestureHandle(): Modifier =
     windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)).padding(bottom = 6.dp)
 
+/** Leaves the space below the last row that lifts it off the gesture handle, for a window too low to move only the row. */
+@Composable
+internal fun Modifier.roomForGestureHandle(): Modifier {
+    val density = LocalDensity.current
+    val handle = WindowInsets.navigationBars.getBottom(density) - WindowInsets.tappableElement.getBottom(density)
+    return padding(bottom = with(density) { (handle / 2).coerceAtLeast(0).toDp() })
+}
+
 /**
  * Lifts the last row of Now Playing on a phone off the gesture handle, which a long device name would
  * touch. Only the row moves, into the space above it; the page keeps its layout.
@@ -142,21 +141,5 @@ internal fun Modifier.offGestureHandle(): Modifier {
     return if (handle > 0) offset { IntOffset(0, -handle / 2) } else this
 }
 
-/**
- * Lets a Canvas fill a page of about its own shape. On a wider page it stands in the middle at its
- * own shape. In between, its width follows the page's, so the picture does not jump while the pane
- * grows to the whole window.
- */
-internal fun Modifier.canvasInWideWindow(): Modifier = layout { measurable, constraints ->
-    val across = canvasWidth(constraints.maxWidth, constraints.maxHeight)
-    val picture = measurable.measure(Constraints.fixed(across, constraints.maxHeight))
-    layout(constraints.maxWidth, constraints.maxHeight) { picture.place((constraints.maxWidth - across) / 2, 0) }
-}
-
-/** How wide a Canvas is shown on a page of [width] by [height]. */
-internal fun canvasWidth(width: Int, height: Int): Int {
-    val shape = width.toFloat() / height.coerceAtLeast(1)
-    if (shape <= FILLED_SHAPE) return width
-    val shown = lerp(FILLED_SHAPE, CANVAS_SHAPE, ((shape - FILLED_SHAPE) / (1f - FILLED_SHAPE)).coerceAtMost(1f))
-    return (height * shown).roundToInt()
-}
+/** The part of a low window that the cover has beside the controls. */
+internal const val COVER_SHARE = 0.46f

@@ -19,6 +19,7 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.cache.CacheDataSource
 import com.music.spotui.cache.PlaybackCache
 import com.music.spotui.data.preferences.getSpotifyCachedEntries
+import com.music.spotui.plugin.host.registry.ProviderDefaults
 import com.music.spotui.stream.PluginRoutes
 import java.io.File
 import java.io.OutputStream
@@ -44,21 +45,32 @@ internal object PhoneCacheCatalog {
     sealed class Copy {
         abstract val entry: RemoteDownloadEntry
 
+        /** The id of the source the copy came from. */
+        abstract val source: String
+
         /** A Direct playback copy stored as a file. */
-        data class FileCopy(val file: File, override val entry: RemoteDownloadEntry) : Copy()
+        data class FileCopy(val file: File, override val entry: RemoteDownloadEntry) : Copy() {
+            override val source: String get() = ProviderDefaults.DIRECT_ID
+        }
 
         /** An extension stream held completely in the media cache under [key]. */
-        data class StreamCopy(val key: String, val length: Long, override val entry: RemoteDownloadEntry) : Copy()
+        data class StreamCopy(val key: String, val length: Long, override val entry: RemoteDownloadEntry) : Copy() {
+            override val source: String get() = sourceOf(key)
+        }
     }
 
-    /** Manifest entries of every complete cached copy. */
-    fun entries(context: Context): List<RemoteDownloadEntry> = collect(context, null).map { it.entry }
+    /** Manifest entries of every complete cached copy that is [wanted], see [find]. */
+    fun entries(context: Context, wanted: (String, String) -> Boolean = { _, _ -> true }): List<RemoteDownloadEntry> =
+        collect(context, null, wanted).map { it.entry }
 
-    /** The complete cached copy of [spotifyId], or null. */
-    fun find(context: Context, spotifyId: String): Copy? {
+    /**
+     * The complete cached copy of [spotifyId], or null. Only a copy that [wanted] accepts counts; it is
+     * given the id of the source the copy came from and the name of its quality.
+     */
+    fun find(context: Context, spotifyId: String, wanted: (String, String) -> Boolean = { _, _ -> true }): Copy? {
         val id = spotifyId.trim()
         if (id.length != 22) return null
-        return collect(context, id).firstOrNull()
+        return collect(context, id, wanted).firstOrNull()
     }
 
     /** Writes the requested byte range of [copy] to the TV. */
@@ -66,6 +78,7 @@ internal object PhoneCacheCatalog {
         val headers = mapOf(
             TvLanHttp.HEADER_QUALITY to copy.entry.qualityLabel,
             TvLanHttp.HEADER_MIME to copy.entry.mimeType,
+            PhoneStreamRelay.HEADER_SOURCE to copy.source,
         )
         when (copy) {
             is Copy.FileCopy -> TvLanHttp.writeFileResponse(
@@ -115,12 +128,15 @@ internal object PhoneCacheCatalog {
         }
     }
 
-    private fun collect(context: Context, onlyId: String?): List<Copy> {
+    /** The source whose stream is stored under [key]. */
+    private fun sourceOf(key: String): String = key.split('|').getOrNull(1).orEmpty()
+
+    private fun collect(context: Context, onlyId: String?, wanted: (String, String) -> Boolean = { _, _ -> true }): List<Copy> {
         val app = context.applicationContext
         val out = ArrayList<Copy>()
         val seen = HashSet<String>()
 
-        runCatching {
+        if (wanted(ProviderDefaults.DIRECT_ID, "")) runCatching {
             for (meta in getSpotifyCachedEntries(app)) {
                 val id = meta.song.spotifyTrackId.trim()
                 if (id.length != 22 || (onlyId != null && !id.equals(onlyId, ignoreCase = true))) continue
@@ -162,9 +178,10 @@ internal object PhoneCacheCatalog {
                 if (length < MIN_COPY_BYTES || !PlaybackCache.isFullyCached(app, key)) continue
                 val container = PlaybackCache.streamContainer(app, key).orEmpty().lowercase(Locale.ROOT)
                 val mime = containerMime(container) ?: PlaybackCache.streamMimeType(app, key) ?: continue
-                val providerId = key.split('|').getOrNull(1).orEmpty()
+                val providerId = sourceOf(key)
                 val providerName = names[providerId] ?: providerId.substringAfterLast('.').replaceFirstChar { it.titlecase(Locale.ROOT) }
                 val quality = PlaybackCache.streamQualityLabel(app, key).orEmpty()
+                if (!wanted(providerId, quality)) continue
                 val label = TvLanHttp.joinLabel(listOf(providerName, quality, "Cached"))
                 seen.add(id)
                 out += Copy.StreamCopy(

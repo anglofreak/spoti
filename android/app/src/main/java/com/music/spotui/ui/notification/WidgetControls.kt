@@ -27,7 +27,11 @@ import com.music.spotui.di.SongPlayer
 import com.music.spotui.di.SpotifyPlaybackContext
 import com.music.spotui.di.SpotifyShuffleMode
 import com.music.spotui.di.SpotifyWebPlayer
+import com.music.spotui.hide.ChoiceStore
+import com.music.spotui.hide.HiddenSongs
 import com.music.spotui.dj.DjWidgetBridge
+import com.music.spotui.play.ChosenList
+import com.music.spotui.play.ChosenSongs
 import com.music.spotui.stream.PlaybackCommands
 import com.music.spotui.ui.navigation.albumRoute
 import com.music.spotui.ui.navigation.artistRoute
@@ -44,6 +48,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -83,25 +88,16 @@ internal class WidgetControls(
                     DjWidgetBridge.skipTalk()
                     SongPlayer.pause()
                 } else if (state.queue.value.isEmpty() && !state.playingState.value) {
-                    // The picks start only on a first launch; a stored session that could not be
-                    // read is kept (see SessionStartup.playWithEmptyQueue).
-                    when (SessionStartup.playWithEmptyQueue(context, state)) {
-                        SessionStartup.EmptyQueuePlay.RESUME -> {
-                            val player = sessionPlayer()
-                            if (player != null) player.play() else SongPlayer.play()
-                        }
-                        SessionStartup.EmptyQueuePlay.KEEP ->
-                            Log.w(TAG, "Widget Play: the stored session could not be read; it is kept and nothing is started")
-                        SessionStartup.EmptyQueuePlay.NOTHING_STORED -> startPicks()
-                    }
+                    // The picks start only on a first launch.
+                    if (resumeStored() == SessionStartup.EmptyQueuePlay.NOTHING_STORED) startPicks()
                 } else {
                     val player = sessionPlayer()
                     val playing = state.playingState.value
                     when {
                         player != null && playing -> player.pause()
                         player != null -> player.play()
-                        playing -> SongPlayer.pause()
-                        else -> SongPlayer.play()
+                        playing -> SongPlayer.pauseByListener()
+                        else -> SongPlayer.playByListener()
                     }
                 }
             }
@@ -133,6 +129,51 @@ internal class WidgetControls(
         }
         // Like, shuffle, repeat and the DJ change state the snapshot does not follow on its own.
         SpotishitWidgets.feedChanged(context)
+    }
+
+    /** Plays the session that was stored last. One that could not be read is kept (see [SessionStartup.playWithEmptyQueue]). */
+    private fun resumeStored(): SessionStartup.EmptyQueuePlay = SessionStartup.playWithEmptyQueue(context, state).also { stored ->
+        if (stored == SessionStartup.EmptyQueuePlay.RESUME) {
+            val player = sessionPlayer()
+            if (player != null) player.play() else SongPlayer.play()
+        } else if (stored == SessionStartup.EmptyQueuePlay.KEEP) {
+            Log.w(TAG, "Play: the stored session could not be read; it is kept and nothing is started")
+        }
+    }
+
+    /** Continues what played last. Returns false when that is nothing. */
+    fun resume(): Boolean {
+        if (state.queue.value.isEmpty()) return resumeStored() == SessionStartup.EmptyQueuePlay.RESUME
+        val player = sessionPlayer()
+        if (player != null) player.play() else SongPlayer.playByListener()
+        return true
+    }
+
+    /**
+     * Plays a [list] that the listener chose earlier. Returns false when nothing of it was found or
+     * something else was chosen meanwhile.
+     */
+    suspend fun playList(list: ChosenList): Boolean {
+        load?.cancel()
+        val choice = state.noteUserChoice()
+        val account = HomeCache.scope(context)
+        val songs = ChosenSongs.of(context, list, WIDGET_LOAD_TIMEOUT_MS)
+        if (!state.isLatestPendingChoice(choice)) return false
+        if (songs.isEmpty() || !HomeCache.isUnchanged(context.applicationContext, account.key, account.generation)) {
+            Log.w(TAG, "Nothing to play of a chosen list (${list.kind})")
+            return false
+        }
+        val from = when (list.kind) {
+            ChosenList.Kind.LIKED -> SpotifyPlaybackContext.likedSongs()
+            ChosenList.Kind.PLAYLIST -> SpotifyPlaybackContext.playlist(list.id)
+            else -> null
+        }
+        val page = when (list.kind) {
+            ChosenList.Kind.ALBUM -> PhoneList(list.name, albumRoute(list.name, list.artist, id = AlbumPageCache.ofSong(songs.first().spotifyTrackId)))
+            ChosenList.Kind.ARTIST -> PhoneList(list.name, artistRoute(list.name, list.id))
+            else -> null
+        }
+        return begin(songs, from, page)
     }
 
     /** Plays the stored picks for this time of day, or starts the DJ when there are none. */
@@ -219,31 +260,44 @@ internal class WidgetControls(
                 Log.w(TAG, "Nothing to play from the widget for $kind")
                 return@launch
             }
-            val shuffle = SpotifyWebPlayer.displayedSpotifyShuffleMode != SpotifyShuffleMode.OFF
-            val first = if (shuffle) {
-                state.startShuffled(songs, list)
-            } else {
-                state.startOrdered(songs, list)
-            } ?: return@launch
-            when (kind) {
-                WidgetLinks.KIND_ALBUM -> state.nameStartedList(
-                    PhoneList(name, albumRoute(name, artist, id = AlbumPageCache.ofSong(first.spotifyTrackId))),
-                )
-                WidgetLinks.KIND_ARTIST -> state.nameStartedList(PhoneList(name, artistRoute(name, id)))
+            // The widget can start the app; the hidden songs are read by then.
+            withContext(Dispatchers.IO) { ChoiceStore.open(context) }
+            // An album and an artist have no context of their own; their page names the list.
+            val page = when (kind) {
+                WidgetLinks.KIND_ALBUM -> PhoneList(name, albumRoute(name, artist, id = AlbumPageCache.ofSong(songs.first().spotifyTrackId)))
+                WidgetLinks.KIND_ARTIST -> PhoneList(name, artistRoute(name, id))
+                else -> null
             }
-            val queue = state.queue.value
-            var index = queue.indexOfFirst { it.id == first.id }.coerceAtLeast(0)
-            var song = first
-            if (!shuffle) {
-                val playable = PlaybackTransitionGuard.firstPlayableIndex(queue, PlaybackTransitionGuard.skipUnavailable())
-                if (playable >= 0) {
-                    index = playable
-                    song = queue[playable]
-                }
-            }
-            state.updateSongState(song.coverUri, song.title, song.singer, true, song.id, index, song.album)
-            SongPlayer.markNextPlayOrigin("user")
-            SongPlayer.playSong(song.url, context.applicationContext)
+            begin(songs, list, page)
         }
+    }
+
+    /** Plays [songs] from the first playable one, shuffled when shuffle is on. Returns false when none can be played. */
+    private fun begin(songs: List<SongsModel>, list: SpotifyPlaybackContext?, page: PhoneList?): Boolean {
+        val shuffle = SpotifyWebPlayer.displayedSpotifyShuffleMode != SpotifyShuffleMode.OFF
+        val first = if (shuffle) {
+            state.startShuffled(songs, list, page)
+        } else {
+            state.startOrdered(songs, list, page)
+        }
+        if (first == null) {
+            state.updatePreparingState(false)
+            HiddenSongs.anyPlays(HiddenSongs.of(list, page), songs)
+            return false
+        }
+        val queue = state.queue.value
+        var index = queue.indexOfFirst { it.id == first.id }.coerceAtLeast(0)
+        var song = first
+        if (!shuffle) {
+            val playable = PlaybackTransitionGuard.firstPlayableIndex(queue, PlaybackTransitionGuard.skipUnavailable())
+            if (playable >= 0) {
+                index = playable
+                song = queue[playable]
+            }
+        }
+        state.updateSongState(song.coverUri, song.title, song.singer, true, song.id, index, song.album)
+        SongPlayer.markNextPlayOrigin("user")
+        SongPlayer.playSong(song.url, context.applicationContext)
+        return true
     }
 }

@@ -44,9 +44,6 @@ object PodcastExtras {
     /** The default skip length in both directions. */
     const val DEFAULT_SKIP_MS = 15_000L
 
-    /** On a first visit to a show, episodes released this recently count as new. */
-    const val FIRST_VISIT_WINDOW_MS = 7L * 24 * 60 * 60 * 1000
-
     /** Episodes older than this are never marked new, however long ago the last visit was. */
     const val NEW_LIMIT_MS = 30L * 24 * 60 * 60 * 1000
 
@@ -106,10 +103,10 @@ object PodcastExtras {
 
     /**
      * Whether Now Playing shows an episode's read-along transcript in place of the cover when the
-     * episode has one. On by default.
+     * episode has one. The listener chooses it there with "Read along"; off by default.
      */
     @JvmStatic
-    fun showCaptions(context: Context): Boolean = prefs(context).getBoolean(KEY_CAPTIONS, true)
+    fun showCaptions(context: Context): Boolean = prefs(context).getBoolean(KEY_CAPTIONS, false)
 
     @JvmStatic
     fun setShowCaptions(context: Context, on: Boolean) {
@@ -157,13 +154,13 @@ object PodcastExtras {
 
     /**
      * Whether an episode released at [releaseMs] is new: it was released after [previousVisit]
-     * (or within the last week on a first visit), is no older than [NEW_LIMIT_MS], and has not
+     * (so nothing is on a first visit), is no older than [NEW_LIMIT_MS], and has not
      * been started or played.
      */
     fun isNew(releaseMs: Long, previousVisit: Long, now: Long, heard: Boolean): Boolean {
         if (heard || releaseMs <= 0L || releaseMs > now + 24 * 60 * 60 * 1000L) return false
         if (now - releaseMs > NEW_LIMIT_MS) return false
-        return if (previousVisit > 0L) releaseMs > previousVisit else now - releaseMs <= FIRST_VISIT_WINDOW_MS
+        return previousVisit in 1L until releaseMs
     }
 
     /** The release time of an ISO 8601 date or date-time, in milliseconds, or 0 when unknown. */

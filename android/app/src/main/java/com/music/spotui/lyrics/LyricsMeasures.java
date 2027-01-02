@@ -11,7 +11,9 @@
 
 package com.music.spotui.lyrics;
 
+import android.content.res.Configuration;
 import android.content.res.Resources;
+import com.music.spotui.ui.window.WindowLayout;
 
 /**
  * The sizes that the layout and the drawing of the lines have in common. Everything is asked for
@@ -29,6 +31,20 @@ final class LyricsMeasures {
         this.inline = inline;
         this.stage = stage;
         this.motion = motion;
+    }
+
+    /**
+     * How the page is laid out: in a low window, such as a phone on its side, the lines stand beside the
+     * cover and the controls.
+     */
+    WindowLayout window() {
+        Configuration now = resources.getConfiguration();
+        return new WindowLayout(now.screenWidthDp, now.screenHeightDp);
+    }
+
+    /** Whether the cover, the title and the controls stand beside the lines. */
+    boolean beside() {
+        return !inline && !stage && window().getSidePanel();
     }
 
     int dp(int value) {
@@ -58,6 +74,7 @@ final class LyricsMeasures {
     float leadSize(int width) {
         float baseSize = inline ? dpF(25)
                 : stage ? clamp(dpF(28), width * 0.044f, dpF(58))
+                : window().getLowLandscape() ? clamp(dpF(26), dpF(window().getHeightDp()) * 0.0865f, dpF(40))
                 : clamp(dpF(32), width * 0.0865f, dpF(54));
         return baseSize * (motion.config().sizePercent / 100f);
     }

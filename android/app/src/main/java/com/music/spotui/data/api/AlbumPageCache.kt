@@ -16,8 +16,8 @@ import com.music.spotui.data.entity.ArtistOverviewModel
 /**
  * Pages of the catalog opened in this session, by key, kept in memory so that a page opened again
  * stands at once instead of being read again. The pages come from the public catalog and hold
- * nothing of the account, so they are kept across sign-ins. At most [max] pages are kept, each for
- * [FRESH_MS].
+ * nothing of the account, so they are kept across sign-ins. At most [max] pages are kept. One is
+ * fresh for [FRESH_MS]; an older one only stands in while the page is read again.
  */
 internal class PageCache<T : Any>(private val max: Int) {
     private val pages = object : LinkedHashMap<String, Pair<Long, T>>(16, 0.75f, true) {
@@ -28,10 +28,12 @@ internal class PageCache<T : Any>(private val max: Int) {
     @Synchronized
     fun get(key: String, now: Long): T? {
         val (at, page) = pages[key] ?: return null
-        if (now - at <= FRESH_MS) return page
-        pages.remove(key)
-        return null
+        return page.takeIf { now - at <= FRESH_MS }
     }
+
+    /** The page kept as [key], however old it is, or null when none is kept. */
+    @Synchronized
+    fun getAny(key: String): T? = pages[key]?.second
 
     /** Keeps [page] as [key]. */
     @Synchronized
@@ -94,9 +96,14 @@ object ArtistPageCache {
     /** The page kept for the artist [id], or null when none is kept or it is too old. */
     fun get(id: String, now: Long = System.currentTimeMillis()): ArtistOverviewModel? = pages.get(id, now)
 
-    /** Keeps [page], unless its discography is missing or still being read. */
-    fun put(page: ArtistOverviewModel, now: Long = System.currentTimeMillis()) {
-        if (page.id.isNotBlank() && !page.discographyPending && page.discography.isNotEmpty()) pages.put(page.id, page, now)
+    /** The page kept for the artist [id], however old it is, or null when none is kept. */
+    fun getAny(id: String): ArtistOverviewModel? = pages.getAny(id)
+
+    /** Keeps [page] and returns true, unless its discography is missing or still being read. */
+    fun put(page: ArtistOverviewModel, now: Long = System.currentTimeMillis()): Boolean {
+        if (page.id.isBlank() || page.discographyPending || page.discography.isEmpty()) return false
+        pages.put(page.id, page, now)
+        return true
     }
 
     /** Forgets every page; for tests. */

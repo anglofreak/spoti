@@ -27,12 +27,14 @@ import android.webkit.WebView
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import com.bumptech.glide.Glide
+import com.music.spotui.R
 import com.music.spotui.di.SpotifyWebPlayer
 import com.music.spotui.lyrics.BackgroundMemory
 import com.music.spotui.lyrics.SpicyPerformance
 import com.music.spotui.ui.notification.ForegroundWatch
 import com.music.spotui.webengine.FirefoxEngineRuntime
 import java.lang.ref.WeakReference
+import java.util.function.BooleanSupplier
 
 /**
  * Releases the main activity instance after the app has been hidden for a while.
@@ -47,9 +49,10 @@ import java.lang.ref.WeakReference
  * Spotify Connect and the Count plays page run outside the activity and are not affected.
  *
  * A quick switch to another app returns to the same instance: the release waits [HIDDEN_MS]. The
- * activity also stays while a screen shown as a dialog (Settings and other full-screen pages) or
- * a web page such as a sign-in page is open, because the state of those screens is not part of
- * the saved state. Screens whose state lives only in their composition (the queue sheet, Search,
+ * activity also stays while a screen shown as a dialog or a web page such as a sign-in page is
+ * open, because the state of those screens is not part of the saved state. Settings opens again at
+ * the same page and place ([opensAgain]), so it keeps the activity for [OPENS_AGAIN_MS] only.
+ * Screens whose state lives only in their composition (the queue sheet, Search,
  * an unsaved Library order, sign-in, TV pairing, the cover designer) hold the activity through
  * [KeepWhile] or [hold] while they are open. Full-screen lyrics save whether they are open and
  * do not hold it. When the task or the window list
@@ -60,6 +63,9 @@ object HiddenUiRelease {
 
     /** Time the app must stay hidden before its activity is released. */
     private const val HIDDEN_MS = 30_000L
+
+    /** Time hidden after which a window that opens again by itself goes with the activity. */
+    private const val OPENS_AGAIN_MS = 10 * 60_000L
 
     /** Interval between further attempts while something still needs the activity. */
     private const val RETRY_MS = 60_000L
@@ -119,6 +125,18 @@ object HiddenUiRelease {
             onDispose { if (active) unhold(reason) }
         }
     }
+
+    /**
+     * Says that the window with the outermost view [window] is opened again with the activity, at
+     * the place where it was. [settled] tells whether that is so at the moment; while it is not,
+     * for example because text was typed that is saved nowhere, the window keeps the activity as
+     * any other does.
+     */
+    @JvmStatic
+    fun opensAgain(window: View, settled: BooleanSupplier) = window.setTag(R.id.opens_again, settled)
+
+    private fun opensAgain(window: View): Boolean =
+        (window.getTag(R.id.opens_again) as? BooleanSupplier)?.asBoolean == true
 
     private fun heldFor(): String? = synchronized(holds) {
         holds.keys.takeIf { it.isNotEmpty() }?.joinToString()
@@ -198,14 +216,18 @@ object HiddenUiRelease {
         val activity = target.get() ?: return
         if (activity.isFinishing || activity.isDestroyed || SpicyPerformance.analyze()) return
         attempts++
-        val reason = keepReason(activity)
-        if (reason != null) {
-            Log.i(TAG, "Main screen kept while hidden: $reason")
+        val hiddenMs = SystemClock.elapsedRealtime() - hiddenAt
+        val windows = windowsOver(activity)
+        val reason = keepReason(activity, windows)
+        val leftMs = if (windows.isNullOrEmpty()) 0L else OPENS_AGAIN_MS - hiddenMs
+        if (reason != null || leftMs > 0L) {
+            Log.i(TAG, "Main screen kept while hidden: ${reason ?: "Settings is open, for another ${leftMs / 1000} s"}")
             if (attempts == 1) BackgroundMemory.uiKept()
-            if (attempts < MAX_ATTEMPTS) main.postDelayed(release, RETRY_MS)
+            if (reason == null) main.postDelayed(release, leftMs)
+            else if (attempts < MAX_ATTEMPTS) main.postDelayed(release, RETRY_MS)
             return
         }
-        val hiddenFor = (SystemClock.elapsedRealtime() - hiddenAt) / 1000L
+        val hiddenFor = hiddenMs / 1000L
         val done = try {
             activity.releaseInstance()
         } catch (error: Throwable) {
@@ -225,8 +247,11 @@ object HiddenUiRelease {
     private fun idOf(task: ActivityManager.RecentTaskInfo): Int =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) task.taskId else task.id
 
-    /** Returns why the activity has to stay, or null when it may be released. */
-    private fun keepReason(activity: Activity): String? {
+    /**
+     * Returns why the activity has to stay, or null when it may be released, at the latest once the
+     * [windows] over it that open again have had their time.
+     */
+    private fun keepReason(activity: Activity, windows: List<View>?): String? {
         if (activity.isChangingConfigurations) return "configuration change"
         // Without the foreground service the activity is what keeps Android from stopping the process,
         // for example while the display is locked over it.
@@ -249,7 +274,11 @@ object HiddenUiRelease {
         if (top.packageName != activity.packageName || top.className != activity.javaClass.name) {
             return "another screen is open above it"
         }
-        extraWindows(activity)?.let { return it }
+        if (windows == null) return "window list unknown"
+        val lasting = windows.filterNot(::opensAgain)
+        if (lasting.isNotEmpty()) {
+            return "a screen shown as a dialog is open (${lasting.joinToString { described(it) }}, over ${page()})"
+        }
         // A web page such as a sign-in page would start again from its first step.
         activity.window?.peekDecorView()?.let { decor -> if (webPage(decor)) return "a web page is open" }
         return null
@@ -265,32 +294,40 @@ object HiddenUiRelease {
         return false
     }
 
+    /** The kind of page that is open in the app's own window, such as "playlist/{id}". */
+    private fun page(): String = AppWindow.nav()?.currentDestination?.route ?: "no page"
+
+    /** What tells the window of [view] from others in the log: its kind, its size and its content. */
+    private fun described(view: View): String {
+        val inside = generateSequence(view) { (it as? ViewGroup)?.getChildAt(0) }
+            .map { it.javaClass.name }.firstOrNull { it.startsWith("com.music.spotui.") }
+        return listOfNotNull(view.javaClass.simpleName, "${view.width}x${view.height}", inside?.substringAfterLast('.'))
+            .joinToString(" ")
+    }
+
     /**
-     * Returns a reason naming the open windows of [activity] other than its own window that can
-     * take focus, such as dialogs and pop-up menus, or a reason saying the window list cannot be
-     * read; returns null when there are no such windows. The list is the framework's record of the
-     * process's windows, read the way window inspection libraries read it.
+     * Returns the open windows of [activity] other than its own window that can take focus, such as
+     * dialogs and pop-up menus, or null when the window list cannot be read. The list is the
+     * framework's record of the process's windows, read the way window inspection libraries read it.
      */
-    private fun extraWindows(activity: Activity): String? {
+    private fun windowsOver(activity: Activity): List<View>? {
         val decor = activity.window?.peekDecorView()
         val views = try {
             val type = Class.forName("android.view.WindowManagerGlobal")
             val global = type.getMethod("getInstance").invoke(null)
             val field = type.getDeclaredField("mViews").apply { isAccessible = true }
-            ArrayList(field.get(global) as? List<*> ?: return "window list unknown")
+            ArrayList(field.get(global) as? List<*> ?: return null)
         } catch (error: Throwable) {
             Log.i(TAG, "Window list unavailable: ${error.javaClass.simpleName}")
-            return "window list unknown"
+            return null
         }
         // Windows that cannot take focus, such as the brief notice pill, hold no screen state.
-        val names = views.filterIsInstance<View>()
+        return views.filterIsInstance<View>()
             .filter { it !== decor && it.isAttachedToWindow && owner(it.context) === activity }
             .filter {
                 val params = it.layoutParams as? WindowManager.LayoutParams
                 params == null || params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0
             }
-            .map { it.javaClass.simpleName }
-        return names.takeIf { it.isNotEmpty() }?.let { "a screen shown as a dialog is open (${it.joinToString()})" }
     }
 
     private fun owner(context: Context?): Activity? {

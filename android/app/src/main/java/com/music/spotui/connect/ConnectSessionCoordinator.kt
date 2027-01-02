@@ -84,6 +84,8 @@ class ConnectSessionCoordinator(
     private val pausedReleaseMs: () -> Long = { PAUSED_RELEASE_MS },
     /** How long a song another device asked for may take to start. */
     private val pendingStartMs: Long = PENDING_START_MS,
+    /** Added to the version in this device's description, for the listener's own computers. */
+    private val deviceNote: () -> String = { "" },
 ) {
     private data class ActivePlay(
         val trackId: String,
@@ -209,6 +211,9 @@ class ConnectSessionCoordinator(
     private var lastSampleElapsedMs: Long = 0L
     private var handedOff: Boolean = false
     private var putDirty: Boolean = false
+
+    /** The [deviceNote] in the last description that was sent. Coordinator's thread. */
+    private var toldNote = ""
 
     /** Why the last state was sent when the service did not take it; null once a state arrived. */
     private var lostReason: PutStateReason? = null
@@ -477,10 +482,17 @@ class ConnectSessionCoordinator(
     fun setDeviceTypePreference(value: String) {
         if (value.isBlank()) return
         storage.setDeviceTypePreference(value)
-        executor.execute {
-            if (stateMachine.state is DealerConnectionState.Connected) {
-                sendPutState(PutStateReason.PLAYER_STATE_CHANGED, isActive = isDeviceActive && activePlay != null)
-            }
+        executor.execute(::describe)
+    }
+
+    /** Tells the account this device's description again when [deviceNote] is another one by now. */
+    fun describeAgain() {
+        executor.execute { if (deviceNote() != toldNote) describe() }
+    }
+
+    private fun describe() {
+        if (stateMachine.state is DealerConnectionState.Connected) {
+            sendPutState(PutStateReason.PLAYER_STATE_CHANGED, isActive = isDeviceActive && activePlay != null)
         }
     }
 
@@ -1172,7 +1184,7 @@ class ConnectSessionCoordinator(
                         active.totalPlayedMs += minOf(elapsed, delta)
                     }
                 }
-                val expectedPos = active.lastPositionMs + if (active.lastPlaying) elapsed else 0L
+                val expectedPos = active.lastPositionMs + if (active.lastPlaying) (elapsed * active.snapshot.speed).toLong() else 0L
                 if (abs(snapshot.positionMs - expectedPos) > 3_500L && active.lastPositionMs > 0L) {
                     putDirty = true
                 }
@@ -1181,7 +1193,8 @@ class ConnectSessionCoordinator(
                 }
                 if (snapshot.shuffleEnabled != active.snapshot.shuffleEnabled ||
                     snapshot.repeatMode != active.snapshot.repeatMode ||
-                    snapshot.queueIndex != active.snapshot.queueIndex
+                    snapshot.queueIndex != active.snapshot.queueIndex ||
+                    snapshot.speed != active.snapshot.speed
                 ) {
                     putDirty = true
                 }
@@ -1231,6 +1244,27 @@ class ConnectSessionCoordinator(
     private fun resolveContextUri(snapshot: ConnectSnapshot, trackId: String): String {
         val extraContext = snapshot.contextUri?.trim()
         return if (!extraContext.isNullOrEmpty()) extraContext else TrackUri.itemUri(trackId).orEmpty()
+    }
+
+    /**
+     * The music moved from this phone to a linked computer, which plays it for the account from now on. The
+     * phone says at once that it is not the active device any more: Spotify hands what is started on the
+     * computer to the active device, which would be this phone again. Any thread.
+     */
+    fun onHandedOver() {
+        executor.execute {
+            if (shutDown) return@execute
+            pausedByRemote = false
+            clearPendingStart()
+            cancelPausedRelease()
+            cancelIdleTimer()
+            activePlay = null
+            if (!isDeviceActive) return@execute
+            isDeviceActive = false
+            appendLog("the music moved to a linked computer; no longer the active device")
+            sendPutState(PutStateReason.BECAME_INACTIVE, isActive = false)
+            publishStatus()
+        }
     }
 
     /** Whether the account last named another device as its active one. Any thread. */
@@ -1302,12 +1336,13 @@ class ConnectSessionCoordinator(
 
         val active = activePlay
         val nowEpoch = clockEpochMs()
+        toldNote = deviceNote()
         val descriptor = ConnectStateProto.DeviceDescriptor(
             deviceId = deviceId,
             sessionId = sessionId,
             displayName = displayName,
             clientId = ClientTokenClient.DEFAULT_WEB_CLIENT_ID,
-            softwareVersion = softwareVersion,
+            softwareVersion = softwareVersion + toldNote,
             deviceType = ConnectDeviceType.fromPreference(storage.getDeviceTypePreference()),
             manufacturer = manufacturer,
             model = model,
@@ -1551,9 +1586,11 @@ class ConnectSessionCoordinator(
             )
             when {
                 response.isSuccess -> ConnectResult.ok()
-                response.code == 401 || response.code == 403 -> ConnectResult.failure(
-                    "Spotify authorization required (HTTP ${response.code})",
-                )
+                response.code == 401 || response.code == 403 -> {
+                    // The reason Spotify gives is kept in the log; accounts differ in what they may start.
+                    appendLog("command refused HTTP ${response.code}: ${shortReason(response.body)}")
+                    ConnectResult.failure("Spotify authorization required (HTTP ${response.code})")
+                }
                 response.code == 429 -> ConnectResult.failure(
                     "Rate limited by Spotify Connect",
                     retryable = true,
@@ -1569,6 +1606,10 @@ class ConnectSessionCoordinator(
             ConnectResult.failure(error.message ?: "Network failure", retryable = true).copy(unanswered = true)
         }
     }
+
+    /** The start of an error answer on one line, for the log. */
+    private fun shortReason(body: ByteArray): String =
+        String(body, 0, minOf(body.size, 300), StandardCharsets.UTF_8).replace(Regex("\\s+"), " ").trim().ifEmpty { "no reason given" }
 
     private fun publishStatus() {
         val next = computeConnectStatus()

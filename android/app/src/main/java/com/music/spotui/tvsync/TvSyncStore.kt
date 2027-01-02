@@ -12,6 +12,7 @@
 package com.music.spotui.tvsync
 
 import android.content.Context
+import com.music.spotui.smart.SmartFromPhone
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,6 +37,7 @@ object TvSyncStore {
     private const val KEY_MOBILE_OPTIONS = "mobile_options"
     private const val KEY_SYNC_REVISION = "sync_revision"
     private const val KEY_TV_DARK_MODE_DEFAULT = "tv_dark_mode_default"
+    private const val KEY_TV_VIDEO = "tv_now_playing_video"
     private const val KEY_TV_STREAM_FROM_PHONE = "tv_stream_from_phone"
     private const val KEY_OWN_ORDER = "tv_own_order"
     private const val KEY_PHONE_DOWNLOADS = "phone_downloads_cache"
@@ -121,6 +123,9 @@ object TvSyncStore {
     }
 
     fun savePairedPhone(context: Context, phone: PairedPhone?) {
+        val before = pairedPhone(context)
+        if (before != null && before.phoneDeviceId != phone?.phoneDeviceId) SmartFromPhone.clear(context)
+        else if (before != null && before.pairId != phone?.pairId) SmartFromPhone.forgetDeleted(context)
         val editor = prefs(context).edit()
         if (phone == null) {
             editor.remove(KEY_PAIRED_PHONE)
@@ -188,6 +193,13 @@ object TvSyncStore {
 
     fun setTvDarkModeDefault(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_TV_DARK_MODE_DEFAULT, enabled).apply()
+    }
+
+    /** Whether Now Playing on this TV shows the song's music video behind its controls. */
+    fun showsVideo(context: Context): Boolean = prefs(context).getBoolean(KEY_TV_VIDEO, false)
+
+    fun setShowsVideo(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean(KEY_TV_VIDEO, on).apply()
     }
 
     /** Whether the source order was changed on this TV; a sync then leaves it as it is. */

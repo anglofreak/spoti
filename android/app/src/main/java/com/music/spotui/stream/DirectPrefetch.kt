@@ -105,15 +105,14 @@ object DirectPrefetch {
 
     /**
      * True when Direct background copies may be made at all: the spread setting is on, the
-     * Direct route is on and usable on this device, and the playback cache is enabled.
+     * Direct route is on, and the playback cache is enabled.
      */
     @JvmStatic
     fun enabled(context: Context): Boolean {
         val app = context.applicationContext
         if (!SpotifyAccountPool.spreadPrefetch(app)) return false
         if (!isSpotifyPlaybackCacheEnabled(app)) return false
-        if (!app.getSharedPreferences("spotify_protected", Context.MODE_PRIVATE).getBoolean("enabled", true)) return false
-        return !DirectDeviceVerdict.unavailable(app)
+        return app.getSharedPreferences("spotify_protected", Context.MODE_PRIVATE).getBoolean("enabled", true)
     }
 
     /**

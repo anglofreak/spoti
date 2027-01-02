@@ -38,6 +38,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.dash.DashMediaSource
@@ -46,10 +47,12 @@ import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import com.metrolist.music.utils.YTPlayerUtils
+import com.metrolist.spotify.models.SpotifyEpisodeVideo
 import com.music.spotui.di.PlaybackRecoveryPolicy
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.plugin.host.media.RangedReadDataSource
 import com.music.spotui.plugin.host.media.StreamHeads
+import com.music.spotui.podcast.watch.EpisodeManifest
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -148,6 +151,10 @@ object MusicVideoEngine {
     private const val SYNC_MS = 250L
     private const val JUMP_SYNC_MS = 60L
     private const val RELEASE_GRACE_MS = 4_000L
+    /** The tallest pictures of an episode on Now Playing and on the mini player while Auto chooses. */
+    private const val EPISODE_HEIGHT = 720
+    private const val EPISODE_MINI_HEIGHT = 320
+
     private const val PREFS = "spotishit_music_video"
     private const val KEY_QUALITY = "quality"
 
@@ -161,6 +168,9 @@ object MusicVideoEngine {
 
     /** The addresses the loaded picture came from; other addresses for the same video are loaded again. */
     private var loadedStreams: YTPlayerUtils.VideoPlaybackData? = null
+
+    /** The episode the loaded picture belongs to, and its sizes that are in use. */
+    private var loadedEpisode: SpotifyEpisodeVideo? = null
 
     private var loadedHeight = 0
 
@@ -241,7 +251,8 @@ object MusicVideoEngine {
 
     /** The heights the quality menu offers for [active], tallest first. */
     fun heights(active: MusicVideoMode.Active?): List<Int> =
-        active?.streams?.pictureOptions?.map { it.height }?.filter { it > 0 }?.distinct().orEmpty()
+        active?.episode?.let { video -> EpisodeManifest.sizes(video).map { it.height }.distinct() }
+            ?: active?.streams?.pictureOptions?.map { it.height }?.filter { it > 0 }?.distinct().orEmpty()
 
     /** The height Auto picks on the current network. */
     fun autoHeight(context: Context): Int = MusicVideoMode.networkHeight(context)
@@ -265,6 +276,7 @@ object MusicVideoEngine {
         }
         if (player == null || loadedVideoId != active.videoId) load(active, keepPosition = false)
         val p = player ?: return
+        limitTo(top.priority)
         if (attached !== top.view) {
             attached?.let { hide(p, it) }
             attached?.keepScreenOn = false
@@ -274,6 +286,18 @@ object MusicVideoEngine {
             show(p, top.view)
         }
         if (syncJob?.isActive != true) syncJob = scope.launch { syncLoop() }
+    }
+
+    /**
+     * The tallest picture of an episode that the place with [priority] shows sharply. An episode plays for an hour,
+     * so the small places do not load the picture of a whole screen.
+     */
+    private fun limitTo(priority: Int) {
+        selection.tallest = when {
+            loadedEpisode == null || priority >= PRIORITY_FULLSCREEN -> Int.MAX_VALUE
+            priority >= PRIORITY_NOW_PLAYING -> EPISODE_HEIGHT
+            else -> EPISODE_MINI_HEIGHT
+        }
     }
 
     private fun detach() {
@@ -349,8 +373,53 @@ object MusicVideoEngine {
         return DashMediaSource.Factory(DefaultDashChunkSource.Factory(calls), null).createMediaSource(manifest)
     }
 
+    /** Where the picture begins: at its own place or at that of the sound. */
+    private fun startOf(clock: Clock?, keepPosition: Boolean): Long =
+        (if (keepPosition) player?.currentPosition else null) ?: clock?.let { it.positionMs + if (it.playing) leadMs else 0L } ?: 0L
+
+    private fun loadEpisode(context: Context, active: MusicVideoMode.Active, video: SpotifyEpisodeVideo, keepPosition: Boolean) {
+        if (loadedVideoId != active.videoId) failedHeights.clear()
+        val fitting = EpisodeManifest.sizes(video, heldHeight.takeIf { it > 0 } ?: autoHeight(context)).filter { it.height !in failedHeights }
+        // A height that was chosen is held; with Auto the player chooses by what the connection carries.
+        val sizes = if (heldHeight > 0) fitting.take(1) else fitting
+        val name = active.videoId + sizes.joinToString { "/" + it.id }
+        if (name == loadedUrl && player != null && loadedEpisode === video) return
+        val manifest = if (sizes.isEmpty()) null else EpisodeManifest.of(video, sizes)
+        if (manifest == null) return MusicVideoMode.pictureFailed(active)
+        val clock = clockOf(active)
+        val start = startOf(clock, keepPosition)
+        val p = player ?: build(context).also { player = it }
+        shownView = null
+        turn++
+        loadedVideoId = active.videoId
+        loadedStreams = null
+        loadedEpisode = video
+        loadedUrl = name
+        activeHeight = sizes.first().height
+        loadedHeight = activeHeight
+        adaptive = sizes.size > 1
+        selection.startBitrate = 0
+        selection.movesAbout = true
+        limitTo(claims.maxOfOrNull { it.priority } ?: PRIORITY_NOW_PLAYING)
+        val parts = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
+        p.setMediaSource(DashMediaSource.Factory(DefaultDashChunkSource.Factory(parts), null).createMediaSource(manifest), start)
+        p.playWhenReady = clock?.playing == true
+        p.prepare()
+        loaded("up to ${loadedHeight}p for ${active.videoId}")
+    }
+
+    /** The picture that was just given to the player has its place already, so the next look does not move it. */
+    private fun loaded(what: String) {
+        holding = false
+        seekIsNear = false
+        lastSeekAt = SystemClock.uptimeMillis()
+        seekIssuedAt = lastSeekAt
+        Log.i(TAG, "picture: $what")
+    }
+
     private fun load(active: MusicVideoMode.Active, keepPosition: Boolean) {
         val context = appContext ?: return
+        active.episode?.let { return loadEpisode(context, active, it, keepPosition) }
         val (url, headers, height) = pick(active) ?: return
         if (loadedVideoId != active.videoId) {
             failedHeights.clear()
@@ -359,12 +428,14 @@ object MusicVideoEngine {
         val auto = heldHeight <= 0 && !adaptiveFailed
         if (url == loadedUrl && player != null && auto == adaptive) return
         val clock = clockOf(active)
-        val start = (if (keepPosition) player?.currentPosition else null)
-            ?: clock?.let { it.positionMs + if (it.playing) leadMs else 0L } ?: 0L
+        val start = startOf(clock, keepPosition)
         val p = player ?: build(context).also { player = it }
         shownView = null
         turn++
         loadedVideoId = active.videoId
+        loadedEpisode = null
+        selection.tallest = Int.MAX_VALUE
+        selection.movesAbout = false
         loadedStreams = active.streams
         loadedUrl = url
         activeHeight = height
@@ -376,11 +447,7 @@ object MusicVideoEngine {
         p.setMediaSource(sizes ?: ProgressiveMediaSource.Factory(source).createMediaSource(MediaItem.fromUri(url)), start)
         p.playWhenReady = clock?.playing == true
         p.prepare()
-        holding = false
-        seekIsNear = false
-        lastSeekAt = SystemClock.uptimeMillis()
-        seekIssuedAt = lastSeekAt
-        Log.i(TAG, "picture: ${if (sizes != null) "up to " else ""}${height}p for ${active.videoId}")
+        loaded("${if (sizes != null) "up to " else ""}${height}p for ${active.videoId}")
     }
 
     private fun build(context: Context): ExoPlayer {
@@ -444,6 +511,13 @@ object MusicVideoEngine {
 
     /** Loads the tallest picture of [active] on its own, or the next one below a picture that failed. */
     private fun loadLower(active: MusicVideoMode.Active) {
+        if (active.episode != null) {
+            // The size in use failed; the others go on without it.
+            failedHeights += activeHeight.takeIf { adaptive && it > 0 } ?: loadedHeight
+            loadedUrl = null
+            load(active, keepPosition = true)
+            return
+        }
         if (adaptive) {
             adaptiveFailed = true
             loadedUrl = null
@@ -462,7 +536,9 @@ object MusicVideoEngine {
         while (true) {
             val p = player ?: return
             val active = MusicVideoMode.active?.takeIf { it.showsPicture }
-            if (active == null || claims.isEmpty()) {
+            // A window that is not shown keeps its place for a while; nobody sees the picture meanwhile.
+            val away = attached?.let { it.isAttachedToWindow && it.windowVisibility != View.VISIBLE } == true
+            if (active == null || claims.isEmpty() || away) {
                 if (p.playWhenReady) p.playWhenReady = false
                 playing = false
                 attached?.keepScreenOn = false
@@ -471,7 +547,7 @@ object MusicVideoEngine {
             }
             if (loadedVideoId != active.videoId) {
                 load(active, keepPosition = false)
-            } else if (loadedStreams !== active.streams) {
+            } else if (loadedStreams !== active.streams || loadedEpisode !== active.episode) {
                 loadedStreams = active.streams
                 load(active, keepPosition = true)
             }
@@ -544,6 +620,7 @@ object MusicVideoEngine {
         player = null
         loadedVideoId = null
         loadedStreams = null
+        loadedEpisode = null
         loadedUrl = null
         adaptive = false
         activeHeight = 0

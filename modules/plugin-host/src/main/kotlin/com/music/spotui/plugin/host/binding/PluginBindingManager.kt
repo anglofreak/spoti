@@ -420,6 +420,14 @@ class PluginBindingManager(
         }
     }
 
+    /** Starts those of [plugins] that the listener lets observe playback and that have not subscribed yet. */
+    suspend fun startObservers(plugins: List<DiscoveredPlugin>) {
+        for (plugin in plugins) {
+            val observes = trustStore.approvedCapabilitiesFor(plugin) and PluginContract.Capability.CAP_PLAYBACK_OBSERVER != 0
+            if (observes && !observerFanOut.isSubscribed(plugin.pluginId)) acquireSession(plugin, foreground = false)
+        }
+    }
+
     /**
      * Unbinds [pluginId] immediately, calling `shutdown()` on a background dispatcher if bound.
      */

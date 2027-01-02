@@ -37,6 +37,22 @@ internal object SourceFailures {
     /** How long a source is left out for a song that it could not play. */
     const val TRACK_MISS_COOLDOWN_MS: Long = 30 * 60_000L
 
+    /** Substring that identifies a refusal caused solely by the recording's explicit state. */
+    const val EXPLICIT_MISMATCH_MARKER: String = "explicit mismatch"
+
+    /**
+     * True when [error] reports that a source declined solely because it only had the opposite
+     * explicit state (clean when explicit was requested, or explicit when clean was requested).
+     */
+    fun isExplicitMismatch(error: PluginHostError): Boolean {
+        val reported = (error as? PluginHostError.PluginReported)?.pluginError ?: return false
+        if (reported.code != PluginContract.ErrorCode.ERROR_NOT_FOUND) return false
+        val text = reported.message.orEmpty().lowercase()
+        return EXPLICIT_MISMATCH_MARKER in text ||
+            "it is the clean version" in text ||
+            "it is the explicit version" in text
+    }
+
     /**
      * How long to remember that a provider cannot play a track after [error], or 0 when the
      * failure says nothing about the track itself:
@@ -55,6 +71,7 @@ internal object SourceFailures {
         nowMs: Long,
         allowAuthRefusal: Boolean = true,
     ): Long {
+        if (isExplicitMismatch(error)) return 0L
         val reported = (error as? PluginHostError.PluginReported)?.pluginError ?: return 0L
         val text = listOfNotNull(reported.message, reported.userMessage).joinToString(" ").lowercase()
         if ("rate limit" in text || "rate-limit" in text || "network" in text || "timed out" in text ||
@@ -83,6 +100,7 @@ internal object SourceFailures {
      * timeouts and failures of the server are excluded, because they say nothing about the track.
      */
     fun isTrackRefusal(error: PluginHostError.PluginReported): Boolean {
+        if (isExplicitMismatch(error)) return false
         val reported = error.pluginError
         val text = listOfNotNull(reported.message, reported.userMessage).joinToString(" ").lowercase()
         if ("rate limit" in text || "rate-limit" in text || "network" in text || "timed out" in text ||
@@ -148,9 +166,14 @@ internal object SourceFailures {
      * The reason shown when the source a track is pinned to could not play it: the source's
      * own message when it gave one, otherwise a short sentence for its error code. Only a
      * refusal says that the source does not have the track; a rate limit, a network failure
-     * or a timeout says so instead, because the source may well have the track.
+     * or a timeout says so instead, because the source may well have the track. The same goes for a
+     * source that says it lacks the track while its technical message names a failing server.
      */
     fun pinnedFailureMessage(displayName: String, error: PluginHostError): String {
+        val reported = (error as? PluginHostError.PluginReported)?.pluginError
+        if (reported?.code == PluginContract.ErrorCode.ERROR_NOT_FOUND && ServerFailures.named(reported.message.orEmpty())) {
+            return "$displayName could not be reached"
+        }
         error.userMessage?.takeIf { it.isNotBlank() }?.let { return it }
         return when ((error as? PluginHostError.PluginReported)?.pluginError?.code) {
             PluginContract.ErrorCode.ERROR_RATE_LIMITED -> "$displayName is receiving too many requests right now"

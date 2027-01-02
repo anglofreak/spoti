@@ -232,9 +232,78 @@ object LocalLibraryStore {
     internal fun inAlbumOrder(songs: List<LocalSong>): List<LocalSong> =
         songs.sortedWith(compareBy({ it.track <= 0 }, { it.track }, { it.title.lowercase(Locale.ROOT) }))
 
+    /**
+     * The songs on this phone for one look at them, without keeping them in memory. Blocking when
+     * the library has not been read or has changed since.
+     */
+    internal fun songsForOnce(context: Context): List<LocalSong> {
+        val appCtx = context.applicationContext
+        return when {
+            !hasAudioPermission(appCtx) -> emptyList()
+            read && !outdated -> _snapshot.value.songs
+            else -> readSongs(appCtx, HashMap())
+        }
+    }
+
     private fun scanMediaStore(appCtx: Context): LocalLibrarySnapshot {
-        val songs = mutableListOf<LocalSong>()
         val uriToPath = HashMap<String, String>()
+        val songs = readSongs(appCtx, uriToPath)
+        pathByContentUri = uriToPath
+
+        val recentlyAdded = songs.sortedByDescending { it.dateAddedSec }
+        val albums = songs.groupBy { it.albumId to it.album }
+            .values
+            .map { group ->
+                val first = group.first()
+                LocalAlbum(
+                    id = first.albumId,
+                    name = first.album,
+                    // A song with a guest names both artists, so the name that most songs carry counts.
+                    artist = group.groupingBy { it.artist }.eachCount().maxBy { it.value }.key,
+                    artUri = group.firstNotNullOfOrNull { it.albumArtUri },
+                    songs = inAlbumOrder(group),
+                )
+            }
+            .sortedBy { it.name.lowercase(Locale.ROOT) }
+
+        val artists = songs.groupBy { it.artist }
+            .values
+            .map { group ->
+                val first = group.first()
+                LocalArtist(
+                    name = first.artist,
+                    artUri = group.firstNotNullOfOrNull { it.albumArtUri },
+                    songs = group.sortedBy { it.title.lowercase(Locale.ROOT) },
+                )
+            }
+            .sortedBy { it.name.lowercase(Locale.ROOT) }
+
+        val folders = songs.groupBy { it.folderPath.ifBlank { it.folderName } }
+            .values
+            .map { group ->
+                val first = group.first()
+                LocalFolder(
+                    path = first.folderPath,
+                    name = first.folderName,
+                    songs = group.sortedBy { it.title.lowercase(Locale.ROOT) },
+                )
+            }
+            .sortedBy { it.name.lowercase(Locale.ROOT) }
+
+        return LocalLibrarySnapshot(
+            hasPermission = true,
+            loading = false,
+            songs = songs,
+            recentlyAdded = recentlyAdded,
+            albums = albums,
+            artists = artists,
+            folders = folders,
+        )
+    }
+
+    /** The music files that MediaStore lists, by title; [uriToPath] gets the path of each. */
+    private fun readSongs(appCtx: Context, uriToPath: MutableMap<String, String>): List<LocalSong> {
+        val songs = mutableListOf<LocalSong>()
         val albumArtBase = Uri.parse("content://media/external/audio/albumart")
 
         val projection = arrayOf(
@@ -312,56 +381,6 @@ object LocalLibraryStore {
             }
         }
 
-        pathByContentUri = uriToPath
-
-        val recentlyAdded = songs.sortedByDescending { it.dateAddedSec }
-        val albums = songs.groupBy { it.albumId to it.album }
-            .values
-            .map { group ->
-                val first = group.first()
-                LocalAlbum(
-                    id = first.albumId,
-                    name = first.album,
-                    // A song with a guest names both artists, so the name that most songs carry counts.
-                    artist = group.groupingBy { it.artist }.eachCount().maxBy { it.value }.key,
-                    artUri = group.firstNotNullOfOrNull { it.albumArtUri },
-                    songs = inAlbumOrder(group),
-                )
-            }
-            .sortedBy { it.name.lowercase(Locale.ROOT) }
-
-        val artists = songs.groupBy { it.artist }
-            .values
-            .map { group ->
-                val first = group.first()
-                LocalArtist(
-                    name = first.artist,
-                    artUri = group.firstNotNullOfOrNull { it.albumArtUri },
-                    songs = group.sortedBy { it.title.lowercase(Locale.ROOT) },
-                )
-            }
-            .sortedBy { it.name.lowercase(Locale.ROOT) }
-
-        val folders = songs.groupBy { it.folderPath.ifBlank { it.folderName } }
-            .values
-            .map { group ->
-                val first = group.first()
-                LocalFolder(
-                    path = first.folderPath,
-                    name = first.folderName,
-                    songs = group.sortedBy { it.title.lowercase(Locale.ROOT) },
-                )
-            }
-            .sortedBy { it.name.lowercase(Locale.ROOT) }
-
-        return LocalLibrarySnapshot(
-            hasPermission = true,
-            loading = false,
-            songs = songs,
-            recentlyAdded = recentlyAdded,
-            albums = albums,
-            artists = artists,
-            folders = folders,
-        )
+        return songs
     }
 }

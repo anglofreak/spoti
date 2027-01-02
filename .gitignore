@@ -21,6 +21,9 @@ build/
 /history/
 /docs/migration/
 /plugins/
+/desktop/
+/desktop-gravify/
+/desktop-gravify-look/
 
 # Private working notes, local device and packaging helpers, and the optional DJ voice model files.
 /AGENTS.md
@@ -61,3 +64,7 @@ Thumbs.db
 
 # Local editor and agent tool state
 /.serena/
+
+# Build output and trial databases of the "Listen together" server; its sources are published
+/server/target/
+/server/*.db

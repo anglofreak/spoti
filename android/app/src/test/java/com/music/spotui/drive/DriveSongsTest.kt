@@ -70,12 +70,13 @@ class DriveSongsTest {
     }
 
     /** A song in Drive as another phone of the listener sent it. */
-    private fun put(rules: String = currentRules(), bytes: Int = 10) = api.send(
+    private fun put(rules: String = currentRules(), bytes: Int = 10, explicit: Boolean = false) = api.send(
         DriveLabel(
             "02 Song.m4a",
             mapOf(
                 DriveApi.KIND to "song", "track" to track, "source" to ProviderDefaults.YOUTUBE_ID, "tier" to "HIGH",
                 "rules" to rules, "asset" to "drive-abc", "container" to "m4a", "quality" to "128 kbps", "ms" to "180000",
+                "explicit" to if (explicit) "1" else "0",
             ),
             "folder",
             description = "Song\nAda, Grace\nFirst\n2020 · 128 kbps · YouTube\nhttps://open.spotify.com/track/$track",
@@ -246,6 +247,35 @@ class DriveSongsTest {
     fun aChosenCopyStaysWhenTheRulesOfItsSourceChange() {
         assertFalse(copy(track, rules = "match-v0:").usable)
         assertTrue(copy(track, rules = "match-v0:", chosen = true).usable)
+    }
+
+    /** A copy sent before sources were asked about explicit songs may be the clean version. */
+    @Test
+    fun anUncheckedCopyOfAnExplicitSongOnlyStepsIn() {
+        online(context)
+        put(explicit = true)
+        DriveSongs.refresh(context, api)
+        assertNull("the sources go first", find())
+        val wanted = TrackDescriptor(spotishitTrackId = track, title = "", spotifyTrackId = track, explicitTrack = true, preferredQuality = "HIGH")
+        val stream = DrivePlayback.instead(context, wanted)!!.streamResult!!
+        val asset = stream.extras.getString(PluginContract.ExtraKeys.MEDIA_CACHE_KEY)!!
+        // The player names the bytes by the song it plays, which is explicit or was built without the flag.
+        for (explicit in listOf(true, false)) {
+            val key = PlaybackCache.extensionKey(ProviderDefaults.YOUTUBE_ID, "HIGH", "spotify:track:$track", asset, explicit = explicit)
+            assertNotNull("explicit=$explicit", DriveCopies.under(context, key))
+        }
+    }
+
+    @Test
+    fun aCheckedCopyOfAnExplicitSongIsFound() {
+        put(rules = PlaybackCache.rulesOf(ProviderDefaults.YOUTUBE_ID, explicit = true), explicit = true)
+        DriveSongs.refresh(context, api)
+        val found = find()!!
+        for (explicit in listOf(true, false)) {
+            val key = PlaybackCache.extensionKey(ProviderDefaults.YOUTUBE_ID, "HIGH", "spotify:track:$track", found.name.asset, explicit = explicit)
+            assertSame("explicit=$explicit", found, DriveCopies.under(context, key))
+            assertEquals("explicit=$explicit", key, found.name.key)
+        }
     }
 
     private fun copy(name: String, tier: String, kbps: Long, chosen: Boolean = false, rules: String = "") = DriveCopy(

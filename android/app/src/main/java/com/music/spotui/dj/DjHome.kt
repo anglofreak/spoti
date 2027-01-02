@@ -29,9 +29,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -104,6 +106,7 @@ import com.music.spotui.ui.onboarding.GlowButton
 import com.music.spotui.ui.theme.AppSans
 import com.music.spotui.ui.theme.AppTitle
 import com.music.spotui.ui.window.insidePage
+import com.music.spotui.ui.window.windowLayout
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -132,7 +135,7 @@ object DjHome {
 }
 
 @Composable
-private fun DjHomeScreen(activity: Activity, engine: DjEngine, close: () -> Unit) {
+internal fun DjHomeScreen(activity: Activity, engine: DjEngine, close: () -> Unit) {
     // Every engine change bumps [tick]; reading it below recomposes the screen with fresh values.
     var tick by remember { mutableIntStateOf(0) }
     val promptRequest = remember { AtomicInteger() }
@@ -222,6 +225,38 @@ private fun DjHomeScreen(activity: Activity, engine: DjEngine, close: () -> Unit
         }
     }
 
+    // In a low window the logo and the start button stand beside the page, which has all of the height.
+    val beside = windowLayout().lowLandscape
+    val logo: @Composable (Dp) -> Unit = { size ->
+        DjLogo(
+            size = size,
+            light = if (engine.talking) 1f else if (live) 0.8f else 0.5f,
+            label = if (live) Lang.t("Stop the DJ") else Lang.t("Start the DJ"),
+            onClick = { toggle() },
+        )
+        Text(
+            when {
+                pending != null -> Lang.t("Tap to cancel")
+                live -> Lang.t("Tap the logo to stop")
+                else -> Lang.t("Tap the logo to start")
+            },
+            color = BrandFaint,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            modifier = Modifier.padding(top = 2.dp),
+        )
+    }
+    val button: @Composable () -> Unit = {
+        val label = when {
+            pending != null -> Lang.t("Cancel request")
+            engine.starting -> Lang.t("Cancel start")
+            engine.active -> Lang.t("Stop DJ")
+            else -> Lang.t("Start DJ")
+        }
+        if (live || pending != null) GhostButton(label, { toggle() }) else GlowButton(label, { toggle() })
+    }
+
     Box(Modifier.fillMaxSize()) {
         DjBackdrop(if (engine.talking) 1f else if (live) 0.8f else 0.55f)
         Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
@@ -244,256 +279,249 @@ private fun DjHomeScreen(activity: Activity, engine: DjEngine, close: () -> Unit
                 }
             }
 
-            Column(
-                Modifier
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState())
-                    .insidePage()
-                    .padding(horizontal = 20.dp),
-            ) {
-                // Hero: the logo is the main control.
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                    DjLogo(
-                        size = 208.dp,
-                        light = if (engine.talking) 1f else if (live) 0.8f else 0.5f,
-                        label = if (live) Lang.t("Stop the DJ") else Lang.t("Start the DJ"),
-                        onClick = { toggle() },
-                    )
-                    Text(
-                        when {
-                            pending != null -> Lang.t("Tap to cancel")
-                            live -> Lang.t("Tap the logo to stop")
-                            else -> Lang.t("Tap the logo to start")
-                        },
-                        color = BrandFaint,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    BasicText(
-                        Lang.t(
-                            when {
-                                engine.active && now != null -> DjPlanner.laneName(now.pick.lane, engine.mood)
-                                engine.starting -> "Getting your mix ready"
-                                else -> "Music for your mood"
-                            },
-                        ),
-                        maxLines = 1,
-                        autoSize = shrinkingFrom(30.sp, 18.sp, step = 1.sp),
-                        style = TextStyle(
-                            color = Color.White,
-                            fontFamily = AppTitle,
-                            fontWeight = FontWeight.ExtraBold,
-                            textAlign = TextAlign.Center,
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    val headline = when {
-                        pending != null -> "“$pending”"
-                        live -> engine.caption
-                        else -> Lang.t("Pick a vibe or ask for a mix.")
-                    }
-                    AnimatedContent(
-                        targetState = headline,
-                        transitionSpec = { fadeIn(tween(260)) togetherWith fadeOut(tween(160)) },
-                        label = "dj-caption",
-                    ) { text ->
-                        if (text.isNotEmpty()) {
-                            Text(
-                                text,
-                                color = Color.White.copy(alpha = 0.86f),
-                                fontSize = 15.sp,
-                                lineHeight = 21.sp,
+            val scroll = rememberScrollState()
+            val page: @Composable (Modifier) -> Unit = { place ->
+                Column(place.verticalScroll(scroll).insidePage().padding(horizontal = if (beside) 0.dp else 20.dp)) {
+                    // Hero: the logo is the main control.
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                        if (!beside) {
+                            logo(208.dp)
+                            Spacer(Modifier.height(14.dp))
+                        }
+                        BasicText(
+                            Lang.t(
+                                when {
+                                    engine.active && now != null -> DjPlanner.laneName(now.pick.lane, engine.mood)
+                                    engine.starting -> "Getting your mix ready"
+                                    else -> "Music for your mood"
+                                },
+                            ),
+                            maxLines = 1,
+                            autoSize = shrinkingFrom(30.sp, 18.sp, step = 1.sp),
+                            style = TextStyle(
+                                color = Color.White,
+                                fontFamily = AppTitle,
+                                fontWeight = FontWeight.ExtraBold,
                                 textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth().padding(top = 8.dp, start = 8.dp, end = 8.dp),
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        val headline = when {
+                            pending != null -> "“$pending”"
+                            live -> engine.caption
+                            else -> Lang.t("Pick a vibe or ask for a mix.")
+                        }
+                        AnimatedContent(
+                            targetState = headline,
+                            transitionSpec = { fadeIn(tween(260)) togetherWith fadeOut(tween(160)) },
+                            label = "dj-caption",
+                        ) { text ->
+                            if (text.isNotEmpty()) {
+                                Text(
+                                    text,
+                                    color = Color.White.copy(alpha = 0.86f),
+                                    fontSize = 15.sp,
+                                    lineHeight = 21.sp,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp, start = 8.dp, end = 8.dp),
+                                )
+                            }
+                        }
+                        val progress = when {
+                            pending != null -> Lang.t("Finding tracks for your request…")
+                            engine.starting -> engine.status
+                            !engine.active && (engine.status.startsWith("Not enough") || engine.status.startsWith("DJ couldn't")) -> engine.status
+                            else -> ""
+                        }
+                        if (progress.isNotEmpty()) {
+                            Text(progress, color = BrandRedHot, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
+                        }
+                        AnimatedVisibility(visible = engine.talking) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .padding(top = 12.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Color.White.copy(alpha = 0.1f))
+                                    .clickable { engine.skipTalk() }
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                            ) {
+                                SpeakingBars(Color.White)
+                                Spacer(Modifier.width(8.dp))
+                                Text(Lang.t("Skip DJ intro"), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    // Now playing
+                    AnimatedVisibility(
+                        visible = engine.active && now != null,
+                        enter = expandVertically(spring(dampingRatio = 1f, stiffness = 400f)) + fadeIn(tween(220)),
+                        exit = shrinkVertically(tween(200)) + fadeOut(tween(120)),
+                    ) {
+                        if (now != null) NowCard(engine, now)
+                    }
+
+                    // Vibe
+                    SectionTitle(Lang.t("Vibe"))
+                    val vibeScroll = rememberScrollState()
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth().horizontalFadingEdges(vibeScroll).horizontalScroll(vibeScroll),
+                    ) {
+                        DjMood.PRESETS.forEach { preset ->
+                            VibeChip(Lang.t(preset), selected = preset == draft.name) {
+                                draft = DjMood.preset(preset)
+                                mixEdited()
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    @Suppress("UNUSED_VARIABLE")
+                    val v = draftVersion
+                    Text(vibeLine(draft), color = BrandFaint, fontSize = 12.5.sp, modifier = Modifier.padding(start = 6.dp))
+                    Spacer(Modifier.height(6.dp))
+                    DjCard {
+                        Disclosure(Lang.t("Fine-tune the mix"), fineTune) { fineTune = !fineTune }
+                        AnimatedVisibility(visible = fineTune) {
+                            Column(Modifier.padding(top = 4.dp)) {
+                                MixSlider(Lang.t("Energy"), Lang.t("Calm"), Lang.t("High energy"), level(draft, DjFeatures.ENERGY), draftVersion) {
+                                    draft.override(DjFeatures.ENERGY, it, 0.9f)
+                                    mixEdited()
+                                }
+                                MixSlider(Lang.t("Mood"), Lang.t("Dark"), Lang.t("Bright"), level(draft, DjFeatures.VALENCE), draftVersion) {
+                                    draft.override(DjFeatures.VALENCE, it, 0.9f)
+                                    mixEdited()
+                                }
+                                MixSlider(Lang.t("Familiarity"), Lang.t("Favorites"), Lang.t("New finds"), 1f - draft.familiarity, draftVersion) {
+                                    draft.familiarity = 1f - it
+                                    mixEdited()
+                                }
+                            }
+                        }
+                        if (engine.active && edited && pending == null) {
+                            Spacer(Modifier.height(10.dp))
+                            GlowButton(Lang.t("Apply mix"), {
+                                edited = false
+                                engine.remix(draft.copy(), "")
+                                tick++
+                            })
+                        }
+                    }
+
+                    // Ask
+                    SectionTitle(Lang.t("Ask your DJ"))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                            .clip(RoundedCornerShape(28.dp))
+                            .background(BrandSurface.copy(alpha = 0.85f))
+                            .border(1.dp, if (ask.isNotEmpty()) BrandRedHot.copy(alpha = 0.6f) else BrandOutline, RoundedCornerShape(28.dp))
+                            .padding(start = 18.dp, end = 6.dp),
+                    ) {
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                            if (ask.isEmpty()) Text(Lang.t("Try ‘a night drive mix’"), color = BrandFaint, fontSize = 15.sp)
+                            BasicTextField(
+                                value = ask,
+                                onValueChange = { ask = it },
+                                singleLine = true,
+                                textStyle = TextStyle(color = Color.White, fontFamily = AppSans, fontSize = 15.sp),
+                                cursorBrush = SolidColor(BrandRedHot),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                keyboardActions = KeyboardActions(onSend = { send(ask) }),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(if (ask.isNotBlank()) BrandRed else Color.White.copy(alpha = 0.08f))
+                                .clickable { send(ask) },
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.Send,
+                                contentDescription = Lang.t("Send to DJ"),
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     }
-                    val progress = when {
-                        pending != null -> Lang.t("Finding tracks for your request…")
-                        engine.starting -> engine.status
-                        !engine.active && (engine.status.startsWith("Not enough") || engine.status.startsWith("DJ couldn't")) -> engine.status
-                        else -> ""
-                    }
-                    if (progress.isNotEmpty()) {
-                        Text(progress, color = BrandRedHot, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
-                    }
-                    AnimatedVisibility(visible = engine.talking) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .padding(top = 12.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(Color.White.copy(alpha = 0.1f))
-                                .clickable { engine.skipTalk() }
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                        ) {
-                            SpeakingBars(Color.White)
-                            Spacer(Modifier.width(8.dp))
-                            Text(Lang.t("Skip DJ intro"), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-
-                // Now playing
-                AnimatedVisibility(
-                    visible = engine.active && now != null,
-                    enter = expandVertically(spring(dampingRatio = 1f, stiffness = 400f)) + fadeIn(tween(220)),
-                    exit = shrinkVertically(tween(200)) + fadeOut(tween(120)),
-                ) {
-                    if (now != null) NowCard(engine, now)
-                }
-
-                // Vibe
-                SectionTitle(Lang.t("Vibe"))
-                val vibeScroll = rememberScrollState()
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth().horizontalFadingEdges(vibeScroll).horizontalScroll(vibeScroll),
-                ) {
-                    DjMood.PRESETS.forEach { preset ->
-                        VibeChip(Lang.t(preset), selected = preset == draft.name) {
-                            draft = DjMood.preset(preset)
-                            mixEdited()
-                        }
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                @Suppress("UNUSED_VARIABLE")
-                val v = draftVersion
-                Text(vibeLine(draft), color = BrandFaint, fontSize = 12.5.sp, modifier = Modifier.padding(start = 6.dp))
-                Spacer(Modifier.height(6.dp))
-                DjCard {
-                    Disclosure(Lang.t("Fine-tune the mix"), fineTune) { fineTune = !fineTune }
-                    AnimatedVisibility(visible = fineTune) {
-                        Column(Modifier.padding(top = 4.dp)) {
-                            MixSlider(Lang.t("Energy"), Lang.t("Calm"), Lang.t("High energy"), level(draft, DjFeatures.ENERGY), draftVersion) {
-                                draft.override(DjFeatures.ENERGY, it, 0.9f)
-                                mixEdited()
-                            }
-                            MixSlider(Lang.t("Mood"), Lang.t("Dark"), Lang.t("Bright"), level(draft, DjFeatures.VALENCE), draftVersion) {
-                                draft.override(DjFeatures.VALENCE, it, 0.9f)
-                                mixEdited()
-                            }
-                            MixSlider(Lang.t("Familiarity"), Lang.t("Favorites"), Lang.t("New finds"), 1f - draft.familiarity, draftVersion) {
-                                draft.familiarity = 1f - it
-                                mixEdited()
-                            }
-                        }
-                    }
-                    if (engine.active && edited && pending == null) {
-                        Spacer(Modifier.height(10.dp))
-                        GlowButton(Lang.t("Apply mix"), {
-                            edited = false
-                            engine.remix(draft.copy(), "")
-                            tick++
-                        })
-                    }
-                }
-
-                // Ask
-                SectionTitle(Lang.t("Ask your DJ"))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                        .clip(RoundedCornerShape(28.dp))
-                        .background(BrandSurface.copy(alpha = 0.85f))
-                        .border(1.dp, if (ask.isNotEmpty()) BrandRedHot.copy(alpha = 0.6f) else BrandOutline, RoundedCornerShape(28.dp))
-                        .padding(start = 18.dp, end = 6.dp),
-                ) {
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                        if (ask.isEmpty()) Text(Lang.t("Try ‘a night drive mix’"), color = BrandFaint, fontSize = 15.sp)
-                        BasicTextField(
-                            value = ask,
-                            onValueChange = { ask = it },
-                            singleLine = true,
-                            textStyle = TextStyle(color = Color.White, fontFamily = AppSans, fontSize = 15.sp),
-                            cursorBrush = SolidColor(BrandRedHot),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(onSend = { send(ask) }),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .background(if (ask.isNotBlank()) BrandRed else Color.White.copy(alpha = 0.08f))
-                            .clickable { send(ask) },
+                    Spacer(Modifier.height(10.dp))
+                    val askScroll = rememberScrollState()
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth().horizontalFadingEdges(askScroll).horizontalScroll(askScroll),
                     ) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.Send,
-                            contentDescription = Lang.t("Send to DJ"),
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp),
-                        )
+                        DjHome.asks().forEach { item -> VibeChip(Lang.t(item), selected = false) { send(item) } }
                     }
-                }
-                Spacer(Modifier.height(10.dp))
-                val askScroll = rememberScrollState()
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth().horizontalFadingEdges(askScroll).horizontalScroll(askScroll),
-                ) {
-                    DjHome.asks().forEach { item -> VibeChip(Lang.t(item), selected = false) { send(item) } }
-                }
-                Spacer(Modifier.height(12.dp))
-                LinkRow(Lang.t("Make a playlist with AI")) {
-                    close()
-                    com.music.spotui.ui.create.CreateFlow.openAi()
-                }
+                    Spacer(Modifier.height(12.dp))
+                    LinkRow(Lang.t("Make a playlist with AI")) {
+                        close()
+                        com.music.spotui.ui.create.CreateFlow.openAi()
+                    }
 
-                // Coming up
-                SectionTitle(Lang.t("Coming up"))
-                DjCard {
-                    val items = engine.upcoming(8).filter { it !== now }.take(5)
-                    if (items.isEmpty()) {
-                        Text(
-                            if (engine.active) Lang.t("Lining up the next songs…") else Lang.t("Your next songs show up here once the DJ starts."),
-                            color = BrandMuted,
-                            fontSize = 13.sp,
-                        )
+                    // Coming up
+                    SectionTitle(Lang.t("Coming up"))
+                    DjCard {
+                        val items = engine.upcoming(8).filter { it !== now }.take(5)
+                        if (items.isEmpty()) {
+                            Text(
+                                if (engine.active) Lang.t("Lining up the next songs…") else Lang.t("Your next songs show up here once the DJ starts."),
+                                color = BrandMuted,
+                                fontSize = 13.sp,
+                            )
+                        }
+                        items.forEachIndexed { index, planned ->
+                            if (index > 0) Spacer(Modifier.height(12.dp))
+                            TrackRow(
+                                planned.pick.track.cover,
+                                planned.pick.track.title,
+                                Lang.name(planned.pick.track.leadDisplay() + "  ·  " + Lang.view(planned.pick.reason)),
+                                46.dp,
+                            )
+                        }
                     }
-                    items.forEachIndexed { index, planned ->
-                        if (index > 0) Spacer(Modifier.height(12.dp))
-                        TrackRow(
-                            planned.pick.track.cover,
-                            planned.pick.track.title,
-                            Lang.name(planned.pick.track.leadDisplay() + "  ·  " + Lang.view(planned.pick.reason)),
-                            46.dp,
-                        )
-                    }
-                }
 
-                // Your sound
-                Spacer(Modifier.height(18.dp))
-                DjCard {
-                    Disclosure(Lang.t("Your sound"), soundOpen) { soundOpen = !soundOpen }
-                    AnimatedVisibility(visible = soundOpen) { SoundPart(engine) }
+                    // Your sound
+                    Spacer(Modifier.height(18.dp))
+                    DjCard {
+                        Disclosure(Lang.t("Your sound"), soundOpen) { soundOpen = !soundOpen }
+                        AnimatedVisibility(visible = soundOpen) { SoundPart(engine) }
+                    }
+                    Spacer(Modifier.height(24.dp).then(if (beside) Modifier.navigationBarsPadding() else Modifier))
                 }
-                Spacer(Modifier.height(24.dp))
             }
 
-            // The start button stays at the bottom, next to the logo's own control.
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, BrandNight.copy(alpha = 0.92f))))
-                    .navigationBarsPadding()
-                    .insidePage()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
-            ) {
-                val label = when {
-                    pending != null -> Lang.t("Cancel request")
-                    engine.starting -> Lang.t("Cancel start")
-                    engine.active -> Lang.t("Stop DJ")
-                    else -> Lang.t("Start DJ")
+            if (beside) {
+                Row(Modifier.weight(1f).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+                    Column(
+                        Modifier.weight(0.38f).fillMaxHeight().navigationBarsPadding().padding(bottom = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        BoxWithConstraints(Modifier.weight(1f).padding(bottom = 6.dp), contentAlignment = Alignment.Center) {
+                            // The logo keeps room for its caption.
+                            val size = minOf(maxWidth, maxHeight - 24.dp).coerceIn(1.dp, 208.dp)
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) { logo(size) }
+                        }
+                        button()
+                    }
+                    page(Modifier.weight(0.62f).fillMaxHeight())
                 }
-                if (live || pending != null) GhostButton(label, { toggle() }) else GlowButton(label, { toggle() })
+            } else {
+                page(Modifier.weight(1f))
+                // The start button stays at the bottom, next to the logo's own control.
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, BrandNight.copy(alpha = 0.92f))))
+                        .navigationBarsPadding()
+                        .insidePage()
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                ) { button() }
             }
         }
     }
@@ -659,7 +687,7 @@ private fun SoundPart(engine: DjEngine) {
             return@Column
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Tile(taste.totalPlays.toString(), Lang.t("plays analysed"), Modifier.weight(1f))
+            Tile(taste.totalPlays.toString(), Lang.t("plays analyzed"), Modifier.weight(1f))
             Tile((taste.totalMs / 3_600_000L).toString(), Lang.t("hours listened"), Modifier.weight(1f))
         }
         Spacer(Modifier.height(8.dp))

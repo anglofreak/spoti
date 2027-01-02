@@ -28,7 +28,7 @@ import okhttp3.OkHttpClient
  */
 object SharedHttp {
     val base: OkHttpClient by lazy {
-        OkHttpClient.Builder().dns(SystemOrder).addInterceptor(offlineGate).eventListener(RadioUse.listener).build()
+        OkHttpClient.Builder().dns(SystemOrder).addInterceptor(offlineGate).addInterceptor(PictureServers()).eventListener(RadioUse.listener).build()
     }
 
     /** False while requests to internet hosts are failed at once. */

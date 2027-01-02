@@ -16,14 +16,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 
 /**
@@ -64,6 +67,18 @@ object ComposeDraw {
     /** A shape whose corners all have the radius [dp]. */
     @JvmStatic
     fun roundedCorners(dp: Float): RoundedCornerShape = RoundedCornerShape(dp.dp)
+
+    /** Gives the radius of a shape's corners in pixels, for its shorter [side] in pixels. */
+    fun interface CornerRule {
+        fun radius(side: Float, density: Float): Float
+    }
+
+    /** A shape whose corners all have the radius that [rule] gives. */
+    @JvmStatic
+    fun roundedCorners(rule: CornerRule): RoundedCornerShape =
+        RoundedCornerShape(object : CornerSize {
+            override fun toPx(shapeSize: Size, density: Density): Float = rule.radius(shapeSize.minDimension, density.density)
+        })
 
     /** A vertical gradient through the ARGB colours [stops], evenly spaced from top to bottom. */
     @JvmStatic

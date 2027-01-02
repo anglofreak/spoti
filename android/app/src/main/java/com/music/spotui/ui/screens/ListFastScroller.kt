@@ -132,7 +132,8 @@ internal class ListScrollEstimate(private val listState: LazyListState, private 
  * [FAST_SCROLL_MIN_ROWS] songs.
  *
  * [leadItems] is the number of list items before the first song; [top] and [bottom] keep the
- * thumb clear of the top bar and of the player and navigation at the bottom.
+ * thumb clear of the top bar and of the player and navigation at the bottom. With [listed] the list
+ * also follows "Show in list" of the player's menu, however short it is.
  */
 @Composable
 internal fun BoxScope.ListFastScroller(
@@ -141,10 +142,12 @@ internal fun BoxScope.ListFastScroller(
     leadItems: Int,
     top: Dp,
     bottom: Dp,
+    listed: ListedSongs? = null,
 ) {
+    var held by remember { mutableStateOf(false) }
+    if (listed != null) ShowsPlayingSong(listed, listState, leadItems)
     if (rows < FAST_SCROLL_MIN_ROWS) return
     val estimate = remember(listState, leadItems) { ListScrollEstimate(listState, leadItems) }
-    var held by remember { mutableStateOf(false) }
     var visible by remember { mutableStateOf(false) }
     // While the thumb is held it follows the finger, not the estimate, so it never lags or jitters.
     var heldFraction by remember { mutableFloatStateOf(0f) }
@@ -161,7 +164,7 @@ internal fun BoxScope.ListFastScroller(
     val width by animateDpAsState(if (held) THUMB_WIDTH_HELD else THUMB_WIDTH, tween(160), label = "thumbWidth")
     val density = LocalDensity.current
     // While a find field is in use its row is taller than the top bar, so the thumb starts below it.
-    val clearance = if (PlaylistFindState.isActive()) {
+    val clearance = if (PlaylistFindState.of(listState).active) {
         maxOf(top, with(density) { WindowInsets.statusBars.getTop(this).toDp() } + FIND_ROW_IN_USE)
     } else {
         top

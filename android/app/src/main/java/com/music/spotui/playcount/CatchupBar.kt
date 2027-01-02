@@ -121,11 +121,12 @@ fun CatchupBar(snapshot: SpotifyCatchup.Snapshot, frame: MiniFrame = MiniFrame.o
                 onClick = onOpen,
             ),
     ) {
+        val inset = if (frame.tall) 10f else LookUi.miniInset(9f)
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = LookUi.miniInset(9f).dp),
+                .padding(start = (inset + frame.start).dp, end = inset.dp, bottom = if (frame.tall) TALL_STOP_ROW else 0.dp),
         ) {
             if (running != null && running.cover.isNotBlank()) {
                 ResilientArtworkImage(
@@ -174,21 +175,37 @@ fun CatchupBar(snapshot: SpotifyCatchup.Snapshot, frame: MiniFrame = MiniFrame.o
                     )
                 }
             }
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = "Stop",
-                color = ZiroTextPrimary,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                fontFamily = AppFonts.compact,
-                maxLines = 1,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(50))
-                    .clickable(role = Role.Button) { SpotifyCatchup.pause() }
-                    .padding(horizontal = 14.dp, vertical = 7.dp),
-            )
+            if (!frame.tall) {
+                Spacer(Modifier.width(10.dp))
+                StopButton()
+            }
+        }
+        // The side panel is too narrow for the button beside the song, so it stands below.
+        if (frame.tall) {
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = frame.start.dp).height(TALL_STOP_ROW), Alignment.Center) {
+                StopButton()
+            }
         }
     }
+}
+
+/** The height of the row with the Stop button in a tall bar. */
+private val TALL_STOP_ROW = 48.dp
+
+@Composable
+private fun StopButton() {
+    Text(
+        text = "Stop",
+        color = ZiroTextPrimary,
+        fontSize = 12.5.sp,
+        fontWeight = FontWeight.SemiBold,
+        fontFamily = AppFonts.compact,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(50))
+            .clickable(role = Role.Button) { SpotifyCatchup.pause() }
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+    )
 }
 

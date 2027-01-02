@@ -23,6 +23,8 @@ import com.music.spotui.replay.compat.Song
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -397,8 +399,7 @@ object ListeningStats {
                 }.forEach { month -> merged.addAll(month, range) }
             }
             else -> {
-                allMonths().filter { period.covers(it, today) }
-                    .forEach { month -> merged.addAll(month, null) }
+                eachMonth(allMonths().filter { period.covers(it, today) }) { month, buckets -> merged.addAll(month, null, buckets) }
             }
         }
         merged.toSummary(period, today).also {
@@ -426,8 +427,7 @@ object ListeningStats {
         val merged = MergedBucket()
         val dayMs = HashMap<String, Long>()
         val monthTops = ArrayList<ReplayMonthTop>()
-        months.forEach { month ->
-            val buckets = bucketsOf(month)
+        eachMonth(months) { month, buckets ->
             merged.addAll(month, null, buckets)
             buckets.forEach { bucket ->
                 bucket.days.forEach { (day, ms) ->
@@ -467,6 +467,33 @@ object ListeningStats {
         listOfNotNull(read(month.toString()), readImported(month.toString())) +
             PeerListening.buckets(month.toString())
 
+    /**
+     * Gives [take] the months one after the other in their order, each as [bucketsOf] has it but without
+     * the days of the single entries, which only a week needs and which are most of a file. A few files
+     * are read at the same time, so a long history opens as quickly as a short one, and no more than
+     * those are in memory.
+     */
+    private suspend fun eachMonth(months: List<YearMonth>, take: (YearMonth, List<StoredBucket>) -> Unit) = coroutineScope {
+        for (part in months.chunked(READ_TOGETHER)) {
+            val read = part.map { month ->
+                async {
+                    val key = month.toString()
+                    listOfNotNull(readTotals(directory, key, null), readTotals(importedDirectory, key, StoredBucket.SOURCE_HISTORY))
+                }
+            }
+            for ((month, own) in part.zip(read)) take(month, own.await() + PeerListening.buckets(month.toString()))
+        }
+    }
+
+    private fun readTotals(folder: File, key: String, source: String?): StoredBucket? {
+        if (!ready) return null
+        val file = File(folder, "$key.json")
+        if (!file.exists()) return null
+        return runCatching { lineJson.decodeFromString(MonthTotals.serializer(), file.readBytes().decodeToString()).asBucket(source) }
+            .onFailure { Log.w(TAG, "Leaving out an unreadable listening bucket $key", it) }
+            .getOrNull()
+    }
+
     /** Adds every copy of [month] (see [bucketsOf]) to this merge, limited to [range] when given. */
     private fun MergedBucket.addAll(
         month: YearMonth,
@@ -500,6 +527,139 @@ object ListeningStats {
             bucket.tracks.firstOrNull { albumKey(it.title, it.artist) == key && !it.id.startsWith(HistoryImport.LOCAL_PREFIX) }?.id
         }
     }
+
+    /**
+     * Returns the subset of [trackIds] and [titleArtists] ("lowercaseTitle\tleadArtist") that were
+     * heard on or after [cutoffMs]. Reads only the open in-memory month and any stored months from
+     * [cutoffMs]'s month onward, one bucket at a time, without keeping a second copy of Replay's
+     * history in memory.
+     */
+    fun heardSince(
+        cutoffMs: Long,
+        trackIds: Set<String>,
+        titleArtists: Set<String>,
+    ): Set<String> {
+        if (trackIds.isEmpty() && titleArtists.isEmpty()) return emptySet()
+        val zone = ZoneId.systemDefault()
+        val cutoffDate = Instant.ofEpochMilli(cutoffMs).atZone(zone).toLocalDate()
+        val cutoffMonth = YearMonth.from(cutoffDate)
+        val cutoffDay = cutoffDate.toString()
+        val found = HashSet<String>()
+
+        fun wasHeard(entry: TrackEntry): Boolean {
+            if (entry.last > 0L) return entry.last >= cutoffMs
+            if (entry.days.isNotEmpty()) return entry.days.keys.any { it >= cutoffDay }
+            return entry.plays > 0 || entry.ms > 0L
+        }
+
+        fun scan(entries: Collection<TrackEntry>) {
+            for (entry in entries) {
+                if (!wasHeard(entry)) continue
+                if (entry.id.isNotEmpty() && entry.id in trackIds) found.add(entry.id)
+                if (titleArtists.isNotEmpty() && entry.title.isNotEmpty()) {
+                    val lead = entry.artist.substringBefore(',').trim().lowercase(Locale.ROOT)
+                    val key = "${entry.title.trim().lowercase(Locale.ROOT)}\t$lead"
+                    if (key in titleArtists) found.add(key)
+                }
+            }
+        }
+
+        var openKey: String? = null
+        synchronized(lock) {
+            val current = open
+            if (current != null) {
+                openKey = current.key
+                val openMonth = runCatching { YearMonth.parse(current.key) }.getOrNull()
+                if (openMonth != null && !openMonth.isBefore(cutoffMonth)) {
+                    scan(current.tracks.values)
+                }
+            }
+        }
+        if (!ready) return found
+        for (month in allMonths()) {
+            if (month.isBefore(cutoffMonth)) continue
+            val key = month.toString()
+            if (key != openKey) {
+                read(key)?.tracks?.let(::scan)
+            }
+            readImported(key)?.tracks?.let(::scan)
+            PeerListening.buckets(key).forEach { scan(it.tracks) }
+        }
+        return found
+    }
+
+    /**
+     * How often each song was played in all of the history: by its track id, and by its lower-case title and first
+     * artist ("title\tartist"), under which the plays of every release count together. Blocking.
+     */
+    fun playCounts(): Map<String, Int> {
+        val counts = HashMap<String, Int>()
+        eachHeard(stop = {}) { song ->
+            if (song.plays <= 0) return@eachHeard
+            if (song.id.isNotEmpty()) counts.merge(song.id, song.plays, Int::plus)
+            if (song.title.isNotBlank()) counts.merge(playKey(song.title, song.artist), song.plays, Int::plus)
+        }
+        return counts
+    }
+
+    /**
+     * Gives [take] what was heard of each song in each month, one file after the other; the entries
+     * of a song in several months are not added together. [stop] is asked before each file and may
+     * throw to end the reading. Blocking.
+     */
+    internal fun eachHeard(stop: () -> Unit, take: (HeardSong) -> Unit) {
+        // The month that is being written is copied first, because the player waits for the lock when it records.
+        val (openKey, latest) = synchronized(lock) { open?.key to open?.tracks?.values?.let(::heardOf).orEmpty() }
+        openKey?.let { give(YearMonth.parse(it), latest, take) }
+        if (!ready) return
+        for (month in allMonths()) {
+            val key = month.toString()
+            stop()
+            if (key != openKey) give(month, heardIn(directory, key), take)
+            stop()
+            give(month, heardIn(importedDirectory, key), take)
+            PeerListening.buckets(key).forEach { bucket -> give(month, heardOf(bucket.tracks), take) }
+        }
+    }
+
+    /**
+     * What was heard from [first] to [last], in the earlier [months] that hold those days, by song and
+     * source. Songs whose days were not kept, as in the first versions, are left out. Blocking.
+     */
+    internal fun heardOn(months: List<YearMonth>, first: LocalDate, last: LocalDate): List<LostMemories.Remembered> =
+        months.flatMap(::bucketsOf).flatMap { it.tracks }.filter { it.days.isNotEmpty() }.mapNotNull { entry ->
+            val (ms, plays) = entry.weekRange(first to last)
+            if (plays <= 0 && ms <= 0L) return@mapNotNull null
+            LostMemories.Remembered(
+                Song(entry.id, entry.title, entry.artist, entry.art, artistId = entry.artistId, albumId = entry.albumId, albumName = entry.album),
+                plays, ms,
+            )
+        }
+
+    private fun heardOf(tracks: Collection<TrackEntry>): List<HeardSong> =
+        tracks.map { HeardSong(it.id, it.title, it.artist, it.album, it.art, it.ms, it.plays, it.last) }
+
+    /** Entries of early versions do not say when a song was heard last; the end of the [month] stands in for it. */
+    private fun give(month: YearMonth, songs: List<HeardSong>, take: (HeardSong) -> Unit) {
+        if (songs.isEmpty()) return
+        val end = minOf(month.atEndOfMonth().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli(), System.currentTimeMillis())
+        for (song in songs) {
+            if (song.last <= 0L && (song.plays > 0 || song.ms > 0L)) song.last = end
+            take(song)
+        }
+    }
+
+    private fun heardIn(folder: File, key: String): List<HeardSong> {
+        val file = File(folder, "$key.json")
+        if (!file.exists()) return emptyList()
+        return runCatching { lineJson.decodeFromString(HeardMonth.serializer(), file.readBytes().decodeToString()).tracks }
+            .onFailure { Log.w(TAG, "Leaving out an unreadable listening bucket $key", it) }
+            .getOrDefault(emptyList())
+    }
+
+    /** What [playCounts] knows a song by beside its id. */
+    fun playKey(title: String, artist: String): String =
+        title.trim().lowercase(Locale.ROOT) + "\t" + artist.substringBefore(',').trim().lowercase(Locale.ROOT)
 
     /**
      * Every month with listening on this device, in its imported play history or on any other
@@ -546,7 +706,8 @@ object ListeningStats {
      */
     internal suspend fun coverage(): HistoryImport.Coverage = withContext(Dispatchers.IO) {
         flushAndAwait()
-        HistoryImport.Coverage.of(months().mapNotNull { read(it.toString()) })
+        // One month after the other, because all of them together would fill the memory of a small phone.
+        HistoryImport.Coverage.of(months().asSequence().mapNotNull { read(it.toString()) })
     }
 
     /**
@@ -1232,12 +1393,15 @@ object ListeningStats {
     /** How far down the artist chart a page opening will send lookups for. */
     private const val ARTISTS_TO_RESOLVE = 15
 
-    /** Three years, which is longer than "all time" means to most people. */
-    private const val KEEP_MONTHS = 36
+    /** Ten years, so that Lost Memories and Lifetime reach back as far as a listener does. */
+    private const val KEEP_MONTHS = 120
+
+    /** So many month files are read at the same time. */
+    private const val READ_TOGETHER = 4
 
     /**
      * Per-month caps. Generous enough that nobody reaches them by listening,
-     * tight enough that a bucket stays well under a hundred kilobytes.
+     * tight enough that a full bucket stays at about half a megabyte.
      */
     private const val MAX_TRACKS = 600
     private const val MAX_NAMES = 400
@@ -1375,6 +1539,75 @@ data class NameEntry(
         }
         return totalMs to totalPlays
     }
+}
+
+/** The parts of a [TrackEntry] that say what a song is and how much it was heard, without its days. */
+@Serializable
+internal class HeardSong(
+    val id: String,
+    val title: String = "",
+    val artist: String = "",
+    val album: String? = null,
+    val art: String? = null,
+    val ms: Long = 0L,
+    val plays: Int = 0,
+    var last: Long = 0L,
+)
+
+/** The part of a [StoredBucket] that [ListeningStats.eachHeard] reads. */
+@Serializable
+private class HeardMonth(val tracks: List<HeardSong> = emptyList())
+
+/** The parts of a [StoredBucket] that the sum of whole months needs. */
+@Serializable
+private class MonthTotals(
+    val month: String,
+    val tracks: List<TrackTotals> = emptyList(),
+    val artists: List<NameTotals> = emptyList(),
+    val albums: List<NameTotals> = emptyList(),
+    val hours: List<Long> = List(24) { 0L },
+    val days: Map<Int, Long> = emptyMap(),
+    val trackDays: Map<String, DayStats>? = null,
+) {
+    fun asBucket(source: String?) = StoredBucket(
+        month = month,
+        tracks = tracks.map { TrackEntry(it.id, it.title, it.artist, it.album, it.albumId, it.artistId, it.art, it.ms, it.plays, it.last) },
+        artists = artists.map(NameTotals::asEntry),
+        albums = albums.map(NameTotals::asEntry),
+        hours = hours,
+        days = days,
+        trackDays = trackDays,
+        source = source,
+    )
+}
+
+/** A [TrackEntry] without its days. */
+@Serializable
+private class TrackTotals(
+    val id: String,
+    val title: String = "",
+    val artist: String = "",
+    val album: String? = null,
+    val albumId: String? = null,
+    val artistId: String? = null,
+    val art: String? = null,
+    val ms: Long = 0L,
+    val plays: Int = 0,
+    val last: Long = 0L,
+)
+
+/** A [NameEntry] without its days. */
+@Serializable
+private class NameTotals(
+    val name: String = "",
+    val sub: String? = null,
+    val art: String? = null,
+    val id: String? = null,
+    val ms: Long = 0L,
+    val plays: Int = 0,
+    val key: String? = null,
+) {
+    fun asEntry() = NameEntry(name, sub, art, id, ms, plays, key)
 }
 
 /** One calendar month on disk. */

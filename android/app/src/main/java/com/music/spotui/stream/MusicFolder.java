@@ -265,6 +265,7 @@ public final class MusicFolder {
     static void removeReplaced(Context context, File previous) {
         removeOwned(context, previous, new File(""));
         if (previous.exists()) { DownloadRecognition.deleteReplacedFile(context, previous); }
+        LyricsFile.remove(context, previous.getPath());
     }
 
     /** Whether [file] is a file directly inside the managed music folder. */
@@ -712,6 +713,8 @@ public final class MusicFolder {
                 if (previous.exists()) {
                     DownloadRecognition.deleteReplacedFile(context, previous);
                 }
+                // The new file gets its own right after, see commit.
+                LyricsFile.remove(context, previous.getPath());
             }
             removeOwned(context, source, saved.file);
             DownloadRecognition.refresh(context);

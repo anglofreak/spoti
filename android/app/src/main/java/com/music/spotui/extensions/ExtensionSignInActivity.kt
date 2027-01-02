@@ -464,7 +464,8 @@ class ExtensionSignInActivity : Activity() {
          * On an ordinary sign-in page the page renders its own widget from `window.onTurnstile`
          * or `turnstile.render`; the script wraps the result callback so the token also reaches
          * the bridge, and reads the `cf-turnstile-response` field for pages that render the
-         * widget another way. `window.turnstile` is never defined by the script, because the
+         * widget another way. The widget's other callbacks are reported the same way, so the app
+         * knows when it waits for the listener and when, and with which code, it failed. `window.turnstile` is never defined by the script, because the
          * widget script refuses to start when that property already exists.
          *
          * A Cloudflare interstitial challenge page needs different handling. It renders its own
@@ -492,6 +493,20 @@ class ExtensionSignInActivity : Activity() {
       }
     } catch (e) {}
   }
+  function tell(message) {
+    try { if (!sent && window.SpotiflacGrant) window.SpotiflacGrant.postMessage('spotishit:' + message); } catch (e) {}
+  }
+  function report(options, name, message) {
+    var own = options[name];
+    options[name] = function (code) {
+      tell(typeof message === 'function' ? message(code) : message);
+      if (typeof own === 'function') return own.apply(this, arguments);
+    };
+  }
+  window.addEventListener('error', function (event) {
+    var source = event && event.target && event.target.tagName === 'SCRIPT' && event.target.src || '';
+    if (source.indexOf('https://challenges.cloudflare.com/') === 0) tell('error:script');
+  }, true);
   function hook(ts) {
     if (challenge || !ts || typeof ts.render !== 'function' || ts.render.__spotishit) return;
     var original = ts.render;
@@ -502,6 +517,10 @@ class ExtensionSignInActivity : Activity() {
         forward(token);
         if (typeof done === 'function') return done.apply(this, arguments);
       };
+      report(o, 'before-interactive-callback', 'interactive');
+      report(o, 'after-interactive-callback', 'idle');
+      report(o, 'unsupported-callback', 'error:unsupported');
+      report(o, 'error-callback', function (code) { return 'error:' + (code || ''); });
       return original.call(this, el, o);
     };
     ts.render.__spotishit = true;

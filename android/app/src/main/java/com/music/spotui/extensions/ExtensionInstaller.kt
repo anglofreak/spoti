@@ -14,6 +14,8 @@ import android.content.Context
 import android.util.Log
 import com.music.spotui.BuildConfig
 import com.music.spotui.net.SharedHttp
+import com.music.spotui.orpheon.OrpheonInstaller
+import com.music.spotui.orpheon.OrpheonPackage
 import com.music.spotui.orpheon.OrpheonRuntime
 import com.music.spotui.plugin.api.v1.PluginStatus
 import com.music.spotui.plugin.host.PluginHost
@@ -50,6 +52,7 @@ internal class ExtensionInstaller(
     private val preferences: ExtensionPreferences,
     private val catalogs: CatalogStore,
     private val conditions: ExtensionConditions,
+    private val finder: ExtensionFinder?,
     private val scope: CoroutineScope,
     private val publish: () -> Unit,
     private val refreshCatalog: suspend (force: Boolean) -> Unit,
@@ -62,6 +65,10 @@ internal class ExtensionInstaller(
      */
     suspend fun installOrUpdate(id: String, isUpdate: Boolean): String? = shown(id, isUpdate) {
         val host = hostProvider() ?: return@shown COULD_NOT_INSTALL
+        val pkg = if (isUpdate && id.startsWith(OrpheonRuntime.PROVIDER_PREFIX)) OrpheonRuntime.packageForId(id) else null
+        val newer = pkg?.let { finder?.updateFor(it) }
+        if (newer != null) return@shown updateFromRepository(pkg, newer)
+
         val catalog = catalogs.current ?: run {
             refreshCatalog(true)
             catalogs.current
@@ -175,17 +182,29 @@ internal class ExtensionInstaller(
     }
 
     /** Downloads the `.zip` of a script package, checks it against the catalog and installs it. */
-    private suspend fun installScriptPackage(entry: CatalogEntry): String? {
+    private suspend fun installScriptPackage(entry: CatalogEntry): String? =
+        installScriptPackage(entry.id, OrpheonRuntime.catalogSource(entry.id)) { zip ->
+            download(entry.bundleUrl, zip)
+            val expectedSha = entry.sha256.trim().lowercase(Locale.ROOT)
+            require(expectedSha.isEmpty() || BundleVerifier.sha256File(zip) == expectedSha) {
+                "Downloaded package checksum mismatch."
+            }
+        }
+
+    /** Installs [newer] over [pkg], unless it asks for more than the listener agreed to. */
+    private suspend fun updateFromRepository(pkg: OrpheonPackage, newer: FoundExtension): String? =
+        installScriptPackage(newer.id, newer.origin.source) { zip ->
+            require(!OrpheonInstaller.download(context, newer, zip).asksMoreThan(pkg.manifest)) { "The new version asks for more." }
+        }
+
+    /** Installs the `.zip` that [fetch] writes, and keeps [source] as the place it came from. */
+    private suspend fun installScriptPackage(id: String, source: String, fetch: (File) -> Unit): String? {
         val outcome = withContext(Dispatchers.IO) {
             runCatching {
-                val tempZip = File(context.cacheDir, "orpheon-catalog-${UUID.randomUUID()}.zip")
+                val tempZip = File(context.cacheDir, "orpheon-package-${UUID.randomUUID()}.zip")
                 try {
-                    download(entry.bundleUrl, tempZip)
-                    val expectedSha = entry.sha256.trim().lowercase(Locale.ROOT)
-                    require(expectedSha.isEmpty() || BundleVerifier.sha256File(tempZip) == expectedSha) {
-                        "Downloaded package checksum mismatch."
-                    }
-                    OrpheonRuntime.install(tempZip, OrpheonRuntime.catalogSource(entry.id)).getOrThrow()
+                    fetch(tempZip)
+                    OrpheonRuntime.install(tempZip, source).getOrThrow()
                 } finally {
                     tempZip.delete()
                 }
@@ -194,7 +213,7 @@ internal class ExtensionInstaller(
         return outcome.fold(
             onSuccess = { null },
             onFailure = { error ->
-                Log.w(TAG, "Refused script package ${entry.id}: ${error.message}")
+                Log.w(TAG, "Refused script package $id: ${error.message}")
                 if (error is IOException) "Couldn't download the extension." else COULD_NOT_INSTALL
             },
         )

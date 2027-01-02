@@ -22,6 +22,7 @@ import android.webkit.CookieManager
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -192,6 +193,12 @@ internal class PlayCountPage(
                 }
                 // Answered like a request the network refused, with an empty body.
                 return WebResourceResponse("text/plain", "utf-8", 403, "Declined", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+            }
+
+            // Without a connection the view keeps an error page, which would never answer. It is
+            // closed, so the next song or Catchup loads the page anew.
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (request.isForMainFrame) gone("the page did not load (${error.errorCode})", signedOut = false)
             }
 
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {

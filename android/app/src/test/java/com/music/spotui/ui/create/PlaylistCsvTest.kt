@@ -187,4 +187,97 @@ class PlaylistCsvTest {
         val workbook = byteArrayOf(0x50, 0x4B, 3, 4, 20, 0, 6, 0) + "Title,Artist".toByteArray()
         assertTrue(runCatching { PlaylistImport.decode(workbook) }.isFailure)
     }
+
+    @Test
+    fun exportAndParseRoundTripPreservesQuotesCommasEmojisArabicAndLineBreaks() {
+        val songs = listOf(
+            com.music.spotui.data.entity.SongsModel(
+                id = 1,
+                title = "He said \"Hello, World\" 🔥\nSecond line",
+                album = "Albums, \"Live\"\r\nEdition 🎵",
+                singer = "Artist A, Artist \"B\"",
+                coverUri = "https://i.scdn.co/image/cover1",
+                url = "spotify:track:4cOdK2wGLETKBW3PvgPWqT",
+                spotifyTrackId = "4cOdK2wGLETKBW3PvgPWqT",
+                durationMs = 213_573,
+            ),
+            com.music.spotui.data.entity.SongsModel(
+                id = 2,
+                title = "حبيتك بالصيف",
+                album = "أغاني الصيف ✨",
+                singer = "فيروز",
+                coverUri = "",
+                url = "content://media/external/audio/media/42",
+                spotifyTrackId = "",
+                durationMs = 195_000,
+            ),
+            com.music.spotui.data.entity.SongsModel(
+                id = 3,
+                title = "Server Track",
+                album = "Own Server",
+                singer = "Band",
+                coverUri = "",
+                url = "subsonic://host/track/9",
+                spotifyTrackId = "",
+                durationMs = 180_000,
+            ),
+            com.music.spotui.data.entity.SongsModel(
+                id = 4,
+                title = "Extension Track",
+                album = "Ext Album",
+                singer = "Ext Artist",
+                coverUri = "https://example.com/art.jpg",
+                url = "ext://provider/item/1",
+                spotifyTrackId = "",
+                durationMs = 240_000,
+            ),
+        )
+
+        val csv = PlaylistCsv.export("My \"Chill\", قائمة 🌙", songs)
+        val parsed = PlaylistCsv.parse(csv)
+
+        assertEquals("My \"Chill\", قائمة 🌙", parsed.name)
+        assertEquals(0, parsed.skipped)
+        assertEquals(songs.size, parsed.tracks.size)
+
+        assertEquals("4cOdK2wGLETKBW3PvgPWqT", parsed.tracks[0].spotifyId)
+        assertEquals("He said \"Hello, World\" 🔥\nSecond line", parsed.tracks[0].title)
+        assertEquals("Albums, \"Live\"\r\nEdition 🎵", parsed.tracks[0].album)
+        assertEquals("Artist A, Artist \"B\"", parsed.tracks[0].artist)
+        assertEquals(213_573, parsed.tracks[0].durationMs)
+        assertEquals("https://i.scdn.co/image/cover1", parsed.tracks[0].cover)
+
+        assertEquals("", parsed.tracks[1].spotifyId)
+        assertEquals("حبيتك بالصيف", parsed.tracks[1].title)
+        assertEquals("أغاني الصيف ✨", parsed.tracks[1].album)
+        assertEquals("فيروز", parsed.tracks[1].artist)
+        assertEquals(195_000, parsed.tracks[1].durationMs)
+
+        assertEquals("", parsed.tracks[2].spotifyId)
+        assertEquals("Server Track", parsed.tracks[2].title)
+        assertEquals("Extension Track", parsed.tracks[3].title)
+        assertEquals("https://example.com/art.jpg", parsed.tracks[3].cover)
+    }
+
+    @Test
+    fun exportAndParseHandlesEmptySingleAndTenThousandSongs() {
+        val empty = PlaylistCsv.parse(PlaylistCsv.export("Empty", emptyList()))
+        assertTrue(empty.tracks.isEmpty())
+
+        val singleSong = listOf(
+            com.music.spotui.data.entity.SongsModel(1, "Solo", "Alb", "Art", "", "", spotifyTrackId = "0VjIjW4GlUZAMYd2vXMi3b", durationMs = 200_000),
+        )
+        val single = PlaylistCsv.parse(PlaylistCsv.export("One", singleSong))
+        assertEquals(1, single.tracks.size)
+        assertEquals("Solo", single.tracks[0].title)
+
+        val tenThousand = List(10_000) { i ->
+            com.music.spotui.data.entity.SongsModel(i, "Track $i", "Album ${i % 100}", "Artist ${i % 50}", "", "", durationMs = 180_000 + i)
+        }
+        val roundTrip = PlaylistCsv.parse(PlaylistCsv.export("Big List", tenThousand))
+        assertEquals(10_000, roundTrip.tracks.size)
+        assertEquals("Track 0", roundTrip.tracks.first().title)
+        assertEquals("Track 9999", roundTrip.tracks.last().title)
+        assertEquals(189_999, roundTrip.tracks.last().durationMs)
+    }
 }

@@ -25,11 +25,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,11 +48,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.music.spotui.data.entity.SongsModel
+import com.music.spotui.podcast.YourEpisodes
+import com.music.spotui.podcast.rememberEpisodeSaved
 import com.music.spotui.quality.PlayingQuality
 import com.music.spotui.stream.Lang
 import com.music.spotui.ui.components.accentOnDark
+import com.music.spotui.ui.components.readWhole
 import com.music.spotui.ui.components.redrawnAlone
 import com.music.spotui.ui.components.scrollingText
+import com.music.spotui.ui.podcast.ExplicitMark
 import com.music.spotui.ui.theme.AppFonts
 import com.music.spotui.ui.theme.AppPalette
 import com.music.spotui.ui.theme.AppTitle
@@ -61,6 +67,7 @@ import com.music.spotui.vibes.Part
 import com.music.spotui.vibes.TitleSize
 import com.music.spotui.vibes.customizePart
 import com.music.spotui.vibes.likeBurst
+import com.music.spotui.vibes.partColour
 import com.music.spotui.vibes.rememberLikeBurst
 import kotlinx.coroutines.delay
 
@@ -106,6 +113,8 @@ fun PlayerInfo(
     songId: Int,
     context: Context,
     isLiked: MutableState<Boolean>,
+    /** The colour of the cover, for a title that takes it. */
+    colour: State<Color>,
     source: String = "",
     /** Whether the line with the source and the quality is switched on; [source] is empty while it is not known. */
     sourceShown: Boolean = true,
@@ -117,6 +126,10 @@ fun PlayerInfo(
     /** The song as the queue holds it, for the save button. */
     saveSong: com.music.spotui.data.entity.SongsModel? = null,
     savable: Boolean = true,
+    /** The podcast episode that plays, which the button saves in "Your Episodes". */
+    episodeId: String? = null,
+    /** Whether the line below the title begins with the mark of explicit content. */
+    explicit: Boolean = false,
     playing: Boolean = false,
     coverUrl: String = "",
     showCoverThumb: Boolean = false,
@@ -166,6 +179,10 @@ fun PlayerInfo(
                 )
             }
             val pageStyle = PageStyles.current
+            val ownFont = AppFonts.known(pageStyle.titleFont)
+            val ownFamily = ownFont?.let(AppFonts::family)
+            val fit = ownFont?.let(AppFonts::fitBeside) ?: 1f
+            val textColour = partColour(pageStyle.titleColour) { colour.value }
             // Beside the small cover of a Canvas the title keeps its place at the start.
             val centred = pageStyle.titleCentred && !showCoverThumb
             Column(
@@ -173,7 +190,7 @@ fun PlayerInfo(
                     .onSizeChanged { textBlockPx = it.height }
                     .customizePart(Part.TITLE)
                     // The save button takes room on one side only; the same room on the other centres the title on the screen.
-                    .then(if (centred) Modifier.fillMaxWidth().padding(start = if (savable) 52.dp else 12.dp) else Modifier),
+                    .then(if (centred) Modifier.fillMaxWidth().padding(start = if (savable || episodeId != null) 52.dp else 12.dp) else Modifier),
                 horizontalAlignment = if (centred) Alignment.CenterHorizontally else Alignment.Start,
             ) {
                 Text(
@@ -187,26 +204,35 @@ fun PlayerInfo(
                         .redrawnAlone(room = 8.dp)
                         .scrollingText(Lang.name(songTitle), rounds = if (playing) Int.MAX_VALUE else 0),
                     text = Lang.name(songTitle),
-                    color = Color.White,
-                    fontSize = 19.sp * pageStyle.titleSize.scale,
+                    color = textColour,
+                    fontSize = 19.sp * pageStyle.titleSize.scale * fit,
                     // Headings of the listener's own font are drawn in it; the standard title stays as it is.
-                    fontFamily = if (AppFonts.choice.titles.isNotEmpty()) AppTitle else null,
+                    fontFamily = ownFamily ?: if (AppFonts.choice.titles.isNotEmpty()) AppTitle else null,
                     fontWeight = if (pageStyle.titleSize == TitleSize.NORMAL) FontWeight.Medium else FontWeight.Bold,
                     maxLines = 1,
                     softWrap = false,
                 )
-                Text(
-                    text = Lang.name(songSinger),
-                    color = Color.White.copy(alpha = 0.75f),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    modifier = if (onArtistClick != null) Modifier.clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                    ) { onArtistClick() } else Modifier,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (explicit) {
+                        ExplicitMark()
+                        Spacer(Modifier.width(5.dp))
+                    }
+                    Text(
+                        text = Lang.name(songSinger),
+                        color = textColour.copy(alpha = 0.75f),
+                        fontSize = 13.sp * fit,
+                        fontFamily = ownFamily,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = (
+                            if (onArtistClick != null) Modifier.clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) { onArtistClick() } else Modifier
+                        ).readWhole(songSinger, playing),
+                    )
+                }
                 QualityLine(songId, source, quality, shown = sourceShown)
             }
         }
@@ -216,8 +242,10 @@ fun PlayerInfo(
         val firstLikeDemo = remember { likeDemo }
         LaunchedEffect(likeDemo) { if (likeDemo != firstLikeDemo) likeBurst.fire() }
         val saveView = androidx.compose.ui.platform.LocalView.current
-        if (savable) com.music.spotui.ui.components.SaveButton(
-            saved = isLiked.value,
+        if (episodeId != null) {
+            if (saveSong != null) com.music.spotui.ui.components.EpisodeSaveButton(saveSong, size = 26.dp, touch = 40.dp, on = accentOnDark(AppPalette), modifier = Modifier.customizePart(Part.LIKE))
+        } else if (savable) com.music.spotui.ui.components.SaveButton(
+            saved = com.music.spotui.playlistedit.rememberAdded(spotifyTrackId, isLiked.value),
             item = songId,
             size = 26.dp,
             touch = 40.dp,

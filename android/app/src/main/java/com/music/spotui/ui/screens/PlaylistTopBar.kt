@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -68,7 +69,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.music.spotui.R
@@ -79,6 +79,7 @@ import com.music.spotui.ui.theme.AppBackground
 import com.music.spotui.ui.theme.ZiroBackground
 import com.music.spotui.ui.theme.ZiroRed
 import com.music.spotui.ui.theme.ZiroTextPrimary
+import com.music.spotui.ui.window.toWindowEdge
 import kotlin.math.roundToInt
 
 /** Height of the bar's row under the status bar. */
@@ -92,6 +93,9 @@ private val PINNED_COVER = 96.dp
 
 /** Scrolling over which the bar's backdrop fades in once the cover has gone. */
 private val BACKDROP_FADE = 40.dp
+
+/** The same while the find field is in use, whose row has the colour of the bar already. */
+private val FIND_BACKDROP_FADE = 8.dp
 
 /** Shortest and longest scrolling over which the bar's title fades in. */
 private val TITLE_FADE_MIN = 48.dp
@@ -145,6 +149,10 @@ internal enum class CollapseStyle {
  * fade out together; once the cover has gone the bar's backdrop fades in over [BACKDROP_FADE];
  * once the header's title has passed under the bar, the bar's title fades in until the action
  * row reaches the bar; and the play control stops on the bar's lower edge.
+ *
+ * While the find field is in use the header is folded away, and the bar follows the field's row
+ * instead: its backdrop fades in as soon as the list moves, and its title once the field has
+ * passed under it. The play control and the tool chips wait in the header meanwhile.
  */
 @Stable
 class PlaylistCollapse internal constructor(
@@ -153,6 +161,9 @@ class PlaylistCollapse internal constructor(
     internal val style: CollapseStyle,
 ) {
     internal var header: LayoutCoordinates? = null
+
+    /** Whether the find field above the header is in use. */
+    internal val find = PlaylistFindState.of(listState)
 
     /** The first element of the header: its lower edge and height. */
     internal var leadBottom by mutableFloatStateOf(Float.NaN)
@@ -163,6 +174,9 @@ class PlaylistCollapse internal constructor(
     internal var playCenter by mutableStateOf(Offset.Unspecified)
     internal var playRadius by mutableFloatStateOf(0f)
 
+    /** The width of the header when it reported [playCenter]. */
+    internal var playWidth by mutableFloatStateOf(0f)
+
     /** The bottom of the status bar, the bar's lower edge and the display density, set by [PlaylistTopBar]. */
     internal var statusBottom by mutableFloatStateOf(0f)
     internal var barBottom by mutableFloatStateOf(0f)
@@ -172,29 +186,22 @@ class PlaylistCollapse internal constructor(
      * The header's top edge in the list: 0 at rest, negative once the list has scrolled, positive
      * while the find bar above it is open, and negative infinity once it has left the screen.
      */
-    internal fun headerTop(): Float {
+    internal fun headerTop(): Float = topOf(headerKey)
+
+    /** The top edge of the item [key] in the list, or negative infinity while it is not on screen. */
+    private fun topOf(key: String): Float {
         val items = listState.layoutInfo.visibleItemsInfo
         // Before the first layout nothing is known yet; the screen is treated as at rest.
         if (items.isEmpty()) return 0f
         for (index in items.indices) {
             val item = items[index]
-            if (item.key == headerKey) return item.offset.toFloat()
+            if (item.key == key) return item.offset.toFloat()
         }
         return Float.NEGATIVE_INFINITY
     }
 
-    /** Height of the header item while it is on screen, or 0. */
-    internal fun headerSize(): Int {
-        val items = listState.layoutInfo.visibleItemsInfo
-        for (index in items.indices) {
-            val item = items[index]
-            if (item.key == headerKey) return item.size
-        }
-        return 0
-    }
-
-    /** Whether the bar may show: the list is scrolled and the find field is not in use. */
-    internal fun barShown(top: Float = headerTop()): Boolean = top <= 0f && !PlaylistFindState.isActive()
+    /** Whether the bar follows the header: the list is scrolled and the find field is not in use. */
+    internal fun barShown(top: Float = headerTop()): Boolean = top <= 0f && !find.active
 
     private val pinTop: Float get() = statusBottom + PIN_LINE.value * density
     private val pinnedSize: Float get() = PINNED_COVER.value * density
@@ -235,6 +242,7 @@ class PlaylistCollapse internal constructor(
      * [BACKDROP_FADE] of scrolling after the cover's lower edge has met the bar.
      */
     internal fun backdrop(top: Float = headerTop()): Float {
+        if (find.active) return (-topOf(FIND_ROW) / (FIND_BACKDROP_FADE.value * density)).coerceIn(0f, 1f)
         if (!barShown(top)) return 0f
         if (top == Float.NEGATIVE_INFINITY) return 1f
         val bottom = leadBottom.takeUnless { it.isNaN() } ?: barBottom
@@ -248,6 +256,10 @@ class PlaylistCollapse internal constructor(
      * bar, within [TITLE_FADE_MIN] and [TITLE_FADE_MAX] of scrolling.
      */
     internal fun titleAlpha(top: Float = headerTop()): Float {
+        if (find.active) {
+            val hidden = statusBottom + FIND_FIELD_END.value * density - barBottom
+            return ((-topOf(FIND_ROW) - hidden) / (TITLE_FADE_MIN.value * density)).coerceIn(0f, 1f)
+        }
         if (!barShown(top)) return 0f
         if (top == Float.NEGATIVE_INFINITY) return 1f
         val scrolled = -top
@@ -279,6 +291,8 @@ class PlaylistCollapse internal constructor(
      * bar's lower edge, because the play control takes its place once docked.
      */
     internal fun moreAlpha(top: Float = headerTop()): Float {
+        // No play control comes up to the bar while the find field is in use.
+        if (find.active) return 1f
         if (top == Float.NEGATIVE_INFINITY) return 0f
         val center = playCenter
         if (top > 0f || !center.isSpecified) return 1f
@@ -286,20 +300,6 @@ class PlaylistCollapse internal constructor(
         val end = MORE_FADE_END.value * density
         val start = MORE_FADE_START.value * density
         return ((distance - end) / (start - end)).coerceIn(0f, 1f)
-    }
-
-    /**
-     * How far below its resting place the back control is drawn, or null when it is hidden. It
-     * stays in place while the bar may show and while the find row above the header is open,
-     * because the find field opens below the control's row. With the find field in use and the
-     * list scrolled, it moves up with the header and is hidden once the header has left the
-     * screen or is folded too short to hold its back row.
-     */
-    internal fun backOffset(): Float? {
-        val top = headerTop()
-        if (barShown(top) || top >= 0f) return 0f
-        if (top == Float.NEGATIVE_INFINITY || headerSize() < barBottom) return null
-        return top
     }
 
     /** The header's tool chips: the top edge and height of their row, reported by [collapseTools]. */
@@ -316,11 +316,12 @@ class PlaylistCollapse internal constructor(
         playRadius,
         toolsTop,
         toolsHeight,
+        playWidth,
     )
 
     /** Takes back positions from [savedAnchors], so the bar can follow a header that is not composed. */
     internal fun restoreAnchors(saved: FloatArray) {
-        if (saved.size < 8) return
+        if (saved.size < 9) return
         leadBottom = saved[0]
         leadHeight = saved[1]
         titleCenter = saved[2]
@@ -328,6 +329,7 @@ class PlaylistCollapse internal constructor(
         playRadius = saved[5]
         toolsTop = saved[6]
         toolsHeight = saved[7]
+        playWidth = saved[8]
     }
 
     /**
@@ -348,13 +350,22 @@ class PlaylistCollapse internal constructor(
      * of the bar; the header then draws it, so exactly one is shown ([collapsePlayAnchor]).
      */
     internal fun playY(top: Float = headerTop()): Float? {
-        if (PlaylistFindState.isActive()) return null
+        if (find.active) return null
         val center = playCenter
         if (!center.isSpecified) return null
         if (top == Float.NEGATIVE_INFINITY) return barBottom
         if (top > 0f) return null
         val y = top + center.y
         return if (y - playRadius < barBottom) maxOf(y, barBottom) else null
+    }
+
+    /**
+     * How far from the left the centre of the play control is in a bar [width] wide. The header may have
+     * reported it before the phone was turned, so the control keeps its distance to the side it stands at.
+     */
+    internal fun playX(width: Int): Float {
+        val x = playCenter.x
+        return if (x > playWidth / 2f && playWidth > 0f) width - (playWidth - x) else x
     }
 }
 
@@ -465,6 +476,7 @@ internal fun Modifier.collapsePlayAnchor(collapse: PlaylistCollapse?): Modifier 
     return collapseAnchor(collapse) { bounds ->
         playCenter = bounds.center
         playRadius = bounds.height / 2f
+        playWidth = header?.size?.width?.toFloat() ?: 0f
     }.graphicsLayer { alpha = if (collapse.playY() == null) 1f else 0f }
 }
 
@@ -612,9 +624,9 @@ internal fun barColors(palette: CoverPaletteColors, width: Float, background: Co
  * in. Every step follows the scroll position, so the bar moves exactly with the finger at any
  * speed and returns the same way. The play control is drawn by the header until it reaches the
  * bar, then by the bar, docked on the bar's lower edge, so there is always exactly one. While the
- * find bar above the header is open, or the find field is in use, the bar stays clear and the
- * back control moves with the header. With [onMore] an options control sits at the top right on
- * the same round shade; it fades out as the play control comes up, which then takes its place.
+ * find field is in use the bar follows the field's row ([PlaylistCollapse]). With [onMore] an
+ * options control sits at the top right on the same round shade; it fades out as the play control
+ * comes up, which then takes its place.
  * [barGradient], when given, sets the backdrop's top and bottom colours instead of the cover's.
  */
 @Composable
@@ -639,11 +651,11 @@ internal fun PlaylistTopBar(
     val statusDp = with(density) { statusPx.toDp() }
     val solid by remember(collapse) { derivedStateOf { collapse.backdrop() > 0.5f } }
     val playShown by remember(collapse) { derivedStateOf { collapse.playY() != null } }
-    val backHidden by remember(collapse) { derivedStateOf { collapse.backOffset() == null } }
 
     Box(Modifier.fillMaxWidth()) {
         Box(
             modifier = Modifier
+                .toWindowEdge()
                 .fillMaxWidth()
                 .height(with(density) { barBottom.toDp() })
                 // Once the backdrop is in, the bar takes the taps that land on it, so the rows
@@ -675,20 +687,22 @@ internal fun PlaylistTopBar(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        if (!backHidden) {
-            BarBackControl(collapse, statusDp, onBack)
-            if (onMore != null) BarMoreControl(collapse, statusDp, onMore)
-        }
+        BarBackControl(collapse, statusDp, onBack)
+        if (onMore != null) BarMoreControl(collapse, statusDp, onMore)
         if (onPlay != null) {
             val radius = with(density) { (PLAY_CONTROL / 2).toPx() }
             PlaylistPlayCircle(
                 playing = playing,
                 modifier = Modifier
-                    .offset {
-                        val y = collapse.playY()
-                        val center = collapse.playCenter
-                        if (y == null || !center.isSpecified) IntOffset(0, -100_000)
-                        else IntOffset((center.x - radius).roundToInt(), (y - radius).roundToInt())
+                    // The header, which the control is measured in, goes on to the window's edges too.
+                    .toWindowEdge()
+                    .layout { measurable, constraints ->
+                        val control = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                        layout(constraints.maxWidth, control.height) {
+                            // Its place is measured from the left in every language.
+                            val y = collapse.playY() ?: return@layout
+                            control.placeWithLayer((collapse.playX(constraints.maxWidth) - radius).roundToInt(), (y - radius).roundToInt())
+                        }
                     }
                     .then(
                         if (playShown) {
@@ -735,7 +749,6 @@ private fun BarMoreControl(collapse: PlaylistCollapse, statusDp: Dp, onMore: () 
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopEnd) {
         Box(
             modifier = Modifier
-                .offset { IntOffset(0, (collapse.backOffset() ?: 0f).roundToInt()) }
                 .padding(end = 11.dp, top = statusDp + 5.dp)
                 .size(48.dp)
                 .graphicsLayer { alpha = collapse.moreAlpha() }
@@ -776,14 +789,12 @@ private fun BarMoreControl(collapse: PlaylistCollapse, statusDp: Dp, onMore: () 
 /**
  * The screen's one back control: an arrow on a round shade, centred where the header's back row
  * leaves room for it. The shade gives the arrow contrast over the cover's colours and fades out
- * as the bar settles ([PlaylistCollapse.shade]). It moves with the header while the bar is held
- * back ([PlaylistCollapse.backOffset]).
+ * as the bar settles ([PlaylistCollapse.shade]).
  */
 @Composable
 private fun BarBackControl(collapse: PlaylistCollapse, statusDp: Dp, onBack: () -> Unit) {
     Box(
         modifier = Modifier
-            .offset { IntOffset(0, (collapse.backOffset() ?: 0f).roundToInt()) }
             // Centred 35 dp from the edge, in the middle of the 58 dp row under the status bar.
             .padding(start = 11.dp, top = statusDp + 5.dp)
             .size(48.dp)

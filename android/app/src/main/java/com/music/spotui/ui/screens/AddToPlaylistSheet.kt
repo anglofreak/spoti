@@ -80,6 +80,7 @@ import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.library.FindText
 import com.music.spotui.library.LibraryFolders
 import com.music.spotui.playlistedit.onAccent
+import com.music.spotui.podcast.SavedEpisodes
 import com.music.spotui.stream.Lang
 import com.music.spotui.ui.components.AppModalBottomSheet
 import com.music.spotui.ui.components.SheetPeek
@@ -221,7 +222,8 @@ internal fun AddToPlaylistSheet(
 /** Opens the sheet of [save] low: as high as the saved places and the first of the other playlists need. */
 @Composable
 private fun OpenLow(save: SaveChoices, windowHeight: Dp, navigation: Dp) {
-    val low = SaveHandleHeight + SaveTopBarHeight - TopBarShift + SaveHeadHeight + SaveRowHeight * save.savedRows.coerceIn(1, LOW_SAVED_ROWS) +
+    val taller = if (save.likedAbove && save.episodeId != null) EpisodesRowHeight - SaveRowHeight else 0.dp
+    val low = SaveHandleHeight + SaveTopBarHeight - TopBarShift + SaveHeadHeight + SaveRowHeight * save.savedRows.coerceIn(1, LOW_SAVED_ROWS) + taller +
         (SaveFindHeight - FindShift) + LowOthers + (navigation - 24.dp).coerceAtLeast(0.dp)
     // The sheet grows softly when a playlist that holds the song is found after it opened.
     val height = animateFloatAsState(with(LocalDensity.current) { low.coerceAtMost(windowHeight * 0.66f).toPx() }, tween(220), label = "save-sheet-height")
@@ -287,9 +289,9 @@ private fun SaveList(save: SaveChoices, risen: Boolean, onSort: () -> Unit, onNe
             .graphicsLayer { translationY = -TopBarShift.toPx() * (1f - peek.raised) },
         contentPadding = PaddingValues(bottom = 96.dp),
     ) {
-        item(key = "saved-head") { SavedHead(saved = saved.isNotEmpty() || save.likedAtStart, onNew) }
-        if (save.likedAtStart) {
-            item(key = "liked") { LikedRow(save.liked) { save.toggleLiked(view) } }
+        item(key = "saved-head") { SavedHead(saved = saved.isNotEmpty() || save.likedAbove, onNew) }
+        if (save.likedAbove) {
+            item(key = "liked") { DefaultRow(save, Modifier) }
         }
         items(saved, key = { "saved:" + it.id }) { choice ->
             ChoiceRow(choice, save.isChecked(choice.id), RowMotion) { save.toggle(choice.id, view) }
@@ -304,8 +306,8 @@ private fun SaveList(save: SaveChoices, risen: Boolean, onSort: () -> Unit, onNe
                 BackRow(folder?.name ?: Lang.t("By others"), closedUp) { save.openFolder = folder?.parent }
             }
         }
-        if (!save.likedAtStart && folder == null && !ofOthers && (needle.isEmpty() || FindText(needle).isIn(Lang.t("Liked Songs")))) {
-            item(key = "liked-other") { LikedRow(save.liked, closedUp) { save.toggleLiked(view) } }
+        if (save.hasDefault && !save.likedAbove && folder == null && !ofOthers && (needle.isEmpty() || FindText(needle).isIn(Lang.t(if (save.episodeId != null) "Your Episodes" else "Liked Songs")))) {
+            item(key = "liked-other") { DefaultRow(save, closedUp) }
         }
         when {
             list == null && save.failed -> item(key = "failed") {
@@ -325,6 +327,15 @@ private fun SaveList(save: SaveChoices, risen: Boolean, onSort: () -> Unit, onNe
         }
         item(key = "new") { NewPlaylistRow(closedUp, onNew) }
     }
+}
+
+/** The row of the place where the songs are saved by default. */
+@Composable
+private fun DefaultRow(save: SaveChoices, modifier: Modifier) {
+    val view = LocalView.current
+    val episode = save.episodeId
+    if (episode != null) EpisodesRow(SavedEpisodes.count(episode, save.liked), save.liked, modifier) { save.toggleLiked(view) }
+    else LikedRow(save.liked, modifier) { save.toggleLiked(view) }
 }
 
 /** A playlist, or a folder that opens to its playlists. The row moves by [motion] and stands at [place]. */

@@ -26,9 +26,11 @@ data class HomeFeedModel(
 
 /** One titled row of the home feed. */
 @Serializable
-data class HomeSection(
+data class HomeSection @JvmOverloads constructor(
     val title: String,
     val items: List<HomeItem>,
+    /** Whether the service recommends the entries, and does not list what was played last. */
+    val recommended: Boolean = false,
 )
 
 /**

@@ -18,8 +18,11 @@ import com.metrolist.spotify.Spotify
 import com.metrolist.spotify.SpotifyAuth
 import com.metrolist.spotify.models.SpotifyInternalToken
 import com.music.spotui.threads.BlockingCalls
+import com.music.spotui.ui.SpotifyAgain
 import com.music.spotui.update.NetworkNotice
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicInteger
@@ -109,6 +112,15 @@ object SpotifyTokenProvider {
     private var primary401AtMs: Long = 0L
     private var failedSpDc: String = ""
 
+    private val refused = MutableStateFlow(false)
+
+    /**
+     * Whether Spotify refused the saved login the last time a token was asked for. The listener has
+     * to log in again then; a token that arrives or another login clears it.
+     */
+    @JvmStatic
+    val sessionRefused: StateFlow<Boolean> get() = refused
+
     /** The pauses after failures that say nothing about the cookie, for each of the two tokens. */
     private val primaryPause = RetryPause(FAILURE_PAUSES_MS)
     private val publicPause = RetryPause(FAILURE_PAUSES_MS)
@@ -197,6 +209,7 @@ object SpotifyTokenProvider {
                     previousToken = Spotify.accessToken
                     failedSpDc = ""
                     primary401AtMs = 0L
+                    refused.value = false
                     primaryPause.over()
                     expiresAtMs = endOfUse(token.accessTokenExpirationTimestampMs)
                     Spotify.accessToken = token.accessToken
@@ -212,14 +225,17 @@ object SpotifyTokenProvider {
                 if (token.accessToken != previousToken) {
                     com.music.spotui.connect.ConnectManager.onTokenAvailable()
                 }
+                SpotifyAgain.accepted(context)
                 Mint.OK
             },
             onFailure = { error ->
+                val wasRefused = refused.value
                 val sameSession = synchronized(bindLock) {
                     val same = sessionEpoch.get() == epoch
                     if (same && (error as? Spotify.SpotifyException)?.statusCode == 401) {
                         failedSpDc = spDc
                         primary401AtMs = SystemClock.elapsedRealtime()
+                        refused.value = true
                         primaryPause.over()
                         if (Spotify.accessToken != null) dropTokenLocked()
                     } else if (same && !NetworkNotice.isOffline(context)) {
@@ -227,8 +243,11 @@ object SpotifyTokenProvider {
                     }
                     same
                 }
-                Log.e(TAG, "Failed to fetch Spotify token", error)
+                // Without a connection every page asks in vain; the reason is known then.
+                if (NetworkNotice.isOffline(context)) Log.w(TAG, "No Spotify token while offline")
+                else Log.e(TAG, "Failed to fetch Spotify token", error)
                 if (!sameSession) return@withLock Mint.SESSION_CHANGED
+                if (refused.value && !wasRefused) SpotifyAgain.refused(context)
                 failures.incrementAndGet()
                 if (holdsLivingToken()) Mint.OK else Mint.FAILED
             },
@@ -277,6 +296,7 @@ object SpotifyTokenProvider {
             dropTokenLocked()
             primary401AtMs = 0L
             failedSpDc = ""
+            refused.value = false
             primaryPause.over()
         }
     }
@@ -394,6 +414,7 @@ object SpotifyTokenProvider {
     /** Places [accessToken] as the current session's token; returns the token it replaced. */
     private fun installLocked(accessToken: String, expiresAtMs: Long, epoch: Long): String? {
         val previous = Spotify.accessToken
+        refused.value = false
         failedSpDc = ""
         primary401AtMs = 0L
         this.expiresAtMs = endOfUse(expiresAtMs)

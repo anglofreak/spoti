@@ -25,8 +25,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
+import com.music.spotui.desk.DeskCode
 import com.music.spotui.extensions.ExtensionStore
 import com.music.spotui.extensions.ExternalInstallState
+import com.music.spotui.recognize.Recognition
 import com.music.spotui.stream.Lang
 import com.music.spotui.stream.SettingsHome
 import com.music.spotui.stream.WidgetsPage
@@ -39,6 +41,7 @@ import com.music.spotui.ui.navigation.artistRoute
 import com.music.spotui.ui.navigation.extensionPageId
 import com.music.spotui.ui.navigation.openExtensionPage
 import com.music.spotui.ui.navigation.playlistRoute
+import com.music.spotui.ui.navigation.openComputerCode
 import com.music.spotui.ui.navigation.tvCompanionRoute
 import com.music.spotui.ui.nowplaying.NowPlayingPane
 import com.music.spotui.ui.widget.WidgetLinks
@@ -50,8 +53,8 @@ import kotlinx.coroutines.withContext
 
 /**
  * Opens the page that the app was started with, once the navigation shows its first [page]: that of a
- * home screen widget ([widgetIntent]), of an extension ([extensionsRoute]) or the pairing with a TV
- * ([tvPairUri]).
+ * home screen widget ([widgetIntent]), of an extension ([extensionsRoute]) or the pairing with a TV or
+ * a computer whose code was read ([pairUri]).
  */
 @Composable
 internal fun OpenFromOutside(
@@ -60,15 +63,20 @@ internal fun OpenFromOutside(
     widgetIntent: Intent?,
     extensionsRoute: String?,
     onExtensionsRouteConsumed: () -> Unit,
-    tvPairUri: String?,
-    onTvPairUriConsumed: () -> Unit,
+    pairUri: String?,
+    onPairUriConsumed: () -> Unit,
 ) {
     LaunchedEffect(widgetIntent, page) {
         val intent = widgetIntent ?: return@LaunchedEffect
         if (page == null || !intent.hasExtra(WidgetLinks.EXTRA_KIND)) return@LaunchedEffect
         val target = widgetRoute(intent)
         intent.removeExtra(WidgetLinks.EXTRA_KIND)
-        if (target == Routes.Player.route) NowPlayingPane.show(navController) else if (target != null) navController.navigate(target)
+        when (target) {
+            null -> Unit
+            Routes.Player.route -> NowPlayingPane.show(navController)
+            Recognition.ROUTE -> Recognition.open(navController)
+            else -> navController.navigate(target)
+        }
     }
 
     LaunchedEffect(extensionsRoute, page) {
@@ -80,11 +88,12 @@ internal fun OpenFromOutside(
         if (pageId != null) navController.openExtensionPage(pageId) else navController.navigate(target)
     }
 
-    LaunchedEffect(tvPairUri, page) {
-        val uri = tvPairUri ?: return@LaunchedEffect
+    LaunchedEffect(pairUri, page) {
+        val uri = pairUri ?: return@LaunchedEffect
         if (page == null) return@LaunchedEffect
-        onTvPairUriConsumed()
-        navController.navigate(tvCompanionRoute(uri))
+        onPairUriConsumed()
+        val computer = DeskCode.parse(uri)
+        if (computer != null) navController.openComputerCode(computer) else navController.navigate(tvCompanionRoute(uri))
     }
 }
 
@@ -100,6 +109,8 @@ private fun widgetRoute(intent: Intent): String? {
         WidgetLinks.KIND_ALBUM -> albumRoute(name, artist)
         WidgetLinks.KIND_ARTIST -> artistRoute(name, id)
         WidgetLinks.KIND_SEARCH -> Routes.Search.route
+        WidgetLinks.KIND_RECOGNIZE -> Recognition.ROUTE
+        WidgetLinks.KIND_BEDTIME -> Routes.Bedtime.route
         WidgetLinks.KIND_WIDGET_SETTINGS -> {
             // The launcher's reconfigure action names the widget; the page opens straight at it.
             val widgetId = id.toIntOrNull()
@@ -214,6 +225,8 @@ internal fun InstallSheet(store: ExtensionStore) {
             ExtensionInstallSheet(
                 state = installState,
                 allowHostAccounts = extensionsState.allowHostAccounts,
+                known = extensionsState.run { found + discover + installed }.firstOrNull { it.id == installState.id },
+                downloads = store::downloads,
                 onInstall = {
                     scope.launch { store.confirmExternalInstall() }
                 },

@@ -63,7 +63,6 @@ import com.music.spotui.ui.theme.ZiroRed
 import com.music.spotui.ui.theme.ZiroTextSecondary
 import kotlin.math.hypot
 import kotlin.math.max
-import kotlinx.coroutines.launch
 
 /*
  * Download marks for list headers and track rows, drawn after the download buttons in BitChord
@@ -237,9 +236,9 @@ private enum class RowMark { QUEUED, RUNNING, SAVED, FAILED }
 
 /**
  * The download mark on a track row: a faint ring while the song waits in the download panel's
- * queue, a filling ring while it is saved (spinning while its size is not known yet), a check
- * that pops in when it finishes, and an amber mark when it failed. A song saved earlier shows
- * the check when [isDownloaded] is true. Nothing is drawn for other songs. [board] says how far
+ * queue, a filling ring while it is saved (spinning while its size is not known yet), a filled
+ * arrow that pops in when it finishes, and an amber mark when it failed. A song saved earlier shows
+ * the filled arrow when [isDownloaded] is true. Nothing is drawn for other songs. [board] says how far
  * each song is.
  */
 @Composable
@@ -289,7 +288,7 @@ fun TrackDownloadMark(
                     arrow(idle.copy(alpha = 0.6f), center, this.size.minDimension * 0.36f, stroke)
                 }
                 RowMark.RUNNING -> RunningRing(size, row?.progress ?: -1f, accent, dropArrow = false)
-                RowMark.SAVED -> SavedCheck(size, animateIn = remember { seen.value })
+                RowMark.SAVED -> SavedArrow(size, animateIn = remember { seen.value })
                 RowMark.FAILED -> Canvas(Modifier.size(size)) {
                     val stroke = strokeFor(this.size.minDimension)
                     ring(FailedAmber, stroke)
@@ -360,24 +359,21 @@ private fun DoneMark(size: Dp, color: Color, animateIn: Boolean) {
     }
 }
 
-/** The check of a saved track in the accent colour; it pops in and draws its tick when [animateIn] is true. */
+/**
+ * The mark of a saved track: an arrow cut out of a circle in the accent colour, which pops in when [animateIn]
+ * is true. A check beside it would read as the mark of an added song ([AddedMark]).
+ */
 @Composable
-private fun SavedCheck(size: Dp, animateIn: Boolean) {
+private fun SavedArrow(size: Dp, animateIn: Boolean) {
     val pop = remember { Animatable(if (animateIn) 0.3f else 1f) }
-    val drawn = remember { Animatable(if (animateIn) 0f else 1f) }
-    LaunchedEffect(Unit) {
-        if (pop.value < 1f) {
-            launch { pop.animateTo(1f, spring(dampingRatio = 0.42f, stiffness = 520f)) }
-            launch { drawn.animateTo(1f, tween(360, delayMillis = 90, easing = FastOutSlowInEasing)) }
-        }
-    }
+    LaunchedEffect(Unit) { if (pop.value < 1f) pop.animateTo(1f, spring(dampingRatio = 0.42f, stiffness = 520f)) }
     val cut = AppBackground
     val accent = ZiroAccent
     Canvas(Modifier.size(size)) {
         val side = this.size.minDimension
         scale(pop.value) {
             drawCircle(accent, radius = side * 0.44f, center = center)
-            tick(cut, center + Offset(0f, side * 0.02f), side * 0.5f, max(side * 0.11f, 1.4.dp.toPx()), drawn.value)
+            arrow(cut, center, side * 0.46f, max(side * 0.1f, 1.4.dp.toPx()))
         }
     }
 }

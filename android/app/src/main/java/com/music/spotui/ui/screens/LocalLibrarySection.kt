@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavController
+import androidx.core.net.toUri
 import com.music.spotui.local.LocalAlbum
 import com.music.spotui.local.LocalArtist
 import com.music.spotui.local.LocalFolder
@@ -63,12 +64,15 @@ import com.music.spotui.local.LocalPermissionCard
 import com.music.spotui.local.LocalSong
 import com.music.spotui.local.LocalSongRow
 import com.music.spotui.local.playLocalSongs
+import com.music.spotui.playlistedit.PlaylistEditLogic
+import com.music.spotui.smart.SmartPlaylist
 import com.music.spotui.stream.Lang
 import com.music.spotui.stream.LookUi
 import com.music.spotui.ui.navigation.bottomChromeInset
 import com.music.spotui.ui.navigation.localAlbumRoute
 import com.music.spotui.ui.navigation.localArtistRoute
 import com.music.spotui.ui.navigation.localFolderRoute
+import com.music.spotui.ui.navigation.smartRoute
 import com.music.spotui.ui.theme.AppBackground
 import com.music.spotui.ui.theme.AppPalette
 import com.music.spotui.ui.theme.ZiroTextPrimary
@@ -91,6 +95,8 @@ internal fun LocalLibrarySection(
     tab: LocalLibraryTab = LocalLibraryTab.ALL,
     showSubChips: Boolean = false,
     onSelectTab: ((LocalLibraryTab) -> Unit)? = null,
+    /** The smart playlists, where no other page lists them. */
+    smart: List<SmartPlaylist> = emptyList(),
 ) {
     val context = LocalContext.current
     val playerViewModel: PlayerViewModel = hiltViewModel()
@@ -107,11 +113,12 @@ internal fun LocalLibrarySection(
         if (onSelectTab != null) onSelectTab(next) else internalTab = next.name
     }
 
-    if (!snapshot.hasPermission) {
+    if (!snapshot.hasPermission && smart.isEmpty()) {
         LocalPermissionCard()
         return
     }
 
+    var allSmart by rememberSaveable { mutableStateOf(false) }
     val found = remember(snapshot, query) { LocalMatches(snapshot, query) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -123,8 +130,25 @@ internal fun LocalLibrarySection(
                 Box(Modifier.padding(bottom = CARD_GAP)) { LocalFilterRow(activeTab = activeTab, onSelectTab = selectTab) }
             }
         }
-        item(key = "local-section-header") {
-            LocalSummaryRow(activeTab, found) { playLocalSongs(it, 0, playerViewModel, context) }
+        if (snapshot.hasPermission) item(key = "local-section-header") {
+            LocalSummaryRow(activeTab, found) { playLocalSongs(it, 0, playerViewModel, context, fromTap = false) }
+        }
+        val lists = if (activeTab == LocalLibraryTab.ALL) smart.filter { it.name.contains(query.trim(), ignoreCase = true) } else emptyList()
+        if (lists.isNotEmpty()) localSectionCard(
+            "local-smart", Lang.t("Smart playlists"), lists, top = CARD_GAP,
+            previewLimit = if (found.searching || allSmart) null else PREVIEW_ROWS,
+            onShowAll = { allSmart = true },
+        ) { _, list ->
+            LocalGroupRow(
+                title = list.name,
+                subtitle = Lang.t("Smart playlist"),
+                artUri = PlaylistEditLogic.serviceCover(list.cover).takeIf { it.isNotEmpty() }?.toUri(),
+                onClick = { navController.navigate(smartRoute(list.id)) },
+            )
+        }
+        if (!snapshot.hasPermission) {
+            item(key = "local-permission") { LocalPermissionCard() }
+            return@LazyColumn
         }
         if (found.nothing) {
             if (!snapshot.loading) item(key = "local-empty") { NoLocalMusic(found.searching) }

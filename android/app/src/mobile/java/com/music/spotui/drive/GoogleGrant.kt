@@ -52,7 +52,12 @@ internal object GoogleGrant {
 
     /** Whether this phone has the Google Play services the sheet comes from. */
     fun available(context: Context): Boolean =
-        GoogleApiAvailabilityLight.getInstance().isGooglePlayServicesAvailable(context) == ConnectionResult.SUCCESS
+        try {
+            GoogleApiAvailabilityLight.getInstance().isGooglePlayServicesAvailable(context) == ConnectionResult.SUCCESS
+        } catch (_: IllegalStateException) {
+            // The library throws when the manifest lacks its version, as in unit tests.
+            false
+        }
 
     /** Asks for access, for the account [email] when it is known. Blocking. */
     fun ask(context: Context, email: String): Answer = answer {

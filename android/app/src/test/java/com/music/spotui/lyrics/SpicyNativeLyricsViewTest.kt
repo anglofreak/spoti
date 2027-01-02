@@ -417,6 +417,22 @@ class SpicyNativeLyricsViewTest {
         assertTrue("$same the same, $different different", same > 60 && different > 30)
     }
 
+    @Test
+    fun theTitleAndTheControlsHaveTheChosenFontAndColour() {
+        val rose = 0xFFFF8FB1.toInt()
+        lyrics.setLyrics("Song", "Artist", "id", song(), false, "")
+        fun text(shown: String) = views(lyrics).filterIsInstance<TextView>().first { it.text.toString() == shown }
+        val font = text("Song").typeface
+        lyrics.configure(JSONObject().put("page_colour", rose).put("page_font", 4))
+        assertEquals(rose, text("Song").currentTextColor)
+        assertEquals(rose and 0xFFFFFF, text("Artist").currentTextColor and 0xFFFFFF)
+        assertEquals(rose and 0xFFFFFF, text("0:00").currentTextColor and 0xFFFFFF)
+        assertTrue(font != text("Song").typeface)
+        lyrics.configure(JSONObject())
+        assertEquals(Color.WHITE, text("Song").currentTextColor)
+        assertEquals(font, text("Song").typeface)
+    }
+
     /** On a TV the bar beside the lyrics has the cover, the title and the time. */
     @Test
     fun theWidePageOfATvHasTheLinesAndTheSettingsOnly() {

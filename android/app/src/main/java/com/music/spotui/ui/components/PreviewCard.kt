@@ -13,12 +13,10 @@ package com.music.spotui.ui.components
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -26,11 +24,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
@@ -44,7 +42,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
@@ -55,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.ColorUtils
 import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
 import com.bumptech.glide.integration.compose.GlideImage
+import com.music.spotui.ui.artist.VeilPress
 import com.music.spotui.stream.Lang
 import kotlinx.coroutines.delay
 
@@ -112,25 +110,51 @@ internal object PreviewCardMotion {
  * second card then turns out from behind. This plays once for a page: scrolling the row away and
  * back, or returning to the page, shows the finished card. The animation only redraws the card.
  */
-@OptIn(ExperimentalGlideComposeApi::class)
 @Composable
 internal fun PreviewCard(cover: String, tint: Color, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val border = remember(tint) { PreviewCardMotion.border(tint) }
+    val shown by androidx.compose.animation.animateColorAsState(border, tween(250), label = "preview tint")
+    PreviewFrame({ shown }, rememberSaveable { mutableStateOf(false) }, onClick, modifier) {
+        Box(Modifier.fillMaxSize().background(Color(0x1FFFFFFF))) { PreviewCover(cover) }
+    }
+}
+
+/** A cover that fills the card. */
+@OptIn(ExperimentalGlideComposeApi::class)
+@Composable
+internal fun PreviewCover(cover: String) = GlideImage(
+    model = cover,
+    contentDescription = null,
+    contentScale = ContentScale.Crop,
+    requestBuilderTransform = LeanArtwork.transform,
+    modifier = Modifier.fillMaxSize(),
+)
+
+/**
+ * The card itself around [content]: the border in the colour that [border] names and the second card
+ * behind it. Their movement runs until [played] is set; with it set from the start, the card is finished.
+ */
+@Composable
+internal fun PreviewFrame(
+    border: () -> Color,
+    played: MutableState<Boolean>,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
     val source = remember { MutableInteractionSource() }
-    val pressed by source.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.92f else 1f, tween(90), label = "preview press")
     val description = Lang.t("Previews")
-    var played by rememberSaveable { mutableStateOf(false) }
     val turn = remember { Animatable(0f) }
-    val close = remember { Animatable(if (played) 1f else 0f) }
-    val fan = remember { Animatable(if (played) 1f else 0f) }
+    val close = remember { Animatable(if (played.value) 1f else 0f) }
+    val fan = remember { Animatable(if (played.value) 1f else 0f) }
     val active = rememberAnimationsActive()
     LaunchedEffect(active) {
-        if (played) return@LaunchedEffect
+        if (played.value) return@LaunchedEffect
         if (!active) {
             // Without motion the finished card shows at once.
             close.snapTo(1f)
             fan.snapTo(1f)
-            played = true
+            played.value = true
             return@LaunchedEffect
         }
         repeat(PreviewCardMotion.TURNS) {
@@ -141,22 +165,16 @@ internal fun PreviewCard(cover: String, tint: Color, onClick: () -> Unit, modifi
         close.animateTo(1f, tween(PreviewCardMotion.CLOSE_MS, easing = LinearEasing))
         delay(PreviewCardMotion.REST_MS)
         fan.animateTo(1f, tween(PreviewCardMotion.FAN_MS, easing = CubicBezierEasing(0.1f, 0.8f, 0.2f, 1f)))
-        played = true
+        played.value = true
     }
-    val border = remember(tint) { PreviewCardMotion.border(tint) }
-    val shown by androidx.compose.animation.animateColorAsState(border, tween(250), label = "preview tint")
     Box(
         modifier
             .size(width = 34.dp, height = 40.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
             .semantics {
                 contentDescription = description
                 role = Role.Button
             }
-            .clickable(interactionSource = source, indication = null, onClick = onClick)
+            .clickable(interactionSource = source, indication = VeilPress(Color.White, 0.06f), onClick = onClick)
             .drawWithCache {
                 val front = Size(28.dp.toPx(), 40.dp.toPx())
                 val line = 2.dp.toPx()
@@ -171,7 +189,7 @@ internal fun PreviewCard(cover: String, tint: Color, onClick: () -> Unit, modifi
                 val foot = Offset(29.7.dp.toPx(), 36.1.dp.toPx())
                 onDrawWithContent {
                     drawContent()
-                    val color = shown
+                    val color = border()
                     val closed = close.value
                     if (closed >= 1f) {
                         drawPath(outline, color, style = stroke)
@@ -217,17 +235,8 @@ internal fun PreviewCard(cover: String, tint: Color, onClick: () -> Unit, modifi
             Modifier
                 .size(width = 28.dp, height = 40.dp)
                 .padding(2.dp)
-                .clip(RoundedCornerShape(3.5.dp))
-                .background(Color(0x1FFFFFFF)),
-        ) {
-            GlideImage(
-                model = cover,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                requestBuilderTransform = LeanArtwork.transform,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
+                .clip(RoundedCornerShape(3.5.dp)),
+        ) { content() }
     }
 }
 

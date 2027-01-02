@@ -11,6 +11,8 @@
 package com.music.spotui.nerd
 
 import com.music.spotui.NewerAndroid
+import com.music.spotui.audio.dac.DacOutput
+import com.music.spotui.audio.dac.DacStatusText
 import com.music.spotui.lossless.LosslessVerdict
 import android.content.Context
 import android.media.AudioDeviceInfo
@@ -225,6 +227,11 @@ object NerdStats {
 
     /** The device media plays on: the routed device on Android 13 and later, otherwise the likeliest output. */
     private fun outputDevice(context: Context): String = runCatching {
+        val dac = DacOutput.status.value
+        if (dac.sampleRate > 0) {
+            return@runCatching listOfNotNull("Bit-perfect", dac.deviceName.ifEmpty { null }, DacStatusText.format(dac), if (dac.converted) "converted" else null)
+                .joinToString(" · ")
+        }
         val manager = context.getSystemService(AudioManager::class.java) ?: return@runCatching "Unknown"
         val device: AudioDeviceInfo? = if (Build.VERSION.SDK_INT >= 33) {
             NewerAndroid.mediaOutputs(manager).firstOrNull()?.let { routed ->

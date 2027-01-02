@@ -38,6 +38,9 @@ data class SongsModel @JvmOverloads constructor(
     // Spotify's playability answer for the track: true or false when the response states it,
     // null when it does not. A false value marks the row as unavailable for navigation.
     val spotifyPlayable: Boolean? = null,
+    // The place on its album, the disc times 1000 plus the track number as Android's own media
+    // library gives it; 0 when the source does not state it.
+    val albumPlace: Int = 0,
 ) {
     constructor() : this(-1, "", "", "", "", "", "")
 }

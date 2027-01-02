@@ -158,7 +158,7 @@ object ConnectStateProto {
             .message(6, ProtoWriter().varint(1, 0).varint(2, snapshot.queueIndex.coerceAtLeast(0).toLong()))
             .message(7, providedTrack(trackUri))
             .string(8, active.playbackIdHex)
-            .double(9, if (playing) 1.0 else 0.0)
+            .double(9, if (playing) snapshot.speed.toDouble() else 0.0)
             .varint(10, snapshot.positionMs.coerceAtLeast(0L))
             .varint(11, snapshot.durationMs.coerceAtLeast(0L))
             .bool(12, true)

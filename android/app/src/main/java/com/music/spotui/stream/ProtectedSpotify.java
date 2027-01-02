@@ -314,7 +314,6 @@ public final class ProtectedSpotify {
         try {
             if (!preferences(context).getBoolean("enabled", true)
                     || !MediaDrm.isCryptoSchemeSupported(C.WIDEVINE_UUID)
-                    || DirectDeviceVerdict.unavailable(context)
                     || cdn == null || !cdn.startsWith("https://")
                     || fileId == null || !fileId.matches("[0-9a-f]{40}")
                     || episodeId == null || !episodeId.matches("[a-zA-Z0-9]{22}")
@@ -511,6 +510,8 @@ public final class ProtectedSpotify {
         long focusLossAt;
         long handOverRevision;
         boolean keysLoaded;
+        boolean licenseRetried;
+        boolean licenseRetrying;
         ProtectedNativeComparison nativeComparison;
         boolean outputConfirmed;
         int outputProbeCount;
@@ -777,7 +778,9 @@ public final class ProtectedSpotify {
                 if (stateCurrent != null) {
                     httpMediaDrmCallback.setKeyRequestProperty("client-token", stateCurrent.clientToken);
                 }
-                trace("license authentication; currentBrowserPair=" + (stateCurrent != null) + " sameBearer=" + (stateCurrent != null && str2.equals(stateCurrent.bearer)));
+                trace("license authentication; currentBrowserPair=" + (stateCurrent != null)
+                        + " sameBearer=" + (stateCurrent != null && str2.equals(stateCurrent.bearer))
+                        + " pairAgeMs=" + (stateCurrent == null ? -1L : SystemClock.elapsedRealtime() - stateCurrent.observed));
                 httpMediaDrmCallback.setKeyRequestProperty("Content-Type", "application/octet-stream");
                 final DefaultDrmSessionManager defaultDrmSessionManagerBuild = ProtectedDrmConfig.builder(new ProtectedSpotify$Attempt$$ExternalSyntheticLambda6(this), this.cryptoAudit).build(httpMediaDrmCallback);
                 trace("native DRM builder accepted; unused session keepalive disabled with TIME_UNSET");
@@ -1057,11 +1060,63 @@ public final class ProtectedSpotify {
 
         public void onDrmSessionManagerError(int i, MediaSource.MediaPeriodId mediaPeriodId, Exception exc) {
             error(exc);
-            fail("license rejected: " + ProtectedSpotify.safeError(exc));
+            String detail = ProtectedSpotify.licenseFailureDetail(exc);
+            trace("license response; " + detail);
+            int status = ProtectedSpotify.licenseHttpStatus(exc);
+            if (status == 403 && !this.licenseRetried && !DirectDeviceVerdict.INSTANCE.declined(this.context)) {
+                this.licenseRetried = true;
+                this.licenseRetrying = true;
+                trace("license HTTP 403; refreshing playback authentication and retrying once; " + ProtectedSpotify.widevineModule());
+                if (this.started && this.player != null) {
+                    this.resumeAt = Math.max(this.resumeAt, this.player.getCurrentPosition());
+                }
+                detach(true);
+                this.started = false;
+                this.keysLoaded = false;
+                try {
+                    ProtectedAuthBootstrap.ensure(this.context, NbStream.bearer(),
+                            new ProtectedSpotify$Attempt$$ExternalSyntheticLambda4(this),
+                            new Consumer<Boolean>() {
+                                @Override
+                                public final void accept(Boolean ready) {
+                                    onLicenseRetryAuth(ready);
+                                }
+                            },
+                            new ProtectedSpotify$Attempt$$ExternalSyntheticLambda6(this), true);
+                } catch (Throwable refreshError) {
+                    this.licenseRetrying = false;
+                    fail("license rejected: HTTP 403");
+                }
+                return;
+            }
+            this.licenseRetrying = false;
+            fail("license rejected: " + (status > 0 ? "HTTP " + status : ProtectedSpotify.safeError(exc)));
+        }
+
+        /** Runs after the authentication refresh that follows the first HTTP 403. Main thread. */
+        void onLicenseRetryAuth(final Boolean ready) {
+            ProtectedSpotify.MAIN.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (!current() || failurePending || closed) return;
+                    licenseRetrying = false;
+                    if (ready == null || !ready.booleanValue()) {
+                        fail("license rejected: HTTP 403; Spotify client authentication unavailable");
+                        return;
+                    }
+                    String bearer = NbStream.bearer();
+                    trace("license retry with refreshed authentication; baselineMatches=" + (ProtectedWebAuth.current(bearer) != null));
+                    m36xb5f43c08(resolvedCdn, bearer);
+                }
+            });
         }
 
         public void onPlayerError(PlaybackException playbackException) {
             error(playbackException);
+            if (this.licenseRetrying) {
+                trace("player error ignored during license retry; code=" + playbackException.errorCode);
+                return;
+            }
             if (this.started && ((playbackException.errorCode >= 2000 && playbackException.errorCode < 3000) || playbackException.errorCode == 5001 || playbackException.errorCode == 5002)) {
                 recover("player " + playbackException.errorCode);
                 return;
@@ -1655,6 +1710,104 @@ public final class ProtectedSpotify {
 
         void error(Throwable th) {
             ProtectedDiagnostics.failure(this.context, "attempt=" + this.token + " track=" + this.trackId + " stage=" + this.checkpoint + " elapsedMs=" + (SystemClock.elapsedRealtime() - this.begun), th);
+        }
+    }
+
+    /**
+     * Describes a failed license request from its response: status, selected headers and the
+     * first printable characters of the error body. Tokens are never part of the response body;
+     * the helper only summarises what the license server sent back.
+     */
+    static String licenseFailureDetail(Throwable th) {
+        StringBuilder out = new StringBuilder();
+        Throwable cause = th;
+        int depth = 0;
+        while (cause != null && depth < 12) {
+            if (cause instanceof HttpDataSource.InvalidResponseCodeException) {
+                HttpDataSource.InvalidResponseCodeException http = (HttpDataSource.InvalidResponseCodeException) cause;
+                out.append("httpStatus=").append(http.responseCode);
+                if (http.responseMessage != null && !http.responseMessage.isEmpty()) {
+                    out.append(" responseMessage=").append(printable(http.responseMessage, 80));
+                }
+                out.append(" headers=").append(selectedHeaders(http.headerFields));
+                out.append(" body=").append(printable(new String(http.responseBody == null ? new byte[0] : http.responseBody, java.nio.charset.StandardCharsets.UTF_8), 240));
+                out.append(" bodyBytes=").append(http.responseBody == null ? 0 : http.responseBody.length);
+                return out.toString();
+            }
+            if (cause instanceof androidx.media3.exoplayer.drm.MediaDrmCallbackException) {
+                androidx.media3.exoplayer.drm.MediaDrmCallbackException callback = (androidx.media3.exoplayer.drm.MediaDrmCallbackException) cause;
+                out.append("uri=").append(callback.uriAfterRedirects == null ? "none" : callback.uriAfterRedirects.getHost()).append(' ');
+                out.append("headers=").append(selectedHeaders(callback.responseHeaders)).append(' ');
+            }
+            String message = ProtectedLogText.message(cause);
+            if (!message.isEmpty() && !message.startsWith("message omitted") && out.length() < 300) {
+                out.append(cause.getClass().getSimpleName()).append(": ").append(printable(message, 120)).append(' ');
+            }
+            cause = cause.getCause();
+            depth++;
+        }
+        return out.length() == 0 ? "no response detail" : out.toString().trim();
+    }
+
+    /** Content type, retry hint and server identifiers of a license response, without other headers. */
+    private static String selectedHeaders(Map<String, java.util.List<String>> headers) {
+        if (headers == null || headers.isEmpty()) {
+            return "{}";
+        }
+        StringBuilder out = new StringBuilder("{");
+        boolean first = true;
+        String[] names = {"content-type", "retry-after", "x-request-id", "x-trace-id", "server", "date", "location"};
+        for (String name : names) {
+            for (Map.Entry<String, java.util.List<String>> entry : headers.entrySet()) {
+                if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(name) && entry.getValue() != null) {
+                    if (!first) out.append(", ");
+                    first = false;
+                    out.append(name).append('=').append(printable(String.valueOf(entry.getValue()), 100));
+                }
+            }
+        }
+        return out.append('}').toString();
+    }
+
+    /** A single-line printable copy of [text], cut to [max] characters. */
+    private static String printable(String text, int max) {
+        if (text == null) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < text.length() && out.length() < max; i++) {
+            char c = text.charAt(i);
+            out.append(c >= 32 && c < 127 ? c : (c == '\n' || c == '\r' || c == '\t' ? ' ' : '.'));
+        }
+        return out.toString().trim();
+    }
+
+    /** HTTP status of a failed license response, or 0 when the failure carries none. */
+    static int licenseHttpStatus(Throwable th) {
+        for (Throwable cause = th; cause != null; cause = cause.getCause()) {
+            if (cause instanceof HttpDataSource.InvalidResponseCodeException) {
+                return ((HttpDataSource.InvalidResponseCodeException) cause).responseCode;
+            }
+        }
+        return 0;
+    }
+
+    /** Vendor and version of the device Widevine module, for the first refused license. */
+    private static String widevineModule() {
+        MediaDrm drm = null;
+        try {
+            drm = new MediaDrm(C.WIDEVINE_UUID);
+            return "widevineVendor=" + drm.getPropertyString(MediaDrm.PROPERTY_VENDOR)
+                    + " widevineVersion=" + drm.getPropertyString(MediaDrm.PROPERTY_VERSION);
+        } catch (Throwable error) {
+            return "widevineModule=unavailable(" + error.getClass().getSimpleName() + ")";
+        } finally {
+            if (drm != null) {
+                try {
+                    drm.release();
+                } catch (Throwable ignored) {
+                }
+            }
         }
     }
 

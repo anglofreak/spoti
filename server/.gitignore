@@ -1,0 +1,4 @@
+# Build output and the databases of trial runs
+/target/
+*.db
+/ua_policy.json

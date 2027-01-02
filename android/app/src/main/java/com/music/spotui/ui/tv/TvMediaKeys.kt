@@ -35,10 +35,10 @@ internal object TvMediaKeys {
     fun press(event: KeyEvent): Boolean {
         when (event.keyCode) {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> if (event.repeatCount == 0) {
-                if (SongPlayer.isPlaying()) SongPlayer.pause() else SongPlayer.play()
+                if (SongPlayer.isPlaying()) SongPlayer.pauseByListener() else SongPlayer.playByListener()
             }
-            KeyEvent.KEYCODE_MEDIA_PLAY -> if (event.repeatCount == 0) SongPlayer.play()
-            KeyEvent.KEYCODE_MEDIA_PAUSE -> if (event.repeatCount == 0) SongPlayer.pause()
+            KeyEvent.KEYCODE_MEDIA_PLAY -> if (event.repeatCount == 0) SongPlayer.playByListener()
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> if (event.repeatCount == 0) SongPlayer.pauseByListener()
             KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> seek(STEP_MS)
             KeyEvent.KEYCODE_MEDIA_REWIND -> seek(-STEP_MS)
             else -> return false

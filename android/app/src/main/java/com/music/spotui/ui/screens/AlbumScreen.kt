@@ -26,7 +26,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -66,6 +65,9 @@ import com.music.spotui.di.PlaybackTransitionGuard
 import com.music.spotui.di.SongPlayer
 import com.music.spotui.di.SpotifyShuffleMode
 import com.music.spotui.di.SpotifyWebPlayer
+import com.music.spotui.downloads.DownloadedAlbums
+import com.music.spotui.hide.HiddenSongs
+import com.music.spotui.hide.rememberHiddenSongs
 import com.music.spotui.stream.Lang
 import com.music.spotui.stream.LookUi
 import com.music.spotui.stream.NativePrefetch
@@ -88,9 +90,11 @@ import com.music.spotui.ui.theme.AppBackground
 import com.music.spotui.ui.theme.ZiroTextPrimary
 import com.music.spotui.ui.viewmodel.AlbumViewModel
 import com.music.spotui.ui.viewmodel.PlayerViewModel
+import com.music.spotui.ui.window.PageSurface
 import com.music.spotui.ui.window.acrossPage
 import com.music.spotui.ui.window.insidePage
 import com.music.spotui.ui.window.pagePadding
+import com.music.spotui.ui.window.toWindowEdge
 
 /**
  * Album page, laid out like a playlist page ([SumUpAlbumScreen]). The "Liked Songs" entry is handed to
@@ -116,11 +120,7 @@ fun AlbumScreen(navController: NavController, albumName: String, artist: String 
 
     // The surface paints nothing itself: the Look background drawn by LookUi.bgd
     // is what shows behind the page.
-    Surface(
-        modifier = Modifier.fillMaxSize().themedBackground(AppBackground),
-        color = Color.Transparent,
-        contentColor = Color.Transparent,
-    ) {
+    PageSurface(Color.Transparent, Modifier.themedBackground(AppBackground)) {
         val albumsResponse = (albums as? Response.Success)?.data.orEmpty()
         val songsResponse = (songs as? Response.Success)?.data.orEmpty()
 
@@ -176,11 +176,13 @@ fun SumUpAlbumScreen(
     val sortId = "album:" + (details?.id?.takeIf { it.isNotBlank() } ?: albumName)
     var sort by remember(sortId) { mutableStateOf(PlaylistSortStore.load(context, sortId)) }
     var sorting by rememberSaveable { mutableStateOf(false) }
-    val rows = remember(songs, sort) { sortPlaylistSongs(PlaybackTransitionGuard.withoutBlankRows(songs), sort) }
+    val named = remember(songs) { PlaybackTransitionGuard.withoutBlankRows(songs) }
+    val rows = rememberSorted(named, sort) ?: named
     val skipUnavailable = remember(context) { PlaybackTransitionGuard.refresh(context) }
     if (sorting) {
         PlaylistSortSheet(
             current = sort,
+            songs = named,
             onSelect = {
                 sorting = sortSheetStays(sort, it)
                 sort = it
@@ -193,6 +195,7 @@ fun SumUpAlbumScreen(
 
     val savedIds = rememberDownloadedTrackIds(rows)
     val offlineUnavailable = rememberOfflineUnavailableTrackIdsState(rows, savedIds)
+    val hidden = rememberHiddenSongs(HiddenSongs.ANY_ALBUM)
     val downloaded = remember(rows, savedIds) { rows.isNotEmpty() && rows.all { savedIds?.contains(it.id) == true } }
 
     // Warm the stream cache for the first few tracks so the first tap plays quickly.
@@ -203,12 +206,17 @@ fun SumUpAlbumScreen(
     }
 
     val album = rememberShownAlbum(albumName, albums, songs, rows, details, releaseDate)
+    // An album that was downloaded before its songs were noted.
+    LaunchedEffect(downloaded, album.id) { if (downloaded) DownloadedAlbums.note(context, album.id, named) }
     val library = rememberAlbumInLibrary(album.id)
     val actions = remember { AlbumActions(context, navController, albumViewModel, player) }
     actions.shows(album, library, savedIds, skipUnavailable)
     val menuSong = remember { mutableStateOf<SongsModel?>(null) }
     menuSong.value?.let { song ->
-        SongOptionsSheet(song = song, navController = navController, context = context, onDismiss = { menuSong.value = null })
+        SongOptionsSheet(
+            song = song, navController = navController, context = context, onDismiss = { menuSong.value = null },
+            hideIn = HiddenSongs.album(album.id), listName = album.name,
+        )
     }
 
     val palette = rememberAlbumPalette(album.cover)
@@ -236,19 +244,15 @@ fun SumUpAlbumScreen(
         }
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = Color(ThemeStore.map(AppBackground.toArgb())),
-        contentColor = Color.Transparent,
-    ) {
+    PageSurface(Color(ThemeStore.map(AppBackground.toArgb()))) {
         val collapse = rememberPlaylistCollapse(listState, "playlist-header")
         PrefetchPlaylistRows(listState, list.songs, headerRows = 2)
 
         Box(Modifier.fillMaxSize()) {
             LazyColumn(
-                modifier = Modifier.fillMaxSize().nestedScroll(findReveal.connection),
+                modifier = Modifier.toWindowEdge().fillMaxSize().nestedScroll(findReveal.connection),
                 state = listState,
-                contentPadding = pagePadding(bottom = bottomChromeInset()),
+                contentPadding = pagePadding(bottom = bottomChromeInset(), toEdge = true),
             ) {
                 PlaybackPlaylistUi.enter(query, palette.value)
                 playlistFindBarItem(reveal = findReveal, queryState = query, paletteState = palette, album = true)
@@ -275,7 +279,7 @@ fun SumUpAlbumScreen(
                 }
                 if (list.songs.isEmpty() && query.value.isNotBlank()) noMatches(query.value, key = "no-album-results")
                 items(count = list.songs.size, key = { index -> list.keys[index] }) { index ->
-                    AlbumSongRow(index, list, savedIds, offlineUnavailable, selection, albumViewModel, actions, menuSong)
+                    AlbumSongRow(index, list, savedIds, offlineUnavailable, hidden, selection, albumViewModel, actions, menuSong)
                 }
                 if (rows.isNotEmpty() && query.value.isBlank()) albumEnd(album, actions)
             }
@@ -295,6 +299,7 @@ fun SumUpAlbumScreen(
                 leadItems = 2,
                 top = PLAYLIST_BAR_CLEARANCE,
                 bottom = bottomChromeInset(),
+                listed = ListedSongs(list.songs, albumViewModel.currentSongId),
             )
             PlaylistSelectionBar(
                 visible = selection.hasSongs,
@@ -302,7 +307,7 @@ fun SumUpAlbumScreen(
                 onClose = { selection.end() },
                 onAddToPlaylist = { sheets.add(selection.chosen(rows)) },
                 onAddToQueue = {
-                    actions.queueAll(selection.chosen(rows))
+                    actions.queueChosen(selection.chosen(rows))
                     selection.end()
                 },
                 onRemove = {},
@@ -345,6 +350,7 @@ private fun AlbumControls(
         downloaded = downloaded,
         playing = playing.value,
         shuffleMode = shuffleMode.value,
+        showAlbumShuffle = false,
         onShuffleModeChange = {
             SpotifyWebPlayer.setSpotifyShuffleMode(it)
             shuffleMode.value = it
@@ -367,6 +373,7 @@ private fun LazyItemScope.AlbumSongRow(
     list: FilteredRows,
     savedIds: Set<Int>?,
     offlineUnavailable: State<Set<Int>>,
+    hidden: Set<String>,
     selection: SongSelection,
     model: AlbumViewModel,
     actions: AlbumActions,
@@ -383,6 +390,8 @@ private fun LazyItemScope.AlbumSongRow(
             showCover = false,
             isDownloaded = savedIds?.contains(song.id) == true,
             offlineUnavailable = song.id in offlineUnavailable.value,
+            hidden = song.spotifyTrackId in hidden,
+            onShow = { actions.showAgain(song) },
             onPlay = { actions.playRow(list.songs, index) },
             onQueue = { actions.queue(song) },
             onMenu = { menuSong.value = song },
@@ -428,12 +437,12 @@ internal fun AlbumHeader(
     controls: @Composable () -> Unit,
 ) {
     Column(
-        modifier = PlaybackPlaylistUi.hero(Modifier.acrossPage().fillMaxWidth().themedBackground(AppBackground), palette)
+        modifier = PlaybackPlaylistUi.hero(Modifier.acrossPage(toEdge = true).fillMaxWidth().themedBackground(AppBackground), palette)
             .collapseHeader(collapse),
     ) {
         Box(Modifier.fillMaxWidth()) {
             PlaylistAmbience(palette = palette)
-            Column(Modifier.fillMaxWidth().insidePage().statusBarsPadding()) {
+            Column(Modifier.fillMaxWidth().insidePage(toEdge = true).statusBarsPadding()) {
                 Spacer(Modifier.height(23.dp))
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     GlideImage(

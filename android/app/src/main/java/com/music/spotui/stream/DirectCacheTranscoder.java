@@ -110,14 +110,13 @@ final class DirectCacheTranscoder {
 
     /**
      * Removes the large WAV copy once no player has it open. A player that seeks opens its file
-     * again, so removing the file under it would end the song there. Package-private for tests.
+     * again, so removing the file under it would end the song there. A file that the system does not
+     * remove yet is tried again. Package-private for tests.
      */
     static void deleteWhenClosed(File wavFile) {
-        if (SongPlayer.isReadingFile(wavFile.getPath())) {
+        if (SongPlayer.isReadingFile(wavFile.getPath()) || (!wavFile.delete() && wavFile.exists())) {
             new Handler(Looper.getMainLooper())
                     .postDelayed(() -> WORKER.execute(() -> deleteWhenClosed(wavFile)), CLOSED_CHECK_MS);
-        } else {
-            wavFile.delete();
         }
     }
 

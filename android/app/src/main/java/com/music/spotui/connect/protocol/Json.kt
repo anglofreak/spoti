@@ -79,6 +79,12 @@ sealed class JsonValue {
             else -> default
         }
 
+        fun optDouble(key: String, default: Double = 1.0): Double = when (val v = fields[key]) {
+            is Num -> v.value
+            is Str -> v.value.toDoubleOrNull() ?: default
+            else -> default
+        }
+
         fun optObject(key: String): Obj? = fields[key] as? Obj
 
         fun optArray(key: String): Arr? = fields[key] as? Arr

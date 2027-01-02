@@ -15,6 +15,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.ActivityManager
 import android.app.AppOpsManager
+import android.app.Notification
 import android.app.NotificationManager
 import android.app.Service
 import android.app.usage.UsageStatsManager
@@ -97,7 +98,7 @@ object ForegroundWatch {
     private const val KEY_MS = 1_000L
 
     /** The notification of a start that led to no music. The library's own has another number. */
-    private const val KEY_NOTIFICATION = 0x4B15
+    internal const val KEY_NOTIFICATION = 0x4B15
 
     /** Asks the media library for the notification and the foreground state; replaced in tests. */
     internal var ask: (MediaSessionService) -> Unit = { it.triggerNotificationUpdate() }
@@ -137,22 +138,27 @@ object ForegroundWatch {
     fun startedByKey(service: MediaSessionService) {
         main.postDelayed({
             if (inForeground(service) || SongPlayer.playingOrStarting() || SongPlayer.isBufferingOrLoading()) return@postDelayed
-            val channel = DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID
             runCatching {
-                // The library makes its channel with the first notification of a song.
-                if (service.getSystemService(NotificationManager::class.java).getNotificationChannel(channel) == null) {
-                    val name = DefaultMediaNotificationProvider.DEFAULT_CHANNEL_NAME_RESOURCE_ID
-                    NotificationUtil.createNotificationChannel(service, channel, name, 0, NotificationUtil.IMPORTANCE_LOW)
-                }
-                val notification = NotificationCompat.Builder(service, channel)
-                    .setSmallIcon(R.drawable.ic_stat_spotishit)
-                    .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
-                    .build()
+                val notification = quietNotification(service)
                 val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0
                 ServiceCompat.startForeground(service, KEY_NOTIFICATION, notification, type)
                 ServiceCompat.stopForeground(service, ServiceCompat.STOP_FOREGROUND_REMOVE)
             }.onFailure { Log.w(TAG, "Start by a media button not answered: ${conditions(service)}", it) }
         }, KEY_MS)
+    }
+
+    /** The notification of a service that has no song yet, in the channel of the media library. */
+    internal fun quietNotification(service: Service): Notification {
+        val channel = DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID
+        // The library makes its channel with the first notification of a song.
+        if (service.getSystemService(NotificationManager::class.java).getNotificationChannel(channel) == null) {
+            val name = DefaultMediaNotificationProvider.DEFAULT_CHANNEL_NAME_RESOURCE_ID
+            NotificationUtil.createNotificationChannel(service, channel, name, 0, NotificationUtil.IMPORTANCE_LOW)
+        }
+        return NotificationCompat.Builder(service, channel)
+            .setSmallIcon(R.drawable.ic_stat_spotishit)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
+            .build()
     }
 
     /** Called from the main activity's onStop. */
@@ -192,7 +198,7 @@ object ForegroundWatch {
         return SongPlayer.playingOrStarting() && !inForeground(service)
     }
 
-    private fun inForeground(service: Service): Boolean {
+    internal fun inForeground(service: Service): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             return service.foregroundServiceType != ServiceInfo.FOREGROUND_SERVICE_TYPE_NONE
         }

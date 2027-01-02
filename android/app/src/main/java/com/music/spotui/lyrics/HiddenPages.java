@@ -18,6 +18,7 @@ import android.os.SystemClock;
 import android.system.Os;
 import android.system.OsConstants;
 import android.util.Log;
+import com.music.spotui.audio.SoundSupply;
 import java.io.BufferedReader;
 import java.io.FileReader;
 import java.io.IOException;
@@ -31,6 +32,11 @@ import java.io.IOException;
  * has been hidden for a while. The app counts as smaller at once; the system takes the room for
  * others when it needs it. What the player uses comes back by itself within milliseconds and stays.
  * A return ends the work at once, and the pages it needs come back as they are used.
+ *
+ * <p>While a pass runs, every thread that touches moved memory waits for it. On some phones that
+ * adds up to more than the sound the output holds, and the song breaks up for seconds. So a pass
+ * runs only while no sound depends on the app: when everything is paused, or while the phone's
+ * audio chip plays from its own memory.
  */
 final class HiddenPages implements Application.ActivityLifecycleCallbacks {
     private static final String LOG_TAG = "SpicyMemory";
@@ -73,6 +79,9 @@ final class HiddenPages implements Application.ActivityLifecycleCallbacks {
 
         boolean appShown();
 
+        /** Whether the app has to deliver sound now (see {@link com.music.spotui.audio.SoundSupply}). */
+        boolean feedsSound();
+
         long now();
     }
 
@@ -82,8 +91,14 @@ final class HiddenPages implements Application.ActivityLifecycleCallbacks {
 
     private final Memory memory;
 
-    /** Whether a pass has run since the listener left. Changes only while this object is locked. */
-    private volatile boolean compressed;
+    /**
+     * Whether the app has settled since the listener left, so that nothing of its screens is in use.
+     * Changes only while this object is locked.
+     */
+    private volatile boolean settled;
+
+    /** Whether the first pass of this hidden period is still to come, because the sound needed the app. */
+    private volatile boolean firstPassWaits;
 
     private final Leftover own = new Leftover();
     private volatile long ownSeenAt;
@@ -110,49 +125,62 @@ final class HiddenPages implements Application.ActivityLifecycleCallbacks {
         if (installed || application == null) return;
         installed = true;
         application.registerActivityLifecycleCallbacks(instance);
+        SoundSupply.onNeeded = () -> instance.soundNeeded();
     }
 
     /**
-     * Compresses the app's memory for the first time since the listener left. The caller has just
-     * released the code pages. For a worker thread.
+     * Compresses the app's memory for the first time since the listener left, or as soon as the
+     * sound allows it. The caller has just released the code pages. For a worker thread.
      */
     void compress() {
         codeReleased();
         playingCodeKib = -1;
-        pass();
-        ownSeenAt = memory.now();
-        own.begin(memory.ownKib());
+        if (!settle()) return;
+        firstPass();
     }
 
     /**
      * Compresses again what later work, such as a change of song, has left behind. Does nothing
-     * before {@link #compress} or while there is little to gain. For a worker thread.
+     * before {@link #compress}, while the sound needs the app or while there is little to gain. For
+     * a worker thread.
      */
     void compressAgain() {
         long now = memory.now();
-        if (!compressed || now - ownSeenAt < COMPRESS_EVERY_MS) return;
+        if (!settled || memory.feedsSound() || now - ownSeenAt < COMPRESS_EVERY_MS) return;
+        if (firstPassWaits) {
+            firstPass();
+            return;
+        }
         ownSeenAt = now;
         if (own.isWorthAPass(memory.ownKib())) pass();
     }
 
-    /** The files whose code pages may go now: the app's classes only while it stays hidden. */
-    int releasableFiles() {
-        return compressed ? NativeMemory.ALL_FILES_AND_CLASSES : NativeMemory.ALL_FILES;
+    private void firstPass() {
+        firstPassWaits = !pass();
+        ownSeenAt = memory.now();
+        own.begin(memory.ownKib());
     }
 
-    private void pass() {
-        if (!begin()) return;
+    /** The files whose code pages may go now: the app's classes only while it stays hidden. */
+    int releasableFiles() {
+        return settled ? NativeMemory.ALL_FILES_AND_CLASSES : NativeMemory.ALL_FILES;
+    }
+
+    /** Returns whether the pass came to its end. */
+    private boolean pass() {
+        if (!begin()) return false;
         long resident = memory.ownKib();
         long begun = SystemClock.currentThreadTimeMillis();
         long moved = memory.compress();
         Log.i(LOG_TAG, "Hidden memory compressed " + moved + " KiB, own resident " + resident + " -> " + memory.ownKib()
                 + " processorMs=" + (SystemClock.currentThreadTimeMillis() - begun));
+        return !memory.feedsSound();
     }
 
     /** Whether enough code pages have gathered while a song plays to release them again. */
     boolean codeIsBack() {
         long now = memory.now();
-        if (!compressed || now - codeSeenAt < LOOK_EVERY_MS) return false;
+        if (!settled || now - codeSeenAt < LOOK_EVERY_MS) return false;
         codeSeenAt = now;
         long code = memory.codeKib();
         if (releasedSinceLook) {
@@ -179,22 +207,35 @@ final class HiddenPages implements Application.ActivityLifecycleCallbacks {
         releasedSinceLook = true;
     }
 
+    /** Notes that the screens are out of use, unless the listener is back. */
+    private synchronized boolean settle() {
+        if (memory.appShown()) return false;
+        settled = true;
+        return true;
+    }
+
     /**
-     * Allows a pass unless the listener is back. {@link #returned} waits for this decision, so a
-     * return either comes first and is seen here, or ends the pass that starts.
+     * Allows a pass unless the listener is back or the sound needs the app. {@link #returned} and
+     * {@link #soundNeeded} wait for this decision, so either comes first and is seen here, or ends
+     * the pass that starts.
      */
     private synchronized boolean begin() {
-        if (memory.appShown()) return false;
-        compressed = true;
+        if (!settled || memory.appShown() || memory.feedsSound()) return false;
         memory.allowCompress(true);
         return true;
     }
 
     /** Ends the hidden period and a pass that still runs. */
     synchronized void returned() {
-        if (!compressed) return;
-        compressed = false;
+        if (!settled) return;
+        settled = false;
+        firstPassWaits = false;
         memory.allowCompress(false);
+    }
+
+    /** Ends a pass that still runs, because the app has to deliver sound from now on. */
+    synchronized void soundNeeded() {
+        if (settled) memory.allowCompress(false);
     }
 
     @Override
@@ -301,6 +342,11 @@ final class HiddenPages implements Application.ActivityLifecycleCallbacks {
         @Override
         public boolean appShown() {
             return SpicyPerformance.analyze();
+        }
+
+        @Override
+        public boolean feedsSound() {
+            return SoundSupply.getNeeded();
         }
 
         @Override

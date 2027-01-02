@@ -194,6 +194,7 @@ public final class DownloadMetadata {
                 }
             } catch (Throwable error) { Log.w("SpotishitRepair", "saved music repair deferred " + error.getClass().getSimpleName()); }
         }
+        LyricsFile.saveEarlier(context);
     }
 
     static String quoted(String value) {

@@ -86,7 +86,11 @@ fun PlayingQuality(songId: Int, source: String, quality: String, modifier: Modif
     val sources by SourceColors.sources.collectAsState()
     val name = origin.source?.ifBlank { null } ?: when (origin.place) {
         QualityPlace.DRIVE -> "Google Drive"
-        else -> if (label == "YouTube") "Streamed" else label
+        else -> when (label) {
+            "YouTube" -> "Streamed"
+            SongPlayer.EPISODE_VIDEO -> "Podcast"
+            else -> label
+        }
     }
     QualityBadge(
         tier = tier,

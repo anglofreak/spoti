@@ -39,6 +39,9 @@ import com.music.spotui.ui.theme.ZiroTextPrimary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/** The size of [EpisodeDownloadButton] whose ring is as large as the 22 dp marks that stand beside it. */
+internal val DownloadMarkSize = 28.dp
+
 /** The last answer of [rememberDownloadedEpisodes], so a page opened again starts from it. */
 private var lastDownloaded: Set<String> = emptySet()
 

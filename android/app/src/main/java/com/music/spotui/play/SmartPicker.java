@@ -19,8 +19,11 @@ import android.util.Log;
 import com.music.spotui.AppContext;
 import com.music.spotui.data.entity.SongsModel;
 import com.music.spotui.di.CurrentSongState;
+import com.music.spotui.hide.TasteProfile;
+import com.music.spotui.library.Offered;
 import com.music.spotui.stream.PlaybackQueue;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -139,15 +142,17 @@ final class SmartPicker {
         return out;
     }
 
-    private static List<String> seeds(Song now) {
-        List<String> out = new ArrayList<String>();
+    /** The songs that others are looked for, with their titles by their catalog ids. */
+    private static Map<String, String> seeds(Song now) {
+        Map<String, String> out = new LinkedHashMap<String, String>();
         Set<String> artists = new HashSet<String>();
-        if (now != null && now.spotify()) {
-            out.add(now.sid);
+        boolean counts = now != null && now.spotify() && !TasteProfile.songExcluded(now.sid);
+        if (counts) {
+            out.put(now.sid, now.title);
             artists.add(now.lead());
         }
         Set<Integer> likedIds = liked();
-        List<PlayHistory.Entry> recent = PlayHistory.recent(60);
+        List<PlayHistory.Entry> recent = PlayHistory.recentLiked(60);
         List<PlayHistory.Entry> ranked = new ArrayList<PlayHistory.Entry>();
         for (int i = recent.size() - 1; i >= 0; i--) {
             PlayHistory.Entry e = recent.get(i);
@@ -160,9 +165,13 @@ final class SmartPicker {
                 break;
             }
             String lead = PlayHistory.lead(e.artist);
-            if (!out.contains(e.sid) && artists.add(lead)) {
-                out.add(e.sid);
+            if (!out.containsKey(e.sid) && artists.add(lead)) {
+                out.put(e.sid, e.title);
             }
+        }
+        // A song left out of the taste profile is only taken when nothing else is known.
+        if (out.isEmpty() && now != null && now.spotify()) {
+            out.put(now.sid, now.title);
         }
         return out;
     }
@@ -186,6 +195,12 @@ final class SmartPicker {
         return songs;
     }
 
+    /** Those of [songs] that may be chosen for the listener. */
+    private static List<SongsModel> offered(List<SongsModel> songs) {
+        Context context = AppContext.get();
+        return context == null ? songs : Offered.songsBlocking(context, songs);
+    }
+
     /** The recommendations for one seed song and when they were read. */
     private static final class Pool {
         final long at;
@@ -200,6 +215,9 @@ final class SmartPicker {
     static final class Candidate {
         Song song;
         double score;
+        /** The song that it is recommended for, and its title. */
+        String seed = "";
+        String seedTitle = "";
     }
 
     private static void fill(final CurrentSongState state, final List<SongsModel> queue, final int currentId, final int at,
@@ -218,8 +236,8 @@ final class SmartPicker {
             top = Math.max(top, value);
         }
         Map<String, Candidate> pool = new LinkedHashMap<String, Candidate>();
-        for (String seed : seeds(now)) {
-            List<SongsModel> radio = radio(seed);
+        for (Map.Entry<String, String> seed : seeds(now).entrySet()) {
+            List<SongsModel> radio = offered(radio(seed.getKey()));
             int total = Math.max(1, radio.size());
             for (int i = 0; i < radio.size(); i++) {
                 Song song = Song.of(radio.get(i));
@@ -234,6 +252,8 @@ final class SmartPicker {
                 double rank = 1.0 - (double) i / (double) total;
                 Candidate c = new Candidate();
                 c.song = song;
+                c.seed = seed.getKey();
+                c.seedTitle = seed.getValue();
                 c.score = 0.40 * taste + 0.30 * rank + 0.20 * (like == null ? 0.5 : 0.0) + 0.10 * RANDOM.nextDouble();
                 pool.put(song.sid, c);
             }
@@ -309,6 +329,13 @@ final class SmartPicker {
             Log.i(TAG, "inserted " + c.song.title + " - " + c.song.artist + " at " + slot + " score=" + c.score);
             slot = Math.min(next.size(), slot + 3);
         }
+        Map<Integer, List<Reason>> why = new HashMap<Integer, List<Reason>>();
+        for (Candidate c : picked) {
+            if (!c.seed.isEmpty()) {
+                why.put(c.song.model.getId(), Collections.singletonList(Reason.like(c.seedTitle, c.seed)));
+            }
+        }
+        state.noteReasons(why);
         // Every pick goes after the selected song, so the selected copy keeps its index.
         LocalShuffle.publish(state, next, index, true);
     }

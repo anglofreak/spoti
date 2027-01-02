@@ -161,7 +161,7 @@ class WebMediaPlayer(
     }
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
-        if (playWhenReady) SongPlayer.play() else SongPlayer.pause()
+        if (playWhenReady) SongPlayer.playByListener() else SongPlayer.pauseByListener()
         return Futures.immediateVoidFuture()
     }
 

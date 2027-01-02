@@ -35,6 +35,7 @@ import com.music.spotui.plugin.host.bundle.SitePolicy
 import com.music.spotui.plugin.host.conditions.DeviceConditionsProvider
 import com.music.spotui.plugin.host.discovery.DiscoveredPlugin
 import com.music.spotui.plugin.host.discovery.PluginCatalog
+import com.music.spotui.plugin.host.match.RecordingIdentity
 import com.music.spotui.plugin.host.registry.BuiltInProvider
 import com.music.spotui.plugin.host.registry.ProviderCandidate
 import com.music.spotui.plugin.host.registry.PlaybackClaim
@@ -43,10 +44,14 @@ import com.music.spotui.plugin.host.registry.ProviderRegistry
 import com.music.spotui.plugin.host.trust.PluginTrustStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.Closeable
 import java.io.File
 
@@ -94,7 +99,7 @@ class PluginDispatcher(
     private val turns = BackgroundTurns(registry, memory)
     private val effects = FailureEffects(registry, trustStore, bindingManager)
     private val signIn = SignInCheck(statusProvider, hasStoredAuthProvider)
-    private val lookup = SourceLookup(bindingManager, timeoutConfig, signIn, refusesLocal)
+    private val lookup = SourceLookup(bindingManager, timeoutConfig, signIn, refusesLocal, ::statesExplicit)
     private val preparations = SongPreparations(clockMs)
     private val openings = SongOpenings(clockMs, { keepsOpenings(it) }, extensionFiles)
     private val playback = PlaybackSearch(
@@ -146,10 +151,10 @@ class PluginDispatcher(
     var accountRefusalRedirect: ((providerId: String, tried: MutableSet<String>) -> Boolean)? by playback::accountRefusalRedirect
 
     /**
-     * When it returns true, a tap asks the sources strictly one after another in the configured
-     * order: no later source is asked in parallel after the hedge delay, and a copy that a later
-     * source already holds on the device does not start ahead of an earlier source. Background
-     * work (prefetch, the next song) asks one source at a time either way.
+     * When it returns true, a tap plays the song from the first source in the configured order
+     * that has it: a later source, also one that already holds a copy on the device, only plays
+     * after every source before it has refused. It may be asked in advance while an earlier one
+     * takes long. Background work (prefetch, the next song) asks one source at a time either way.
      */
     var strictOrder: () -> Boolean by playback::strictOrder
 
@@ -555,6 +560,7 @@ class PluginDispatcher(
 
     /**
      * Re-resolves a stream after an expired or rejected URL, preserving source and user pin policy.
+     * The source plays the song already, so it may return the version that it has.
      */
     suspend fun refreshPlayback(track: TrackDescriptor, providerId: String): PluginHostResult<ResolvedPlayback> {
         val candidate = registry.findCandidate(providerId)
@@ -568,17 +574,31 @@ class PluginDispatcher(
                 putBoolean(PluginContract.ExtraKeys.FORCE_STREAM_REFRESH, true)
             })
         }
-        return lookup.resolve(candidate, refreshed, timeoutConfig.matchTappedTimeoutMs, true)
+        return lookup.resolve(
+            candidate, RecordingIdentity.allowingOtherVersion(refreshed, true), timeoutConfig.matchTappedTimeoutMs, true,
+        )
     }
 
     private suspend fun completeIdentity(track: TrackDescriptor): TrackDescriptor {
         if (!track.isrc.isNullOrBlank() && track.durationMs > 0) return track
         val resolver = metadataResolver ?: return track
         val resolved = withContext(ioDispatcher) { resolver(track) } ?: return track
-        return track.copy(
+        val explicit = RecordingIdentity.statedExplicit(resolved)
+        val completed = track.copy(
             isrc = track.isrc?.takeIf { it.isNotBlank() } ?: resolved.isrc,
             durationMs = track.durationMs.takeIf { it > 0 } ?: resolved.durationMs.coerceAtLeast(0),
         )
+        return if (explicit == null) completed else RecordingIdentity.stating(completed, explicit)
+    }
+
+    /**
+     * Whether the catalogue calls [track] explicit, or null when it does not say so within
+     * [EXPLICIT_LOOKUP_MS]. A slower answer still arrives for the next request.
+     */
+    private suspend fun statesExplicit(track: TrackDescriptor): Boolean? {
+        val resolver = metadataResolver ?: return null
+        val answer = CoroutineScope(ioDispatcher + SupervisorJob()).async { runCatching { resolver(track) }.getOrNull() }
+        return withTimeoutOrNull(EXPLICIT_LOOKUP_MS) { answer.await() }?.let(RecordingIdentity::statedExplicit)
     }
 
     /**
@@ -599,11 +619,21 @@ class PluginDispatcher(
             (memory.refusesSignIn(pluginId) && !runCatching { strictOrder() }.getOrDefault(false))
 
     /**
+     * Whether [pluginId] lately had [track] only in the other version, clean or explicit. Such a
+     * source is the last resort of playback, so work for later moves on to the next source.
+     */
+    fun hasOnlyOtherVersion(pluginId: String, track: TrackDescriptor): Boolean = memory.hasOnlyOtherVersion(pluginId, track)
+
+    /** Whether [pluginId] is known not to have [track] in the version asked for, so it is not asked for a copy. */
+    fun hasNoCopyFor(pluginId: String, track: TrackDescriptor): Boolean =
+        isKnownUnavailable(pluginId, track) || hasOnlyOtherVersion(pluginId, track)
+
+    /**
      * Whether the source [pluginId] has nothing to play for [track] at the moment: it does not have the
-     * song ([isKnownUnavailable]), or it waits out a rate limit, which taps that follow the order exactly
+     * song ([hasNoCopyFor]), or it waits out a rate limit, which taps that follow the order exactly
      * ([strictOrder]) do not mind.
      */
-    fun hasNothingNow(pluginId: String, track: TrackDescriptor): Boolean = isKnownUnavailable(pluginId, track) ||
+    fun hasNothingNow(pluginId: String, track: TrackDescriptor): Boolean = hasNoCopyFor(pluginId, track) ||
         (registry.rateLimitRemainingMs(pluginId) > SHORT_REST_MS && !runCatching { strictOrder() }.getOrDefault(false))
 
     /**
@@ -620,6 +650,9 @@ class PluginDispatcher(
 
     /** Notes that the song tapped last is heard, or that its sources can answer differently now. */
     fun forgetGivenUpStarts() = playback.unplayed.forget()
+
+    /** See [SourceMemory.noteHadTrack]. */
+    fun noteHadTrack(pluginId: String, track: TrackDescriptor) = memory.noteHadTrack(pluginId, track)
 
     /** See [SourceMemory.reportWrongTrack]. */
     fun reportWrongTrack(pluginId: String, track: TrackDescriptor) = memory.reportWrongTrack(pluginId, track)
@@ -653,6 +686,9 @@ class PluginDispatcher(
     companion object {
         /** A rate limit that ends within this time is hardly worth another source. */
         private const val SHORT_REST_MS = 3_000L
+
+        /** How long a match whose explicit state is in doubt waits for the catalogue's word. */
+        private const val EXPLICIT_LOOKUP_MS = 1_500L
 
         /** Time an extension has to accept a download while [patientDownloads] is on. */
         const val PATIENT_DOWNLOAD_HANDSHAKE_MS: Long = 30_000L

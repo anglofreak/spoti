@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
@@ -61,6 +62,9 @@ private const val MEASURED_STATE_BLACK = -0x1000000
 fun SpotifyLoginScreen(navController: NavController) {
     val scope = rememberCoroutineScope()
     val activity = LocalContext.current as Activity
+    // Opened from a page of somebody whose login Spotify no longer accepts (see SpotifyAgain): Back
+    // returns there, and after the sign-in nothing of the earlier pages stays.
+    val again = remember { SpotifySession.spDc(activity).isNotBlank() && navController.previousBackStackEntry != null }
 
     // Attaches the player, reloads its login state, shows the launch overlay and opens Home.
     val navigateToHome: () -> Unit = {
@@ -74,7 +78,8 @@ fun SpotifyLoginScreen(navController: NavController) {
         } else {
             showHomeLaunchOverlay(activity)
             navController.navigate(Routes.Home.route) {
-                popUpTo(Routes.Login.route) { inclusive = true }
+                if (again) popUpTo(navController.graph.id) { inclusive = true }
+                else popUpTo(Routes.Login.route) { inclusive = true }
             }
         }
     }
@@ -83,7 +88,7 @@ fun SpotifyLoginScreen(navController: NavController) {
         onSession = { spDc, spKey, progress ->
             finishLogin(spDc, spKey, activity, scope, progress, onSuccess = navigateToHome)
         },
-        onClose = { chooseModesAgain(navController) },
+        onClose = { if (again) navController.popBackStack() else chooseModesAgain(navController) },
     )
 }
 

@@ -82,7 +82,8 @@ class HapticsTest {
             .filter { it.extension == "kt" || it.extension == "java" }
             .filter { file -> file.readText().let { ".performHapticFeedback(" in it && "LocalHapticFeedback" !in it || "VibrationEffect" in it } }
             .map { it.name }
-            .toList()
-        assertEquals(listOf("Haptics.kt"), own)
+            .toSet()
+        // An alarm vibrates to wake somebody; that is no answer to a touch and does not follow this switch.
+        assertEquals(setOf("Haptics.kt", "AlarmService.kt"), own)
     }
 }

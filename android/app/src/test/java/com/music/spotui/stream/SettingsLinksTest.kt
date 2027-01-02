@@ -13,16 +13,22 @@ package com.music.spotui.stream
 
 import android.app.Activity
 import android.app.Application
-import android.view.View
+import android.os.Looper
 import android.provider.Settings
+import android.view.KeyEvent
+import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.TextView
 import androidx.lifecycle.SavedStateHandle
+import com.music.spotui.desk.DeskStore
+import com.music.spotui.desk.LinkedDesk
 import com.music.spotui.modes.AppModes
+import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -30,6 +36,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 
 /** Checks the links on the About page, and which page Settings shows when the listener comes back to it. */
 @RunWith(RobolectricTestRunner::class)
@@ -47,6 +54,19 @@ class SettingsLinksTest {
         }
     }
 
+    /** Spotishit Desktop is not released, so its page is only offered where a computer is linked. */
+    @Test
+    fun theComputerRowNeedsALinkedComputer() {
+        val context = RuntimeEnvironment.getApplication()
+        assertNull(find(settings(SavedStateHandle()), "Computer"))
+        DeskStore.put(context, LinkedDesk(pairId = "pair", deskId = "desk", name = "PC", key = ""))
+        try {
+            assertNotNull(find(settings(SavedStateHandle()), "Computer"))
+        } finally {
+            DeskStore.remove(context, "pair")
+        }
+    }
+
     @Test
     fun settingsReturnsToThePageThatWasLeft() {
         assertNotNull(find(settings(SavedStateHandle(mapOf("page" to "Appearance"))), "Customize"))
@@ -61,8 +81,59 @@ class SettingsLinksTest {
         press(settings(place), "Playback")
         assertNotNull(find(settings(place), "Wi-Fi quality"))
 
-        // A page that cannot be opened by its name leads to the page above it.
-        assertNotNull(find(settings(SavedStateHandle(mapOf("page" to "Equalizer", "parent" to "Sound"))), "Volume levelling"))
+        // A page that cannot be opened by its name, such as that of one pair of headphones, leads to the page above it.
+        assertNotNull(find(settings(SavedStateHandle(mapOf("page" to "My headphones", "parent" to "Sound"))), "Volume leveling"))
+    }
+
+    /** Every page that the search knows opens again, with the way back it had. */
+    @Test
+    fun everyPageIsOpenedAgain() {
+        // These lead to screens of their own, which the app's navigation keeps.
+        val elsewhere = setOf("Extensions", "Listening history", "Spoti TV", "Customize", "Google Drive")
+        val pages = SettingsIndex.entries().filter { it.row == null }.map { it.title } - elsewhere
+        pages.forEach { name ->
+            val place = SavedStateHandle(mapOf("page" to name))
+            settings(place)
+            assertTrue(name, place.get<String>("page").let { it != null && it != "Settings" })
+        }
+        assertTrue(pages.size > 25)
+    }
+
+    @Test
+    fun backLeadsToThePageAbove() {
+        val place = SavedStateHandle(mapOf("page" to "Wi-Fi quality", "parent" to "Playback"))
+        back(settings(place))
+        assertEquals("Playback", place["page"])
+    }
+
+    /** Escape on a keyboard goes back by one page and leaves the window open. */
+    @Test
+    fun escapeLeadsBackByOnePage() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val place = SavedStateHandle(mapOf("page" to "Wi-Fi quality", "parent" to "Playback"))
+        activity.setContentView(SettingsHome.build(activity, {}, null, place))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        val window = ShadowDialog.getLatestDialog()
+        listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).forEach { window.dispatchKeyEvent(KeyEvent(it, KeyEvent.KEYCODE_ESCAPE)) }
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        assertEquals("Playback", place["page"])
+        assertTrue(window.isShowing)
+    }
+
+    /** A page that a search found leads back to its results. */
+    @Test
+    fun backLeadsToTheResults() {
+        val place = SavedStateHandle(mapOf("page" to "Equalizer", "parent" to "Sound", "result" to "Equalizer", "query" to "bass"))
+        back(settings(place))
+        assertEquals("Settings", place["page"])
+        assertEquals("bass", place["query"])
+    }
+
+    private fun back(page: ViewGroup) {
+        val views = generateSequence(listOf<View>(page)) { level ->
+            level.filterIsInstance<ViewGroup>().flatMap { group -> (0 until group.childCount).map(group::getChildAt) }.ifEmpty { null }
+        }.flatten()
+        views.first { it.contentDescription?.toString() == "Back" }.performClick()
     }
 
     /** The words typed into the search are kept like the open page, until they are cleared. */

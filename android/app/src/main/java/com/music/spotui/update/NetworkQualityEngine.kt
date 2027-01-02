@@ -384,8 +384,8 @@ class NetworkQualityEngine(
         if (s.captivePortal) return NetworkState.OFFLINE to "sign_in"
         if (!s.hasInternet || !s.validated) return NetworkState.OFFLINE to "no_internet"
         val threshold = if (s.metered) meteredSlowKbps else unmeteredSlowKbps
-        if (s.downstreamKbps > 0 && s.downstreamKbps < threshold) {
-            return NetworkState.LIMITED to if (s.metered) "low_bandwidth_metered" else "low_bandwidth"
+        if (s.downstreamKbps > 0 && s.downstreamKbps != UNNAMED_NETWORK_KBPS && s.downstreamKbps < threshold) {
+            return NetworkState.LIMITED to if (s.metered) "${LOW_ESTIMATE}_metered" else LOW_ESTIMATE
         }
         return NetworkState.ONLINE to "ok"
     }
@@ -399,6 +399,16 @@ class NetworkQualityEngine(
     private fun minOfNullable(a: Long?, b: Long): Long = if (a == null) b else minOf(a, b)
 
     companion object {
+        /**
+         * The bandwidth that Android's telephony service reports for a mobile network whose type it
+         * does not know (DEFAULT_BANDWIDTH in its DataConfigManager). Some phones report it on 4G+,
+         * so it says nothing about the speed.
+         */
+        const val UNNAMED_NETWORK_KBPS = 14
+
+        /** How the reason begins when only the bandwidth that the phone estimates is low. */
+        const val LOW_ESTIMATE = "low_bandwidth"
+
         const val DEFAULT_UNMETERED_SLOW_KBPS = 150
         const val DEFAULT_METERED_SLOW_KBPS = 150
         const val DEFAULT_STUCK_START_MS = 10_000L

@@ -27,12 +27,16 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.trackselection.TrackSelector
 import com.music.spotui.audio.BeatVisualizerAudioProcessor
-import com.music.spotui.audio.BitPerfect
 import com.music.spotui.audio.CrossfadeFilterAudioProcessor
 import com.music.spotui.audio.OffloadCheck
 import com.music.spotui.audio.OutputDelay
+import com.music.spotui.audio.SeamlessOutput
+import com.music.spotui.audio.dac.DacOutput
+import com.music.spotui.audio.dac.DacSink
+import com.music.spotui.audio.dac.OutputSink
 import com.music.spotui.stream.PlaybackFfmpeg
 import com.music.spotui.stream.ProtectedCodec
+import com.music.spotui.stream.DeviceLevel
 import com.music.spotui.stream.SoundFx
 import java.util.ArrayList
 
@@ -88,6 +92,7 @@ internal class PlaybackRenderers(
     private val filter: CrossfadeFilterAudioProcessor,
     private val visualizer: BeatVisualizerAudioProcessor,
     private val delay: OutputDelay,
+    private val seamless: SeamlessOutput,
 ) : DefaultRenderersFactory(context) {
     override fun buildAudioRenderers(
         context: Context,
@@ -131,15 +136,16 @@ internal class PlaybackRenderers(
             // refills; see OffloadBufferSizeProvider.
             .setAudioTrackBufferSizeProvider(OffloadBufferSizeProvider())
             .build()
+        val chain = SoundFx.chain(filter, visualizer)
         val sink = DefaultAudioSink.Builder(context)
             .setEnableFloatOutput(enableFloatAudio)
             .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-            .setAudioOutputProvider(OffloadCheck.watch(context, outputs))
-            .setAudioProcessorChain(SoundFx.chain(filter, visualizer))
+            .setAudioOutputProvider(seamless.wrap(OffloadCheck.watch(context, outputs)))
+            .setAudioProcessorChain(chain)
             .build()
-        // Bit-perfect USB output asks for a matching mixer before each output plays, while it
-        // is on; otherwise the wrapper only passes every call on.
-        return BitPerfect.wrap(context, sink, delay)
+        // With a DAC in use, songs go past this output, its effects and Android's mixer.
+        val dac = DacSink(DacOutput, SoundFx.tapsOf(chain), OutputSink.onPlaybackThread(), SoundFx::masterVolume)
+        return OutputSink(sink, dac, DacOutput, delay, SoundFx.ownEffectOf(chain)::getAsBoolean).also(DeviceLevel::watch)
     }
 
     override fun getCodecAdapterFactory(): MediaCodecAdapter.Factory {

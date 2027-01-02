@@ -115,7 +115,7 @@ final class CacheSettingsUi {
         SettingsKit.switchRow(content, null, "Smart caching", "Prepare the songs you are likely to play",
                 CacheSettings.INSTANCE.smartPrefetch(context),
                 (button, checked) -> CacheSettings.INSTANCE.setSmartPrefetch(context, checked));
-        SettingsKit.switchRow(content, null, "Keep favourites whole on Wi-Fi", "",
+        SettingsKit.switchRow(content, null, "Keep favorites whole on Wi-Fi", "",
                 CacheSettings.INSTANCE.deepCacheFavorites(context),
                 (button, checked) -> CacheSettings.INSTANCE.setDeepCacheFavorites(context, checked));
         SettingsKit.switchRow(content, null, "Whole songs on mobile data", "Off: only the first seconds",

@@ -11,7 +11,10 @@
 package com.music.spotui.data.api
 
 import android.app.Application
+import android.app.NotificationManager
 import android.content.Context
+import android.os.Looper
+import com.metrolist.spotify.models.SpotifyInternalToken
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +29,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** A page asks for its token from many places at once; without a connection one request answers all of them. */
@@ -67,6 +71,52 @@ class SharedTokenFailureTest {
         }
         assertEquals(1, requests.get())
         assertEquals(1, publicRequests.get())
+    }
+
+    /** The app says that Spotify signed the listener out, and only then. */
+    @Test
+    fun aRefusedLoginIsToldUntilAnotherOneWorks() = runBlocking {
+        SpotifyTokenProvider.ensureToken(context)
+        assertEquals("no connection is no refusal", false, SpotifyTokenProvider.sessionRefused.value)
+        SpotifySession.changeSession(context, "refused-session", "")
+        SpotifyTokenProvider.tokenSource = { _, _ -> Result.failure(com.metrolist.spotify.Spotify.SpotifyException(401, "refused")) }
+        SpotifyTokenProvider.ensureToken(context)
+        assertEquals(true, SpotifyTokenProvider.sessionRefused.value)
+        SpotifySession.changeSession(context, "new-session", "")
+        assertEquals("a new login is not refused yet", false, SpotifyTokenProvider.sessionRefused.value)
+    }
+
+    /** With the app closed a notification says it, once for each login, until Spotify accepts one again. */
+    @Test
+    fun aRefusedLoginPostsOneNotification() = runBlocking {
+        org.junit.Assume.assumeFalse("a TV says it on its pages", com.music.spotui.BuildConfig.IS_TV)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        fun shown(): Int {
+            shadowOf(Looper.getMainLooper()).idle()
+            return manager.activeNotifications.size
+        }
+        SpotifyTokenProvider.ensureToken(context)
+        assertEquals("no connection is no refusal", 0, shown())
+        SpotifyTokenProvider.tokenSource = { _, _ -> Result.failure(com.metrolist.spotify.Spotify.SpotifyException(401, "refused")) }
+        SpotifySession.changeSession(context, "another-refused-session", "")
+        SpotifyTokenProvider.ensureToken(context)
+        assertEquals(1, shown())
+        manager.cancelAll()
+        SpotifySession.changeSession(context, "", "")
+        SpotifySession.changeSession(context, "another-refused-session", "")
+        SpotifyTokenProvider.ensureToken(context)
+        assertEquals("the same login is named once", 0, shown())
+        SpotifySession.changeSession(context, "third-session", "")
+        SpotifyTokenProvider.ensureToken(context)
+        assertEquals(1, shown())
+        SpotifyTokenProvider.tokenSource = { _, _ -> Result.success(SpotifyInternalToken("token", Long.MAX_VALUE, false)) }
+        SpotifySession.changeSession(context, "good-session", "")
+        SpotifyTokenProvider.ensureToken(context)
+        assertEquals(0, shown())
+        SpotifyTokenProvider.tokenSource = { _, _ -> Result.failure(com.metrolist.spotify.Spotify.SpotifyException(401, "refused")) }
+        SpotifySession.changeSession(context, "third-session", "")
+        SpotifyTokenProvider.ensureToken(context)
+        assertEquals("a login that worked in between is named again", 1, shown())
     }
 
     @Test

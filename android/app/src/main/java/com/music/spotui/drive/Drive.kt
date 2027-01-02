@@ -142,6 +142,9 @@ object Drive {
         null
     }
 
+    /** For how much longer the token that [token] gave last can be used, in milliseconds. */
+    internal fun tokenLife(): Long = synchronized(this) { (tokenAt + TOKEN_MS - System.currentTimeMillis()).coerceIn(0L, TOKEN_MS) }
+
     private fun keep(value: String): String = synchronized(this) {
         token = value
         tokenAt = System.currentTimeMillis()

@@ -178,6 +178,40 @@ class RemoteFollowTest {
         assertEquals("", SongPlayer.currentRequest)
     }
 
+    /**
+     * The report: a song chosen here went back to the one before at once. A list that the desktop made
+     * itself has no address that Spotify knows, and an entry of it is only found by its own id.
+     */
+    @Test
+    fun aSongOfAListThatTheDesktopMadeIsChosenByItsEntry() {
+        fun playing(song: SongsModel, before: List<SongsModel>, after: List<SongsModel>, ids: Boolean = true) = RemotePlayback(
+            desk, "Desk", "Computer",
+            ClusterPlayer(
+                song.url, "spotify:internal:spotishit:room", true, 60_000L, System.currentTimeMillis(), 200_000L, false, before.map { it.url }, after.map { it.url },
+                previousUids = before.map { if (ids) "entry${it.id}" else "" }, nextUids = after.map { if (ids) "entry${it.id}" else "" },
+            ),
+        )
+        fun entry(song: SongsModel) = mapOf("track" to com.music.spotui.connect.protocol.JsonCodec.obj("uri" to song.url, "uid" to "entry${song.id}"))
+        follow(playing(b, listOf(old), listOf(c, d))) { state.queue.value == all }
+        SongPlayer.playSong(d.url, context)
+        await { sent.size == 1 }
+        assertEquals("skip_next" to entry(d), sent[0])
+        follow(playing(d, listOf(old, b, c), emptyList())) { state.songId.value == d.id }
+        SongPlayer.playSong(old.url, context)
+        await { sent.size == 2 }
+        assertEquals("skip_prev" to entry(old), sent[1])
+
+        // Without entry ids the songs of the list go along.
+        follow(playing(old, emptyList(), listOf(b, c, d), ids = false)) { state.songId.value == old.id }
+        SongPlayer.playSong(c.url, context)
+        await { sent.size == 3 }
+        assertEquals("play", sent[2].first)
+        val sentList = JSONObject(com.music.spotui.connect.protocol.JsonCodec.stringify(com.music.spotui.connect.protocol.JsonCodec.obj(*sent[2].second.toList().toTypedArray())))
+        assertEquals(4, sentList.getJSONObject("context").getJSONArray("pages").getJSONObject(0).getJSONArray("tracks").length())
+        assertEquals(c.url, sentList.getJSONObject("options").getJSONObject("skip_to").getString("track_uri"))
+        assertEquals("nothing started on the phone", "", SongPlayer.currentRequest)
+    }
+
     /** A state from before a command does not show the old state again, a refused command does. */
     @Test
     fun aStateFromBeforeACommandIsNotShown() {

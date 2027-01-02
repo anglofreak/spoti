@@ -74,9 +74,10 @@ class GlassCard extends LinearLayout {
     }
 
     /** Adds the heading [text] of a part of the card. */
-    void addCaption(String text, int top) {
+    TextView addCaption(String text, int top) {
         TextView caption = PlaybackSettingsUi.text(context, text, 13, 1, CardStyle.DIM);
         addView(caption, CardStyle.below(context, top));
+        return caption;
     }
 
     void addTo(LinearLayout row, View chip) {

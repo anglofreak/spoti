@@ -24,8 +24,8 @@ final class ProtectedPlatformProbe {
             try {
                 if (exoPlayer.getRendererType(i) == 1) {
                     Object objField = PlaybackReflect.field(exoPlayer.getRenderer(i), "audioSink");
-                    if (objField instanceof com.music.spotui.audio.BitPerfect.Sink) {
-                        objField = ((com.music.spotui.audio.BitPerfect.Sink) objField).delegate;
+                    if (objField instanceof com.music.spotui.audio.dac.OutputSink) {
+                        objField = ((com.music.spotui.audio.dac.OutputSink) objField).delegate;
                     }
                     Object objField2 = PlaybackReflect.field(objField, "audioOutput");
                     if (objField2 == null) {
