@@ -19,16 +19,16 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <permission
-        android:name="com.music.spotishit.permission.PLUGIN"
+        android:name="com.music.spoti.permission.PLUGIN"
         android:protectionLevel="normal" />
 
     <permission
-        android:name="com.music.spotishit.permission.PLUGIN_DANGEROUS"
+        android:name="com.music.spoti.permission.PLUGIN_DANGEROUS"
         android:protectionLevel="normal" />
 
     <queries>
         <intent>
-            <action android:name="com.music.spotishit.action.PLUGIN" />
+            <action android:name="com.music.spoti.action.PLUGIN" />
         </intent>
     </queries>
 

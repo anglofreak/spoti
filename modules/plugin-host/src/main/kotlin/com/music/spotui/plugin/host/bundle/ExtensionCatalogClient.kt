@@ -363,7 +363,7 @@ object ExtensionCatalogClient {
             readTimeout = READ_TIMEOUT_MS
             instanceFollowRedirects = true
             setRequestProperty("Accept", accept)
-            setRequestProperty("User-Agent", "Spotishit-ExtensionHost/1.2 (Android)")
+            setRequestProperty("User-Agent", "Spoti-ExtensionHost/1.2 (Android)")
         }
         try {
             val code = conn.responseCode
